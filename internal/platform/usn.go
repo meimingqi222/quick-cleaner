@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"slices"
@@ -15,6 +16,9 @@ var (
 	ErrUSNUnavailable = errors.New("usn journal unavailable")
 	// ErrUSNMalformed signals a truncated or invalid USN journal buffer/record.
 	ErrUSNMalformed = errors.New("malformed usn journal record")
+
+	errUSNHandleEOF           = errors.New("usn handle eof")
+	errUSNJournalEntryDeleted = errors.New("usn journal entry deleted")
 )
 
 // Win32 USN reason bitmask constants (winioctl.h).
@@ -120,10 +124,11 @@ func ParseUSNRecords(buf []byte) (int64, []USNRecord, error) {
 		if len(p) < 8 {
 			return 0, nil, ErrUSNMalformed
 		}
-		recLen := int(le.Uint32(p[0:4]))
-		if recLen == 0 || recLen > len(p) {
+		recLenU := le.Uint32(p[0:4])
+		if recLenU == 0 || uint64(recLenU) > uint64(len(p)) {
 			return 0, nil, ErrUSNMalformed
 		}
+		recLen := int(recLenU)
 		major := le.Uint16(p[4:6])
 		recBuf := p[:recLen]
 		var rec USNRecord
@@ -176,6 +181,78 @@ func ParseUSNRecords(buf []byte) (int64, []USNRecord, error) {
 		p = p[recLen:]
 	}
 	return nextUSN, records, nil
+}
+
+type usnReadLoopResult struct {
+	records        []USNRecord
+	deliveredUSN   int64
+	incomplete     bool
+	fullScanReason string
+	rawCount       int
+}
+
+// readUSNLoop advances strictly by delivered USN progress, failing closed on
+// truncated (<8 byte) replies and marking Incomplete instead of jumping past
+// unread [deliveredUSN, info.NextUSN) history when the stream stops early.
+func readUSNLoop(
+	ctx context.Context,
+	info USNJournalInfo,
+	sinceUSN int64,
+	maxRecords int,
+	readChunk func(startUSN int64) ([]byte, error),
+) (usnReadLoopResult, error) {
+	curUSN := sinceUSN
+	targetUSN := info.NextUSN
+	var allRecords []USNRecord
+
+	for curUSN < targetUSN {
+		if err := ctx.Err(); err != nil {
+			return usnReadLoopResult{}, err
+		}
+		chunk, err := readChunk(curUSN)
+		if err != nil {
+			if errors.Is(err, errUSNHandleEOF) {
+				break
+			}
+			if errors.Is(err, errUSNJournalEntryDeleted) {
+				return usnReadLoopResult{
+					deliveredUSN:   curUSN,
+					fullScanReason: "JournalWrapped",
+					rawCount:       len(allRecords),
+				}, nil
+			}
+			return usnReadLoopResult{}, err
+		}
+		if len(chunk) < 8 {
+			return usnReadLoopResult{}, ErrUSNMalformed
+		}
+		nextUSN, batch, err := ParseUSNRecords(chunk)
+		if err != nil {
+			return usnReadLoopResult{}, err
+		}
+		if len(allRecords)+len(batch) > maxRecords {
+			return usnReadLoopResult{
+				deliveredUSN:   curUSN,
+				fullScanReason: "TooManyUSNRecords",
+				rawCount:       len(allRecords) + len(batch),
+			}, nil
+		}
+		allRecords = append(allRecords, batch...)
+		progressed := nextUSN > curUSN
+		if progressed {
+			curUSN = nextUSN
+		}
+		if len(batch) == 0 || !progressed {
+			break
+		}
+	}
+
+	return usnReadLoopResult{
+		records:      allRecords,
+		deliveredUSN: curUSN,
+		incomplete:   curUSN < targetUSN,
+		rawCount:     len(allRecords),
+	}, nil
 }
 
 func decodeUSNUTF16LE(raw []byte) (string, bool) {

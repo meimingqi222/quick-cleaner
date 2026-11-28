@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"reflect"
@@ -383,5 +384,76 @@ func TestUSNReduceFiltersCacheDirAndNTFSMetadata(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Paths, wantPaths) {
 		t.Fatalf("Paths = %v, want %v", got.Paths, wantPaths)
+	}
+}
+
+func TestUSNReadLoopDeliveredWatermarkAndBounds(t *testing.T) {
+	info := USNJournalInfo{JournalID: 1, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 500}
+	rec1 := buildUSNV2Record(120, 10, MFTRootRecord, USNReasonFileCreate, 0, "a.txt")
+
+	// 1. Truncated reply (<8 bytes) must fail closed with ErrUSNMalformed.
+	if _, err := readUSNLoop(context.Background(), info, 100, 100, func(int64) ([]byte, error) {
+		return []byte{1, 2, 3, 4}, nil
+	}); !errors.Is(err, ErrUSNMalformed) {
+		t.Fatalf("short chunk err = %v, want ErrUSNMalformed", err)
+	}
+
+	// 2. Header-only 8-byte reply captures kernel nextUSN; when nextUSN reaches
+	// targetUSN, loop completes with deliveredUSN == nextUSN and Incomplete == false.
+	got, err := readUSNLoop(context.Background(), info, 100, 100, func(start int64) ([]byte, error) {
+		if start != 100 {
+			t.Fatalf("unexpected startUSN %d", start)
+		}
+		return wrapUSNBuffer(500), nil
+	})
+	if err != nil || got.deliveredUSN != 500 || got.incomplete || len(got.records) != 0 {
+		t.Fatalf("header-only at target = (%+v, %v)", got, err)
+	}
+
+	// 3. Header-only 8-byte reply stopping before targetUSN advances only to
+	// kernel nextUSN and marks Incomplete (never jumps to targetUSN).
+	got, err = readUSNLoop(context.Background(), info, 100, 100, func(int64) ([]byte, error) {
+		return wrapUSNBuffer(300), nil
+	})
+	if err != nil || got.deliveredUSN != 300 || !got.incomplete {
+		t.Fatalf("header-only partial = (%+v, %v), want delivered=300 incomplete=true", got, err)
+	}
+
+	// 4. ERROR_HANDLE_EOF after one batch stops at delivered 200 (not 500) and
+	// sets Incomplete == true.
+	calls := 0
+	got, err = readUSNLoop(context.Background(), info, 100, 100, func(start int64) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return wrapUSNBuffer(200, rec1), nil
+		}
+		return nil, errUSNHandleEOF
+	})
+	if err != nil || got.deliveredUSN != 200 || !got.incomplete || len(got.records) != 1 {
+		t.Fatalf("eof partial = (%+v, %v), want delivered=200 incomplete=true len=1", got, err)
+	}
+
+	// 5. Stalled nextUSN (<= curUSN) breaks without looping and keeps deliveredUSN.
+	got, err = readUSNLoop(context.Background(), info, 100, 100, func(int64) ([]byte, error) {
+		return wrapUSNBuffer(100, rec1), nil
+	})
+	if err != nil || got.deliveredUSN != 100 || !got.incomplete {
+		t.Fatalf("stalled nextUSN = (%+v, %v), want delivered=100 incomplete=true", got, err)
+	}
+
+	// 6. Entry deleted mid-read returns JournalWrapped.
+	got, err = readUSNLoop(context.Background(), info, 100, 100, func(int64) ([]byte, error) {
+		return nil, errUSNJournalEntryDeleted
+	})
+	if err != nil || got.fullScanReason != "JournalWrapped" {
+		t.Fatalf("deleted entry = (%+v, %v), want JournalWrapped", got, err)
+	}
+
+	// 7. Exceeding record cap returns TooManyUSNRecords.
+	got, err = readUSNLoop(context.Background(), info, 100, 1, func(int64) ([]byte, error) {
+		return wrapUSNBuffer(300, rec1, rec1), nil
+	})
+	if err != nil || got.fullScanReason != "TooManyUSNRecords" || got.rawCount != 2 {
+		t.Fatalf("record cap = (%+v, %v), want TooManyUSNRecords", got, err)
 	}
 }

@@ -159,9 +159,6 @@ func ReadUSNChanges(ctx context.Context, volume VolumeID, sinceJournalID uint64,
 		}, nil
 	}
 
-	var allRecords []USNRecord
-	curUSN := sinceUSN
-	targetUSN := info.NextUSN
 	buf := make([]byte, usnReadBufSize)
 	var inBuf [40]byte // READ_USN_JOURNAL_DATA_V0
 	le := binary.LittleEndian
@@ -171,13 +168,10 @@ func ReadUSNChanges(ctx context.Context, volume VolumeID, sinceJournalID uint64,
 	le.PutUint64(inBuf[24:32], 0)         // BytesToWaitFor = 0
 	le.PutUint64(inBuf[32:40], info.JournalID)
 
-	for curUSN < targetUSN {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		le.PutUint64(inBuf[0:8], uint64(curUSN))
+	loopRes, err := readUSNLoop(ctx, info, sinceUSN, usnMaxRawRecords, func(startUSN int64) ([]byte, error) {
+		le.PutUint64(inBuf[0:8], uint64(startUSN))
 		var returned uint32
-		err := windows.DeviceIoControl(
+		callErr := windows.DeviceIoControl(
 			h,
 			fsctlReadUSNJournal,
 			&inBuf[0],
@@ -187,51 +181,37 @@ func ReadUSNChanges(ctx context.Context, volume VolumeID, sinceJournalID uint64,
 			&returned,
 			nil,
 		)
-		if err != nil {
-			if errors.Is(err, windows.ERROR_HANDLE_EOF) {
-				break
+		if callErr != nil {
+			if errors.Is(callErr, windows.ERROR_HANDLE_EOF) {
+				return nil, errUSNHandleEOF
 			}
-			if errors.Is(err, windows.ERROR_JOURNAL_ENTRY_DELETED) {
-				return &USNChanges{
-					JournalID:        info.JournalID,
-					NextUSN:          info.NextUSN,
-					RequiresFullScan: true,
-					FullScanReason:   "JournalWrapped",
-					RawEventCount:    len(allRecords),
-				}, nil
+			if errors.Is(callErr, windows.ERROR_JOURNAL_ENTRY_DELETED) {
+				return nil, errUSNJournalEntryDeleted
 			}
-			return nil, mapUSNError(err)
+			return nil, mapUSNError(callErr)
 		}
-		if returned <= 8 {
-			break
-		}
-		nextUSN, batch, err := ParseUSNRecords(buf[:returned])
-		if err != nil {
-			return nil, err
-		}
-		if len(allRecords)+len(batch) > usnMaxRawRecords {
-			return &USNChanges{
-				JournalID:        info.JournalID,
-				NextUSN:          info.NextUSN,
-				RequiresFullScan: true,
-				FullScanReason:   "TooManyUSNRecords",
-				RawEventCount:    len(allRecords) + len(batch),
-			}, nil
-		}
-		allRecords = append(allRecords, batch...)
-		if nextUSN > targetUSN {
-			info.NextUSN = nextUSN
-		}
-		if len(batch) == 0 || nextUSN <= curUSN {
-			break
-		}
-		curUSN = nextUSN
+		return buf[:returned], nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	if len(allRecords) == 0 {
+	if loopRes.fullScanReason != "" {
 		return &USNChanges{
-			JournalID: info.JournalID,
-			NextUSN:   info.NextUSN,
+			JournalID:        info.JournalID,
+			NextUSN:          loopRes.deliveredUSN,
+			RequiresFullScan: true,
+			FullScanReason:   loopRes.fullScanReason,
+			RawEventCount:    loopRes.rawCount,
+		}, nil
+	}
+	// Advance strictly to the actually delivered USN, never jumping past unread
+	// [deliveredUSN, info.NextUSN) history.
+	info.NextUSN = loopRes.deliveredUSN
+	if len(loopRes.records) == 0 {
+		return &USNChanges{
+			JournalID:  info.JournalID,
+			NextUSN:    info.NextUSN,
+			Incomplete: loopRes.incomplete,
 		}, nil
 	}
 
@@ -245,7 +225,9 @@ func ReadUSNChanges(ctx context.Context, volume VolumeID, sinceJournalID uint64,
 	defer windows.CloseHandle(hint)
 
 	resolver := newUSNFRNResolver(hint, mount)
-	return ReduceUSNRecords(mount, cacheDir, sinceJournalID, sinceUSN, info, allRecords, resolver.resolve), nil
+	changes := ReduceUSNRecords(mount, cacheDir, sinceJournalID, sinceUSN, info, loopRes.records, resolver.resolve)
+	changes.Incomplete = loopRes.incomplete
+	return changes, nil
 }
 
 func openUSNHintHandle(mount string) (windows.Handle, error) {
@@ -328,9 +310,9 @@ func resolveFRNByHandle(hint windows.Handle, mount string, frn uint64) (string, 
 		err := windows.GetFileInformationByHandleEx(fh, windows.FileNameInfo, &buf[0], uint32(len(buf)))
 		if err != nil {
 			if errors.Is(err, windows.ERROR_MORE_DATA) && bufSize < usnMaxNameInfoBuf {
-				needed := int(binary.LittleEndian.Uint32(buf[0:4])) + 4
-				if needed > bufSize && needed <= usnMaxNameInfoBuf {
-					bufSize = needed
+				neededU := uint64(binary.LittleEndian.Uint32(buf[0:4])) + 4
+				if neededU > uint64(bufSize) && neededU <= usnMaxNameInfoBuf {
+					bufSize = int(neededU)
 				} else {
 					bufSize = min(bufSize*2, usnMaxNameInfoBuf)
 				}
@@ -338,10 +320,11 @@ func resolveFRNByHandle(hint windows.Handle, mount string, frn uint64) (string, 
 			}
 			return "", false
 		}
-		nameLen := int(binary.LittleEndian.Uint32(buf[0:4]))
-		if nameLen < 0 || nameLen%2 != 0 || 4+nameLen > len(buf) {
+		nameLenU := binary.LittleEndian.Uint32(buf[0:4])
+		if nameLenU%2 != 0 || uint64(nameLenU) > uint64(len(buf)-4) {
 			return "", false
 		}
+		nameLen := int(nameLenU)
 		if nameLen == 0 {
 			return mount, true
 		}
