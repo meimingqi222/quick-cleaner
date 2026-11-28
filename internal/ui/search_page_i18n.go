@@ -23,7 +23,7 @@ func searchPageStrings(l Language) searchPageCopy {
 			startTitle: "Type a keyword to search", startHint: "Use * and ? as wildcards, e.g. *.iso or report?.pdf",
 			noMatchHint:   "Try another keyword, or widen it with * and ?",
 			notReadyTitle: "The search index is not ready", notReadyHint: "Rescan to build the index; searching every drive needs administrator rights",
-			stale: "Cached index (may be outdated) · Run as administrator to refresh",
+			stale: "Search index may be outdated · Rescan to update",
 		}
 	}
 	return searchPageCopy{
@@ -37,7 +37,7 @@ func searchPageStrings(l Language) searchPageCopy {
 		startTitle: "输入关键词开始搜索", startHint: "支持 * 和 ? 通配符，例如 *.iso、report?.pdf",
 		noMatchHint:   "换个关键词，或用 * 和 ? 放宽匹配",
 		notReadyTitle: "搜索索引尚未就绪", notReadyHint: "点击重新扫描建立索引；检索全部磁盘需要管理员权限",
-		stale: "当前为缓存快照（可能已过期）· 需要管理员权限才能刷新索引",
+		stale: "搜索索引可能已过期 · 重新扫描以更新",
 	}
 }
 

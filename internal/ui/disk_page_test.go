@@ -344,26 +344,26 @@ func TestDiskPageStaleBannerLocalization(t *testing.T) {
 			name:   "english-fresh",
 			lang:   English,
 			stale:  false,
-			absent: "Showing cached snapshot (may be outdated) · Administrator privileges required to refresh",
+			absent: "Index may be outdated · Rescan to update",
 		},
 		{
 			name:  "english-stale",
 			lang:  English,
 			stale: true,
-			want:  "Showing cached snapshot (may be outdated) · Administrator privileges required to refresh",
+			want:  "Index may be outdated · Rescan to update",
 		},
 		{
 			name:    "english-partial-and-stale",
 			lang:    English,
 			partial: true,
 			stale:   true,
-			want:    "Partial index · Showing cached snapshot (may be outdated) · Administrator privileges required to refresh",
+			want:    "Partial index · Index may be outdated · Rescan to update",
 		},
 		{
 			name:  "chinese-stale",
 			lang:  Chinese,
 			stale: true,
-			want:  "当前显示缓存快照（可能已过期）· 需要管理员权限才能刷新索引",
+			want:  "索引可能已过期 · 重新扫描以更新",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

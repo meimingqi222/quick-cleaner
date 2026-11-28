@@ -59,8 +59,8 @@ func TestVolumeSnapshotRecoveryGroupingAndDistinctDevices(t *testing.T) {
 		{mount: "/Volumes/Large", device: "/dev/disk5s2", label: "Large", filesystem: "hfs", total: 200},
 	}
 	want := []VolumeID{
-		VolumeFromMountPointWithLabel("/Volumes/Large", "Large"),
 		VolumeFromMountPointWithLabel("/", "Macintosh HD"),
+		VolumeFromMountPointWithLabel("/Volumes/Large", "Large"),
 		VolumeFromMountPointWithLabel("/Volumes/Other", "Other"),
 	}
 	if got := groupMacVolumes(mounts); !reflect.DeepEqual(got, want) {
@@ -70,6 +70,23 @@ func TestVolumeSnapshotRecoveryGroupingAndDistinctDevices(t *testing.T) {
 	mounts[0], mounts[1] = mounts[1], mounts[0]
 	if got := groupMacVolumes(mounts); !reflect.DeepEqual(got, want) {
 		t.Fatalf("late root = %#v, want %#v", got, want)
+	}
+}
+
+func TestVolumeMacRootRanksBeforeLargerExternalVolume(t *testing.T) {
+	mounts := []volumeMount{
+		{mount: "/Volumes/External", device: "/dev/disk4s1", label: "External", filesystem: "apfs", total: 2_000_000_000_000},
+		{mount: "/", device: "/dev/disk3s1s1", total: 500_000_000_000},
+		{mount: "/Volumes/Macintosh HD", device: "/dev/disk3s5", label: "Macintosh HD", filesystem: "apfs", total: 500_000_000_000},
+		{mount: "/Volumes/Archive", device: "/dev/disk5s1", label: "Archive", filesystem: "hfs", total: 1_000_000_000_000},
+	}
+	want := []VolumeID{
+		VolumeFromMountPointWithLabel("/", "Macintosh HD"),
+		VolumeFromMountPointWithLabel("/Volumes/External", "External"),
+		VolumeFromMountPointWithLabel("/Volumes/Archive", "Archive"),
+	}
+	if got := groupMacVolumes(mounts); !reflect.DeepEqual(got, want) {
+		t.Fatalf("mac volumes = %#v, want %#v", got, want)
 	}
 }
 

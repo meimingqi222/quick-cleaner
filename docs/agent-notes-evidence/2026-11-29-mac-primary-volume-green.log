@@ -1,0 +1,13 @@
+=== RUN   TestVolumeSnapshotRecoveryGroupingAndDistinctDevices
+--- PASS: TestVolumeSnapshotRecoveryGroupingAndDistinctDevices (0.00s)
+=== RUN   TestVolumeMacRootRanksBeforeLargerExternalVolume
+--- PASS: TestVolumeMacRootRanksBeforeLargerExternalVolume (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/platform	1.032s
+
+=== RUN   TestStatusDiskOverviewPrefersSystemVolumeOverLargerExternal
+--- PASS: TestStatusDiskOverviewPrefersSystemVolumeOverLargerExternal (0.00s)
+=== RUN   TestStatusDiskOverviewMatchesNonFirstSystemDrive
+--- PASS: TestStatusDiskOverviewMatchesNonFirstSystemDrive (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.216s

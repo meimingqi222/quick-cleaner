@@ -1,0 +1,16 @@
+=== RUN   TestVolumeSnapshotRecoveryGroupingAndDistinctDevices
+    volume_test.go:67: grouped volumes = []platform.VolumeID{platform.VolumeID{Mount:"\\Volumes\\Large", Label:"Large"}, platform.VolumeID{Mount:"\\", Label:"Macintosh HD"}, platform.VolumeID{Mount:"\\Volumes\\Other", Label:"Other"}}, want []platform.VolumeID{platform.VolumeID{Mount:"\\", Label:"Macintosh HD"}, platform.VolumeID{Mount:"\\Volumes\\Large", Label:"Large"}, platform.VolumeID{Mount:"\\Volumes\\Other", Label:"Other"}}
+--- FAIL: TestVolumeSnapshotRecoveryGroupingAndDistinctDevices (0.00s)
+=== RUN   TestVolumeMacRootRanksBeforeLargerExternalVolume
+    volume_test.go:89: mac volumes = []platform.VolumeID{platform.VolumeID{Mount:"\\Volumes\\External", Label:"External"}, platform.VolumeID{Mount:"\\Volumes\\Archive", Label:"Archive"}, platform.VolumeID{Mount:"\\", Label:"Macintosh HD"}}, want []platform.VolumeID{platform.VolumeID{Mount:"\\", Label:"Macintosh HD"}, platform.VolumeID{Mount:"\\Volumes\\External", Label:"External"}, platform.VolumeID{Mount:"\\Volumes\\Archive", Label:"Archive"}}
+--- FAIL: TestVolumeMacRootRanksBeforeLargerExternalVolume (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.929s
+FAIL
+
+=== RUN   TestStatusDiskOverviewPrefersSystemVolumeOverLargerExternal
+    disk_volume_test.go:30: default disk volume = platform.VolumeID{Mount:"\\Volumes\\External", Label:"External"}, want internal platform.VolumeID{Mount:"\\", Label:"Macintosh HD"}
+--- FAIL: TestStatusDiskOverviewPrefersSystemVolumeOverLargerExternal (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.270s
+FAIL

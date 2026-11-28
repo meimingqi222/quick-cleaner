@@ -95,6 +95,7 @@ func TestDeclutterIndexSelectionRejectsStaleAndReusesFreshSearchTrees(t *testing
 
 	t.Run("reuses fresh searchTrees entry when r.tree is nil or points to another volume", func(t *testing.T) {
 		r, _ := testRoot(t)
+		r.diskOwner = nil
 		r.searchTrees[homeVol.Mount] = freshHome
 		tree, owner, vols, stale := r.snapshotDeclutterIndex(home)
 		if got := resolveDeclutterTree(home, tree, owner, vols, stale); got != freshHome {
@@ -128,6 +129,11 @@ func TestDeclutterIndexSelectionRejectsStaleAndReusesFreshSearchTrees(t *testing
 		tree, o, vols, stale = r.snapshotDeclutterIndex(home)
 		if got := resolveDeclutterTree(home, tree, o, vols, stale); got != nil {
 			t.Fatal("stale owner.Peek leaked into scanDeclutter")
+		}
+		r.searchTrees[homeVol.Mount] = freshHome
+		tree, o, vols, stale = r.snapshotDeclutterIndex(home)
+		if got := resolveDeclutterTree(home, tree, o, vols, stale); got != nil {
+			t.Fatal("old UI tree bypassed the owner's stale state")
 		}
 	})
 }

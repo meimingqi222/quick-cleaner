@@ -1,0 +1,12 @@
+go test ./internal/core -run '^(TestDiskIndexBackgroundFailureMarksSnapshotStale|TestDiskIndexPruneOnlyOneMFTLink)$' -count=1
+--- FAIL: TestDiskIndexBackgroundFailureMarksSnapshotStale
+    --- FAIL: TestDiskIndexBackgroundFailureMarksSnapshotStale/access_lost
+        failed Advance did not publish a stale copy: before=false
+    --- FAIL: TestDiskIndexBackgroundFailureMarksSnapshotStale/journal_reset
+        failed Advance did not publish a stale copy: before=false
+--- FAIL: TestDiskIndexPruneOnlyOneMFTLink
+    --- FAIL: TestDiskIndexPruneOnlyOneMFTLink/heap
+        last known unique size/stale = 0/false, want 100/true
+    --- FAIL: TestDiskIndexPruneOnlyOneMFTLink/cache
+        last known unique size/stale = 0/false, want 100/true
+FAIL

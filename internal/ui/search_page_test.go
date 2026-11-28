@@ -183,21 +183,21 @@ func TestSearchPageStaleNoticeLocalization(t *testing.T) {
 			lang:  English,
 			ready: true,
 			stale: true,
-			want:  "Cached index (may be outdated) · Run as administrator to refresh",
+			want:  "Search index may be outdated · Rescan to update",
 		},
 		{
 			name:  "chinese-stale-ready",
 			lang:  Chinese,
 			ready: true,
 			stale: true,
-			want:  "当前为缓存快照（可能已过期）· 需要管理员权限才能刷新索引",
+			want:  "搜索索引可能已过期 · 重新扫描以更新",
 		},
 		{
 			name:   "not-ready-hides-stale-notice",
 			lang:   English,
 			ready:  false,
 			stale:  true,
-			absent: "Cached index (may be outdated) · Run as administrator to refresh",
+			absent: "Search index may be outdated · Rescan to update",
 		},
 		{
 			name:     "indexing-hides-stale-notice",
@@ -205,14 +205,14 @@ func TestSearchPageStaleNoticeLocalization(t *testing.T) {
 			ready:    true,
 			indexing: true,
 			stale:    true,
-			absent:   "Cached index (may be outdated) · Run as administrator to refresh",
+			absent:   "Search index may be outdated · Rescan to update",
 		},
 		{
 			name:   "fresh-hides-stale-notice",
 			lang:   English,
 			ready:  true,
 			stale:  false,
-			absent: "Cached index (may be outdated) · Run as administrator to refresh",
+			absent: "Search index may be outdated · Rescan to update",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

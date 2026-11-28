@@ -331,3 +331,86 @@ func TestMFTHardLinkStatsStableAcrossCacheReloadAndDelta(t *testing.T) {
 	refreshDiskScanTotals(&pruned)
 	assertStats("after-prune", pruned, 200, 100, 2, 1)
 }
+
+func TestDiskIndexPruneOnlyOneMFTLink(t *testing.T) {
+	ctx := context.Background()
+	root := diskCacheVolumeDir(t)
+	vol := VolumeFromMountPoint(root)
+	writeTestFile(t, filepath.Join(root, "b", "survivor.bin"), 100)
+	raw := platform.MFTScanResult{Volume: vol, RootRecord: 5, Entries: make([]platform.MFTEntry, 10)}
+	raw.Entries[5] = platform.MFTEntry{Used: true, IsDir: true, Name: "."}
+	raw.Entries[6] = platform.MFTEntry{Used: true, IsDir: true, Name: "a", Parent: 5}
+	raw.Entries[7] = platform.MFTEntry{Used: true, IsDir: true, Name: "b", Parent: 5}
+	raw.Entries[8] = platform.MFTEntry{Used: true, Name: "primary.bin", Parent: 6, Size: 100, LinkParents: []uint64{7}}
+	raw.Entries[9] = platform.MFTEntry{Used: true, Name: "ordinary.bin", Parent: 7, Size: 10}
+	scan, err := BuildMFTScanResult(ctx, raw, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.SaveWatermark(vol, scan.Tree, IndexWatermark{Position: 1, Identity: 2}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := cache.Load(vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	for _, snapshot := range []struct {
+		name string
+		scan *ScanResult
+	}{{"heap", &scan}, {"cache", &loaded.Scan}} {
+		t.Run(snapshot.name, func(t *testing.T) {
+			alias := filepath.Join(vol.Mount, "b", "unnavigable-alias.bin")
+			if display, needsRebuild := snapshot.scan.PruneGonePaths([]string{alias}); !needsRebuild || !display.Stale || display.UniqueSize != 110 {
+				t.Fatalf("removing an unlisted alias did not invalidate the snapshot: %+v", display)
+			}
+			source := newMultiVolumeTestSource()
+			source.set(vol.Mount, &testVolumeSourceState{currentErr: ErrJournalUnavailable})
+			owner := NewDiskIndexWithCache(ctx, cache, source)
+			t.Cleanup(owner.Close)
+			if err := owner.Remember(ctx, snapshot.scan); err != nil {
+				t.Fatal(err)
+			}
+			v := owner.lookupVolumeEntry(vol)
+			v.watermark, v.hasWatermark = IndexWatermark{Position: 1, Identity: 2}, true
+			gone := filepath.Join(vol.Mount, "a", "primary.bin")
+			got, changed, err := owner.PrunePaths(ctx, vol, []string{gone})
+			if err != nil || !changed || got == nil {
+				t.Fatalf("prune changed=%v err=%v", changed, err)
+			}
+			if _, found := got.Tree.FindNodeByPath(gone); found {
+				t.Fatal("removed path remains visible")
+			}
+			if got.UniqueSize != 110 || !got.Stale {
+				t.Fatalf("last known unique size/stale = %d/%v, want 110/true", got.UniqueSize, got.Stale)
+			}
+			// A display-only prune cannot advance or write a misleading checkpoint.
+			if v.hasWatermark {
+				t.Fatal("hard-link prune left a replayable watermark")
+			}
+			if _, err := cache.SaveWatermark(vol, got.Tree, v.watermark); !errors.Is(err, ErrDiskIndexIncomplete) {
+				t.Fatalf("display-only tree was accepted for persistence: %v", err)
+			}
+			again, _, err := owner.PrunePaths(ctx, vol, []string{filepath.Join(vol.Mount, "b", "ordinary.bin")})
+			if err != nil || !again.Stale || again.UniqueSize != 110 {
+				t.Fatalf("second prune lost last measured totals: %+v, %v", again, err)
+			}
+			if advanced, err := owner.Advance(ctx); advanced || err != nil {
+				t.Fatalf("background attempted replay from an invalidated snapshot: %v, %v", advanced, err)
+			}
+			fresh, err := owner.Load(ctx, vol)
+			if err != nil || fresh.Stale || fresh.FileCount != 1 {
+				t.Fatalf("explicit refresh did not acquire the surviving link: %+v, %v", fresh, err)
+			}
+			if _, ok := fresh.Tree.FindNodeByPath(filepath.Join(root, "b", "survivor.bin")); !ok {
+				t.Fatal("explicit refresh did not recover the surviving path")
+			}
+		})
+	}
+}

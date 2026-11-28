@@ -58,6 +58,11 @@ func groupMacVolumes(mounts []volumeMount) []VolumeID {
 		physical = append(physical, m)
 	}
 	sort.Slice(physical, func(i, j int) bool {
+		// The macOS boot volume ("/") always ranks first so larger external drives
+		// never hijack default volume selection or main-disk health reporting.
+		if (physical[i].mount == "/") != (physical[j].mount == "/") {
+			return physical[i].mount == "/"
+		}
 		if physical[i].total != physical[j].total {
 			return physical[i].total > physical[j].total
 		}

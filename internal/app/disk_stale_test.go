@@ -78,7 +78,7 @@ func TestScanDiskStaleSetsFlagsAndDoesNotLeakToSmartClean(t *testing.T) {
 		t.Fatalf("stale flags not propagated: loaded=%v disk.Stale=%v treeStale=%v searchTreeStale=%v search.Stale=%v",
 			r.disk.Loaded, r.disk.Stale, r.treeStale, r.searchTreeStale[vol.Mount], r.search.Stale)
 	}
-	if !strings.Contains(strings.ToLower(r.dashboard.StatusText), "cached snapshot") || strings.Contains(strings.ToLower(r.dashboard.StatusText), "analysis complete") {
+	if !strings.Contains(strings.ToLower(r.dashboard.StatusText), "index for") || !strings.Contains(strings.ToLower(r.dashboard.StatusText), "rescan to update") {
 		t.Fatalf("stale scan pretended to be fresh: %q", r.dashboard.StatusText)
 	}
 	if got := volumeIndexes(r); len(got) != 0 {
