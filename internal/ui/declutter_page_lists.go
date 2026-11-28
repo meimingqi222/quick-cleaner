@@ -83,11 +83,11 @@ func (s DeclutterPage) fileRow(c *ui.Context, a DeclutterPageActions, key, name,
 	}()).BorderWidth(0, 0, 1, 0).BorderColor(outlineVariant.Alpha(.2)).ContextMenu(s.contextMenu(a, name, path)).Children(func() {
 		row := ui.ButtonBase(c.Key(key + "-select")).Grow(1).MinWidth(0).Padding(0).Gap(12).Justify(ui.Start).Disabled(s.busy() || !selectable).Label(name)
 		row.Children(func() {
-			mark := "□"
+			check := core.Off
 			if selected {
-				mark = "☑"
+				check = core.On
 			}
-			ui.Text(c, mark).FontSize(16).TextColor(primary)
+			junkCheck(c, check)
 			if s.Tab == DeclutterDownloads {
 				ui.Box(c).Size(28, 28).Shrink(0).Radius(8).Background(ui.Hex("#e0f2fe")).Center().Children(func() { declutterIcon(c, DeclutterDownloads, primaryBright, 14) })
 			}
