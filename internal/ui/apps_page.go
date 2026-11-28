@@ -262,7 +262,16 @@ func appsPageButton(c *ui.Context, key, label string, disabled, accent bool, act
 	return button
 }
 
+func appsSearchWidth(width float32) float32 {
+	if width < 1100 {
+		return 140
+	}
+	return 240
+}
+
 func (s AppsPage) controls(c *ui.Context, a AppsPageActions, t appsPageCopy) {
+	width, _ := c.Size()
+	searchWidth := appsSearchWidth(width)
 	ui.Row(c).FillWidth().Padding(12).Gap(8).Border(1, outlineVariant.Alpha(.5)).Radius(12).Children(func() {
 		ui.Text(c, t.presets).FontSize(12).TextColor(outline).Shrink(0).SingleLine()
 		for preset := core.AppFilterAll; preset <= core.AppFilterOrphan; preset++ {
@@ -279,7 +288,7 @@ func (s AppsPage) controls(c *ui.Context, a AppsPageActions, t appsPageCopy) {
 		ui.Text(c, label).FontSize(12).TextColor(outline).Shrink(0).SingleLine()
 		ui.Spacer(c)
 		query := s.Search
-		input := ui.TextInput(c.Key("apps-search"), &query).Width(240).Height(32).FontSize(12).Placeholder(t.search).Label(t.search)
+		input := ui.TextInput(c.Key("apps-search"), &query).Width(searchWidth).Height(32).FontSize(12).Placeholder(t.search).Label(t.search)
 		if input.Changed() && a.SetSearch != nil {
 			a.SetSearch(query)
 		}

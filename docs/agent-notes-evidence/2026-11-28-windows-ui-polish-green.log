@@ -3,3 +3,5 @@ ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.019s
 ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.020s
 ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.162s
 ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.161s
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.133s
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.125s

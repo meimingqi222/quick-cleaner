@@ -18,7 +18,7 @@ Windows acceptance exposed several independent UI defects: the window could be r
 
 ## Alternatives considered
 
-- Fully responsive narrow layouts below 1000px: rejected for this pass because the desktop product uses dense fixed-width tables and docked controls; a minimum size plus dropping lower-priority Apps columns below 1100px is truthful and prevents broken interaction.
+- Fully responsive narrow layouts below 1000px: rejected for this pass because the desktop product uses dense fixed-width tables and docked controls; a minimum size plus dropping lower-priority Apps columns and narrowing the search input below 1100px is truthful and prevents broken interaction.
 - Expanding `IsProtected` to cover all `Program Files` descendants: rejected because existing owner-aware removal rules intentionally distinguish install-managed locations. Disk Lens arbitrary deletion is narrower than the central protection bit.
 - Hiding every zero-size category on all platforms: rejected because scan completeness is useful for categories meaningful on the current platform; only platform-inapplicable Local Snapshots are filtered.
 
@@ -36,5 +36,7 @@ Windows users cannot resize into the known-broken 800×600 layout. Copy and scan
 - `internal/core/disk_tree_test.go::TestLargestFilesHidesWindowsManagedSubtrees`
 - `internal/ui/apps_page_test.go::TestAppsPageMinimumWidthKeepsNameColumnLegible`
 - `internal/ui/apps_page_test.go::TestAppsColumnIndicesCompactAtMinimumWidth`
+- `internal/ui/apps_page_test.go::TestAppsSearchInputStaysInsideMinimumWidth`
+- `internal/ui/apps_page_test.go::TestAppsSearchWidthCompactsBelowElevenHundred`
 
 Proved: manufactured red — disabling the status-pair guard left the English status visible after switching to Chinese; disabling the Smart Clean platform filter exposed `APFS Local Snapshots`; making `systemManagedLocation` return false failed the Windows policy expectations. Combined focused red output is in `docs/agent-notes-evidence/2026-11-28-windows-ui-polish-red.log`. Restoring the guards passes the focused UI and core tests in `docs/agent-notes-evidence/2026-11-28-windows-ui-polish-green.log`.

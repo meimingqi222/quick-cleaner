@@ -28,3 +28,9 @@ ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.164s
 FAIL
 FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.024s
 FAIL
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.125s
+--- FAIL: TestAppsSearchWidthCompactsBelowElevenHundred (0.00s)
+    apps_page_test.go:542: compact search width=240 want 140
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.025s
+FAIL
