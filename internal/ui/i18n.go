@@ -39,11 +39,11 @@ var dashboardChinese = dashboardCopy{
 }
 
 var dashboardEnglish = dashboardCopy{
-	subtitle: "Fast Disk & App Cleaner", freed: "Space Freed", language: "Language", ready: "Ready",
+	subtitle: "Disk & App Cleaner", freed: "Space Freed", language: "Language", ready: "Ready",
 	standard: "Standard user", admin: "Administrator", fdaGranted: "Full Disk Access", fdaLimited: "Limited Access (Configure)",
 	nav:    [7]string{"Overview", "Status", "Smart Clean", "Apps", "Disk Lens", "Declutter", "File Search"},
 	rescan: "Rescan", scanning: "Scanning…", cleaning: "Cleaning…", found: "Cleanable Found",
-	clean: "System is Clean", noJunk: "No Junk Found", start: "Click to Start Smart Scan",
+	clean: "System is Clean", noJunk: "No Junk Found", start: "Click to Start Scan",
 	scanningSub: "Checking system caches and dev leftovers", cleaningSub: "Permanently removing selected items",
 	scanningBlurb: "Scanning system caches, application logs, build artifacts, and temp files…",
 	cleanBlurb:    "No redundant caches found. System is running cleanly.", idleBlurb: "Quickly scan system caches, developer dependencies, and disk usage.",

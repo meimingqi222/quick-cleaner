@@ -37,12 +37,12 @@ func statusTester(s *StatusPage, a StatusPageActions, width int) *ui.Tester {
 func TestStatusLoadingAndHardware(t *testing.T) {
 	s := StatusPage{Language: English}
 	tt := statusTester(&s, StatusPageActions{}, 1100)
-	if !tt.HasText("Sampling…") || tt.HasText("Health Overview") {
+	if !tt.HasText("Sampling…") || tt.HasText("Health") {
 		t.Fatal(tt.Texts())
 	}
 	s = statusFixture()
 	tt.Frame()
-	for _, label := range []string{"Hardware Overview", "Health Overview", "CPU", "Memory", "Disk", "Network", "Fan & Temp", "No fan detected"} {
+	for _, label := range []string{"Hardware Overview", "Health", "CPU", "Memory", "Disk", "Network", "Fan & Temp", "No fan detected"} {
 		if !tt.HasText(label) {
 			t.Errorf("missing %s", label)
 		}

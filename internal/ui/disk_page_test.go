@@ -226,7 +226,7 @@ func TestDiskPageStatesAndSnapshots(t *testing.T) {
 			}
 			a := DiskPageActions{StartScan: func() {}, Up: func() {}, ClearSelection: func() {}, RequestDeleteSelected: func() {}, SwitchVolume: func(core.VolumeID) {}, SetTab: func(DiskTab) {}, Navigate: func(uint32) {}, SetCrumbsExpanded: func(bool) {}, ToggleSelected: func(DiskPageRow) {}, RequestDelete: func(DiskPageRow) {}, SetViewSelected: func(bool) {}, SetRecycleBin: func(bool) {}, CopyPath: func(string) {}}
 			tt := diskPageTester(&s, a)
-			want := map[string]string{"tree": "Directory Tree", "files": "Largest Files Breakdown", "prompt": "Select a drive to analyze storage hierarchy", "loading": "Reading native index", "error": "Disk analysis failed: Access denied", "partial": "Partial index · Some folders were inaccessible", "empty": "Directory is empty", "chinese": "Disk Lens 磁盘透镜", "deep": core.FmtSize(s.UniqueSize) + " Scanned"}[mode]
+			want := map[string]string{"tree": "Directory Tree", "files": "Largest Files", "prompt": "Select a drive to analyze storage hierarchy", "loading": "Reading native index", "error": "Disk analysis failed: Access denied", "partial": "Partial index · Some folders were inaccessible", "empty": "Directory is empty", "chinese": "Disk Lens 磁盘透镜", "deep": core.FmtSize(s.UniqueSize) + " Scanned"}[mode]
 			if !tt.HasText(want) {
 				t.Fatalf("missing %q: %v", want, tt.Texts())
 			}
@@ -273,7 +273,7 @@ func TestDiskPageBreakdownPhysicalApparentAndUnique(t *testing.T) {
 			other = item.name
 		}
 	}
-	if other != "Other used space" {
+	if other != "Other used" {
 		t.Fatalf("unlisted used space labelled %q", other)
 	}
 	s.AtRoot = false

@@ -52,7 +52,7 @@ func TestDashboardActions(t *testing.T) {
 		wantRoutes   int
 		wantReview   bool
 	}{
-		{name: "idle", circle: "Click to Start Smart Scan", wantScans: 2},
+		{name: "idle", circle: "Click to Start Scan", wantScans: 2},
 		{name: "empty", circle: "No Junk Found", snapshot: appui.Dashboard{Scanned: true}, wantScans: 1, wantRoutes: 1},
 		{name: "found", circle: "Cleanable Found", snapshot: appui.Dashboard{Scanned: true, HasJunk: true}, wantScans: 1, wantRoutes: 1, wantReview: true},
 		{name: "scanning", circle: "Checking system caches and dev leftovers", snapshot: appui.Dashboard{Scanning: true}},

@@ -18,10 +18,10 @@ func statusCard(c *ui.Context, key string) ui.Element {
 func statusHeader(c *ui.Context, title, chip string, view View) {
 	ui.Row(c).FillWidth().Gap(8).Margin(0, 0, 16, 0).Children(func() {
 		icon(c, view, muted, 16)
-		ui.Text(c, title).MinWidth(0).FontSize(14).FixedLineHeight(20).FontWeight(600).TextColor(text)
+		ui.Text(c, title).MinWidth(0).SingleLine().FontSize(14).FixedLineHeight(20).FontWeight(600).TextColor(text)
 		ui.Spacer(c)
 		if chip != "" {
-			ui.Text(c, chip).MinWidth(0).MaxWidth(115).Clip().FontSize(12).FixedLineHeight(16).Padding(2, 6).Radius(6).Background(surfaceLow).TextColor(muted)
+			ui.Text(c, chip).MinWidth(0).MaxWidth(115).Clip().SingleLine().FontSize(12).FixedLineHeight(16).Padding(2, 6).Radius(6).Background(surfaceLow).TextColor(muted)
 		}
 	})
 }

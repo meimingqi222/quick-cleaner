@@ -72,7 +72,7 @@ func (s *StatusPage) processRows(filtered []core.ProcInfo) []statusProcessRow {
 	return rows
 }
 
-var statusColumnWidths = []float32{0, 72, 80, 54, 74, 58, 82}
+var statusColumnWidths = []float32{0, 72, 80, 64, 74, 58, 82}
 var statusColumnKeys = []StatusSortKey{StatusSortName, StatusSortCPU, StatusSortMemory, StatusSortThreads, StatusSortCPUTime, StatusSortPID, StatusSortUser}
 
 func (s *StatusPage) renderProcesses(c *ui.Context, a StatusPageActions) {

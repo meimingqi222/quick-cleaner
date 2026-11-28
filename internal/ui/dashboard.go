@@ -243,11 +243,11 @@ func (s Dashboard) sidebar(c *ui.Context, active View, actions DashboardActions)
 					ui.Text(c, s.Freed).FontSize(13).FixedLineHeight(17).Bold().TextColor(primary)
 				})
 			})
-			ui.Row(c).Padding(0, 4).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).Padding(0, 4).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Text(c, t.language).FontSize(12).TextColor(muted).NoWrap().Shrink(0)
 				ui.Row(c).Shrink(0).Padding(2).Gap(2).Radius(8).Background(card).Border(1, outlineVariant.Alpha(.5)).Children(func() {
 					for _, lang := range []Language{Chinese, English} {
-						pill := ui.ButtonBase(c.Key(fmt.Sprintf("lang-%d", lang))).Padding(2, 8).Radius(6).Cursor(ui.CursorPointer)
+						pill := ui.ButtonBase(c.Key(fmt.Sprintf("lang-%d", lang))).Padding(2, 6).Radius(6).Cursor(ui.CursorPointer)
 						fg, weight := muted, 400
 						if lang == s.Language {
 							pill.Background(primaryFixed)

@@ -272,14 +272,14 @@ func (s TrayPopover) renderTrayActions(c *ui.Context, a TrayPopoverActions, t tr
 					{"tray-search", Search, OverviewAction{Kind: OverviewOpenView, View: Search}},
 					{"tray-declutter", Declutter, OverviewAction{Kind: OverviewOpenView, View: Declutter}},
 				} {
-					b := ui.ButtonBase(c.Key(item.key)).Grow(1).MinWidth(0).Padding(6, 4).Radius(6).Border(1, outlineVariant.Alpha(.4)).Column().Center().Gap(4).Cursor(ui.CursorPointer).Disabled(a.Emit == nil)
+					b := ui.ButtonBase(c.Key(item.key)).Grow(1).MinWidth(0).Padding(6, 2).Radius(6).Border(1, outlineVariant.Alpha(.4)).Column().Center().Gap(4).Cursor(ui.CursorPointer).Disabled(a.Emit == nil)
 					interactive(b, card, surfaceLow, surfaceHigh, a.Emit != nil)
 					if b.Hovered() {
 						b.BorderColor(primary)
 					}
 					b.Children(func() {
 						icon(c, item.view, primary, 15)
-						ui.Text(c, nav[item.view]).FontSize(12).FixedLineHeight(16).FontWeight(500)
+						ui.Text(c, nav[item.view]).FontSize(12).FixedLineHeight(16).FontWeight(500).SingleLine()
 					})
 					if b.Clicked() {
 						a.emit(item.action)

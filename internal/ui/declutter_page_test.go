@@ -107,7 +107,7 @@ func TestDeclutterSelectionRequestsContextAndBusy(t *testing.T) {
 			if tt.HasText("hidden.iso") {
 				t.Fatal("filter ignored")
 			}
-			if !tt.HasText("1 items selected • " + core.FmtSize(200_000_000) + " total") {
+			if !tt.HasText("Selected: 1 • " + core.FmtSize(200_000_000) + " total") {
 				t.Fatal("large-file summary must reflect filtered selection", tt.Texts())
 			}
 		case DeclutterDuplicates:
@@ -254,7 +254,7 @@ func TestDeclutterDisplayCapsDoNotTruncateSelectedSummary(t *testing.T) {
 		s.Downloads = append(s.Downloads, core.DownloadItem{Filename: fmt.Sprintf("download-%d", i), Selected: true, Size: 1000})
 	}
 	tt := declutterTester(&s, DeclutterPageActions{})
-	if tt.HasText("download-100") || !tt.HasText("101 items selected • "+core.FmtSize(101_000)+" total") {
+	if tt.HasText("download-100") || !tt.HasText("Selected: 101 • "+core.FmtSize(101_000)+" total") {
 		t.Fatal(tt.Texts())
 	}
 	s.Tab = DeclutterDuplicates
@@ -262,7 +262,7 @@ func TestDeclutterDisplayCapsDoNotTruncateSelectedSummary(t *testing.T) {
 		s.Duplicates = append(s.Duplicates, core.DuplicateGroup{Filename: fmt.Sprintf("group-%d", i), SizePerCopy: 1000, Files: []core.DuplicateFileItem{{Selected: true}}})
 	}
 	tt.Frame()
-	if tt.HasText("group-50") || !tt.HasText("51 items selected • "+core.FmtSize(51_000)+" total") {
+	if tt.HasText("group-50") || !tt.HasText("Selected: 51 • "+core.FmtSize(51_000)+" total") {
 		t.Fatal(tt.Texts())
 	}
 	s.Tab = DeclutterSimilarPhotos
@@ -270,7 +270,7 @@ func TestDeclutterDisplayCapsDoNotTruncateSelectedSummary(t *testing.T) {
 		s.Photos = append(s.Photos, core.PhotoGroup{Title: core.NewText("组", fmt.Sprintf("photos-%d", i)), Photos: []core.PhotoItem{{IsBestShot: true}, {Filename: "copy", Selected: true, Size: 1000}}})
 	}
 	tt.Frame()
-	if tt.HasText("photos-30") || !tt.HasText("31 items selected • "+core.FmtSize(31_000)+" total") {
+	if tt.HasText("photos-30") || !tt.HasText("Selected: 31 • "+core.FmtSize(31_000)+" total") {
 		t.Fatal(tt.Texts())
 	}
 }

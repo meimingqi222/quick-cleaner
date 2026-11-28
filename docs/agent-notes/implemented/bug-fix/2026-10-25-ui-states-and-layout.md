@@ -30,7 +30,8 @@ information:
 - `DeclutterPage.Shown` with `ShowMore` lists one more page per click. The
   controller resets it on a new scan.
 - The disk ring writes each summary part on its own line. Unlisted physical
-  usage is "Other used space", and files show their type icon.
+  usage is "Other used" (shortened from "Other used space" on 2026-11-28 so
+  the 290px legend no longer truncates it), and files show their type icon.
 - The tray disk list takes only its own height, and the slack goes above the
   quick actions. Card sizes and the percentage get their own lines; only the
   label truncates.

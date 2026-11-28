@@ -162,7 +162,8 @@ func (s ConfirmationDialog) Render(c *ui.Context, a ConfirmationDialogActions) {
 				accept = func() { a.Accept(s.ID) }
 			}
 			productDialogButton(c, "confirm-cancel", t.cancel, s.Busy, false, false, cancel)
-			productDialogButton(c, "confirm-accept", label, s.Busy || s.AcceptDisabled, s.Kind == ConfirmInstallHelper || s.Kind == ConfirmInstallUpdate, s.Kind != ConfirmInstallHelper && s.Kind != ConfirmInstallUpdate, accept)
+			// The button follows the same neutral/danger choice as the icon tile.
+			productDialogButton(c, "confirm-accept", label, s.Busy || s.AcceptDisabled, neutral, !neutral, accept)
 		})
 	})
 }
@@ -271,11 +272,7 @@ func (s UpdateDialog) Render(c *ui.Context, a UpdateDialogActions) {
 			body = core.Truncate(body, 240)
 		}
 	case core.UpdateDownloading:
-		p := status.Progress.Percent
-		if math.IsNaN(float64(p)) || math.IsInf(float64(p), 0) {
-			p = 0
-		}
-		title, body, label = t.downloading, fmt.Sprintf("%.0f%%", max(float32(0), min(float32(100), p))), t.downloading
+		title, label = t.downloading, t.downloading
 	case core.UpdateVerifying:
 		title, label = t.verifying, t.verifying
 	case core.UpdateDownloaded:
@@ -285,15 +282,27 @@ func (s UpdateDialog) Render(c *ui.Context, a UpdateDialogActions) {
 	case core.UpdateError:
 		title, body, label, enabled, primaryAction = t.failed, status.Message, t.retry, true, a.Retry
 	}
-	productDialogFrame(c, "product-update", t.update, 420, 20, 16, func() {
+	productDialogFrame(c, "product-update", t.update, 520, 24, 16, func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Image(c, logo).Size(36, 36).Shrink(0)
 			ui.Column(c).Children(func() { ui.Text(c, t.update).FontSize(16).Bold(); ui.Text(c, title).FontSize(14).TextColor(muted) })
 		})
-		if body != "" {
-			ui.Column(c).MaxHeight(120).Clip().Children(func() { ui.Text(c, body).FontSize(14).TextColor(outline) })
+		// Update errors are raw Go errors in English; lead with localized copy and keep the cause as detail.
+		if status.Kind == core.UpdateError {
+			ui.Text(c, t.failedBody).FontSize(14).TextColor(muted)
 		}
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		if body != "" {
+			size, color := float32(14), muted
+			if status.Kind == core.UpdateError {
+				size, color = 12, outline
+			}
+			ui.Column(c).MaxHeight(120).Clip().Children(func() { ui.Text(c, body).FontSize(size).TextColor(color) })
+		}
+		if status.Kind == core.UpdateDownloading {
+			updateProgress(c, status.Progress)
+		}
+		// One footer row like the other dialogs: secondary links left, Later and the primary action right.
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
 			if status.Kind == core.UpdateAvailable {
 				productDialogButton(c, "update-skip", t.skip, false, false, false, a.SkipVersion)
 			}
@@ -306,8 +315,28 @@ func (s UpdateDialog) Render(c *ui.Context, a UpdateDialogActions) {
 			}
 			ui.Spacer(c)
 			productDialogButton(c, "update-later", t.later, false, false, false, a.Later)
+			productDialogButton(c, "update-primary", label, !enabled, true, false, primaryAction)
 		})
-		productDialogButton(c, "update-primary", label, !enabled, true, false, primaryAction)
+	})
+}
+
+func updateProgress(c *ui.Context, progress core.DownloadProgress) {
+	p := progress.Percent
+	if math.IsNaN(float64(p)) || math.IsInf(float64(p), 0) {
+		p = 0
+	}
+	p = max(float32(0), min(float32(100), p))
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Box(c).FillWidth().Height(6).Radius(999).Clip().Background(surfaceHighest).Children(func() {
+			ui.Box(c).WidthPercent(p).FillHeight().Radius(999).Background(primary)
+		})
+		ui.Row(c).FillWidth().Children(func() {
+			ui.Text(c, fmt.Sprintf("%.0f%%", p)).FontSize(12).Bold().TextColor(primary)
+			ui.Spacer(c)
+			if progress.Total != nil && *progress.Total > 0 {
+				ui.Text(c, core.FmtSize(progress.Transferred)+" / "+core.FmtSize(*progress.Total)).FontSize(12).TextColor(outline)
+			}
+		})
 	})
 }
 
@@ -329,7 +358,7 @@ func (s PermissionDialog) Render(c *ui.Context, a PermissionDialogActions) {
 	}
 	t := productDialogStrings(s.Language)
 	productDialogFrame(c, "product-fda", t.fdaTitle, 580, 24, 16, func() {
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(48, 48).Shrink(0).Radius(12).Border(1, primary.Alpha(.4)).Background(primaryFixed).Center().Children(func() { productDialogShield(c, primary, 22) })
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, t.fdaTitle).FontSize(18).Bold()
@@ -338,27 +367,29 @@ func (s PermissionDialog) Render(c *ui.Context, a PermissionDialogActions) {
 		})
 		ui.Column(c).Gap(8).Children(func() {
 			for i, step := range t.steps {
-				ui.Row(c).FillWidth().Padding(8).Gap(12).Radius(8).Background(surfaceLow).Children(func() {
-					ui.Text(c, fmt.Sprint(i+1)).Size(22, 22).Shrink(0).Center().Radius(999).Background(primaryFixed).TextColor(primary).FontSize(12).Bold()
-					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() { ui.Text(c, step[0]).FontSize(12).Bold(); ui.Text(c, step[1]).FontSize(12).TextColor(muted) })
+				ui.Row(c).FillWidth().Padding(10, 12).Gap(12).AlignItems(ui.Center).Radius(8).Background(surfaceLow).Children(func() {
+					// Text's own Center() does not center the glyph inside a sized box.
+					ui.Box(c).Size(24, 24).Shrink(0).Radius(999).Background(primaryFixed).Center().Children(func() {
+						ui.Text(c, fmt.Sprint(i+1)).TextColor(primary).FontSize(12).Bold()
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() { ui.Text(c, step[0]).FontSize(12).Bold(); ui.Text(c, step[1]).FontSize(12).TextColor(muted) })
 				})
 			}
 		})
-		ui.Text(c, t.notice).FontSize(12).TextColor(outline).Padding(8, 12).Radius(8).Background(surfaceHigh)
+		ui.Text(c, t.notice).FontSize(12).FixedLineHeight(18).TextColor(muted).Padding(10, 12).Radius(8).Background(primaryFixed.Alpha(.45)).Border(1, primary.Alpha(.15))
 		if status := s.Status.Get(s.Language); status != "" {
-			ui.Text(c, status).FontSize(12).TextColor(muted)
+			ui.Text(c, status).FontSize(12).TextColor(caution)
 		}
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(outlineVariant.Alpha(.4)).Children(func() {
-			dontAsk := s.DontAsk
-			check := ui.Checkbox(c.Key("fda-dont-ask"), &dontAsk, t.dontAsk).FontSize(12).MinWidth(0).Shrink(1).Disabled(s.Busy || a.SetDontAsk == nil)
-			if check.Changed() && !s.Busy && a.SetDontAsk != nil {
-				a.SetDontAsk(dontAsk)
-			}
-			ui.Row(c).Shrink(0).Gap(8).Justify(ui.End).Children(func() {
-				productDialogButton(c, "fda-later", t.configureLater, s.Busy, false, false, a.Later)
-				productDialogButton(c, "fda-check", t.check, s.Busy, false, false, a.CheckStatus)
-				productDialogButton(c, "fda-settings", t.settings, s.Busy, true, false, a.OpenSettings)
-			})
+		// The checkbox gets its own row: beside three buttons its label wraps in English.
+		dontAsk := s.DontAsk
+		check := ui.Checkbox(c.Key("fda-dont-ask"), &dontAsk, t.dontAsk).FontSize(12).Disabled(s.Busy || a.SetDontAsk == nil)
+		if check.Changed() && !s.Busy && a.SetDontAsk != nil {
+			a.SetDontAsk(dontAsk)
+		}
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.End).Padding(12, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(outlineVariant.Alpha(.4)).Children(func() {
+			productDialogButton(c, "fda-later", t.configureLater, s.Busy, false, false, a.Later)
+			productDialogButton(c, "fda-check", t.check, s.Busy, false, false, a.CheckStatus)
+			productDialogButton(c, "fda-settings", t.settings, s.Busy, true, false, a.OpenSettings)
 		})
 	})
 }

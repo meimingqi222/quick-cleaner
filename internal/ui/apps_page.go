@@ -384,7 +384,7 @@ func (s AppsPage) actionsWidth() float32 {
 	if s.MacOS {
 		return 120
 	}
-	return 190
+	return 205
 }
 
 func (s AppsPage) appRow(c *ui.Context, a AppsPageActions, t appsPageCopy, app AppsPageApp) {

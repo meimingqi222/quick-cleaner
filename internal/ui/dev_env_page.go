@@ -184,9 +184,9 @@ func (s DevEnvPage) masterRow(c *ui.Context, a DevEnvPageActions, t devEnvCopy, 
 						badge, accent = t.base, true
 					}
 				case core.DevPythonInterpreter:
-					badge = "System"
+					badge = t.system
 					if item.Kind.Scope == core.SiteUser {
-						badge, accent = "User", true
+						badge, accent = t.user, true
 					}
 				case core.DevVirtualEnv:
 					badge = string(item.Kind.VenvManager)
@@ -197,7 +197,7 @@ func (s DevEnvPage) masterRow(c *ui.Context, a DevEnvPageActions, t devEnvCopy, 
 				case core.DevPipPackage:
 					badge = "pip"
 				}
-				devBadge(c, badge, accent)
+				devBadge(c, badge, accent, item.ID == s.ActiveID)
 			})
 			sub := s.displayPath(item.Path)
 			if item.Kind.PackageCount != nil {
@@ -221,10 +221,14 @@ func (s DevEnvPage) masterRow(c *ui.Context, a DevEnvPageActions, t devEnvCopy, 
 	}
 }
 
-func devBadge(c *ui.Context, label string, accent bool) {
+// The selected row is already primaryFixed, so an accent badge there needs a card fill to stay visible.
+func devBadge(c *ui.Context, label string, accent, onSelected bool) {
 	fg, bg := text, surfaceHigh
 	if accent {
 		fg, bg = primary, primaryFixed
+		if onSelected {
+			bg = card
+		}
 	}
 	ui.Text(c, label).Shrink(0).FontSize(12).Padding(1, 8).Radius(999).TextColor(fg).Background(bg)
 }
@@ -260,7 +264,7 @@ func (s DevEnvPage) detail(c *ui.Context, a DevEnvPageActions, t devEnvCopy, que
 							ui.Text(c, t.active).Shrink(0).FontSize(12).Padding(1, 8).Radius(999).TextColor(caution).Background(cautionContainer)
 						}
 						if !removable {
-							devBadge(c, t.displayOnly, false)
+							devBadge(c, t.displayOnly, false, false)
 						}
 					})
 					ui.Text(c, s.displayPath(item.Path)).FillWidth().FontSize(12).TextColor(outline).SingleLine().Tooltip(s.displayPath(item.Path))
@@ -302,7 +306,7 @@ func (s DevEnvPage) detail(c *ui.Context, a DevEnvPageActions, t devEnvCopy, que
 				ui.Text(c, t.executables).FontSize(12).Bold().TextColor(outline)
 				ui.Row(c).FillWidth().Wrap().Padding(12).Gap(8).Radius(6).Background(surfaceLow).Children(func() {
 					for _, executable := range executables {
-						devBadge(c, executable, true)
+						devBadge(c, executable, true, false)
 					}
 				})
 			}
@@ -349,7 +353,7 @@ func (s DevEnvPage) packageRow(c *ui.Context, a DevEnvPageActions, t devEnvCopy,
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Text(c, item.DisplayName()).MinWidth(0).NoWrap().MaxLines(1).FontSize(14).Bold()
 				if item.Kind.Version != nil {
-					devBadge(c, "v"+*item.Kind.Version, true)
+					devBadge(c, "v"+*item.Kind.Version, true, false)
 				}
 				if changed := s.ChangedLabels[item.ID]; changed != "" {
 					ui.Text(c, "· "+changed).FontSize(12).TextColor(outline)

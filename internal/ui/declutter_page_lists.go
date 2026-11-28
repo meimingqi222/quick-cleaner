@@ -99,8 +99,10 @@ func (s DeclutterPage) fileRow(c *ui.Context, a DeclutterPageActions, key, name,
 		if row.Clicked() && toggle != nil {
 			toggle()
 		}
-		s.button(c, key+"-reveal", s.tr("reveal"), func() { a.Reveal(path) }, a.Reveal != nil).Padding(3, 8)
-		s.button(c, key+"-open", s.tr("open"), func() { a.Open(path) }, a.Open != nil).Padding(3, 8)
+		ui.Row(c).Width(declutterActionsWidth).Shrink(0).Gap(6).Justify(ui.End).Children(func() {
+			s.button(c, key+"-reveal", s.tr("reveal"), func() { a.Reveal(path) }, a.Reveal != nil).Padding(3, 8)
+			s.button(c, key+"-open", s.tr("open"), func() { a.Open(path) }, a.Open != nil).Padding(3, 8)
+		})
 		if s.Tab == DeclutterDuplicates {
 			if kind != "" {
 				fg, bg := outline, surfaceHigh
@@ -110,21 +112,24 @@ func (s DeclutterPage) fileRow(c *ui.Context, a DeclutterPageActions, key, name,
 				ui.Text(c, kind).FontSize(12).Bold().Padding(2, 8).Radius(999).TextColor(fg).Background(bg)
 			}
 		} else {
-			ui.Text(c, kind).Width(85).FontSize(12).TextColor(muted).SingleLine()
-			ui.Text(c, core.FmtSize(size)).Width(90).FontSize(12).Bold().TextColor(primary)
+			ui.Text(c, kind).Width(declutterColumnWidth).Shrink(0).FontSize(12).TextColor(muted).SingleLine()
+			ui.Text(c, core.FmtSize(size)).Width(declutterColumnWidth).Shrink(0).FontSize(12).Bold().TextColor(primary)
 		}
 		if date != "" {
-			ui.Text(c, date).Width(90).FontSize(12).TextColor(muted).SingleLine()
+			ui.Text(c, date).Width(declutterColumnWidth).Shrink(0).FontSize(12).TextColor(muted).SingleLine()
 		}
 	})
 }
 
+// List rows and the columns header share these widths so headers sit over their cells.
+const declutterActionsWidth, declutterColumnWidth = 140, 100
+
 func (s DeclutterPage) columns(c *ui.Context, date string) {
 	ui.Row(c).FillWidth().Padding(12, 16).Gap(12).Background(surfaceLow).Children(func() {
 		ui.Text(c, s.tr("name")).Grow(1).FontSize(12).Bold().TextColor(outline)
-		ui.Box(c).Width(140)
+		ui.Box(c).Width(declutterActionsWidth).Shrink(0)
 		for _, k := range []string{"kind", "size", date} {
-			ui.Text(c, s.tr(k)).Width(100).Shrink(0).FontSize(12).Bold().TextColor(outline).NoWrap()
+			ui.Text(c, s.tr(k)).Width(declutterColumnWidth).Shrink(0).FontSize(12).Bold().TextColor(outline).NoWrap()
 		}
 	})
 }
@@ -273,7 +278,7 @@ func (s DeclutterPage) overview(c *ui.Context, a DeclutterPageActions) {
 	for _, pair := range [][2]DeclutterTab{{DeclutterDownloads, DeclutterLargeFiles}, {DeclutterDuplicates, DeclutterSimilarPhotos}} {
 		ui.Row(c).FillWidth().Gap(16).Children(func() {
 			for _, tab := range pair {
-				b := ui.ButtonBase(c.Key(fmt.Sprintf("declutter-card-%d", tab))).MinWidth(0).Height(195).Padding(16).Radius(12).Background(card).Border(1, outlineVariant.Alpha(.45)).Disabled(a.SetTab == nil).Label(s.title(tab))
+				b := ui.ButtonBase(c.Key(fmt.Sprintf("declutter-card-%d", tab))).MinWidth(0).Height(195).Padding(16).AlignItems(ui.Start).Radius(12).Background(card).Border(1, outlineVariant.Alpha(.45)).Disabled(a.SetTab == nil).Label(s.title(tab))
 				if tab == DeclutterLargeFiles {
 					b.Width(310).Shrink(0)
 				} else {
@@ -332,7 +337,11 @@ func (s DeclutterPage) overview(c *ui.Context, a DeclutterPageActions) {
 							}
 							ui.Text(c, label).FontSize(12).TextColor(declutterError)
 						case DeclutterDuplicates:
-							ui.Text(c, fmt.Sprintf("%d %s", len(s.Duplicates), s.tr("sets"))).FontSize(18).Bold()
+							sets := s.tr("sets")
+							if len(s.Duplicates) == 1 {
+								sets = s.tr("set")
+							}
+							ui.Text(c, fmt.Sprintf("%d %s", len(s.Duplicates), sets)).FontSize(18).Bold()
 							ui.Text(c, s.tr("select")).FontSize(12).TextColor(primary)
 						case DeclutterSimilarPhotos:
 							status := s.tr("pending")

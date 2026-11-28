@@ -10,7 +10,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 )
 
-var diskColors = [6]ui.Color{primaryBright, ui.Hex("#7547ab"), ui.Hex("#059669"), ui.Hex("#d97706"), ui.Hex("#10b981"), ui.Hex("#64748b")}
+var diskColors = [6]ui.Color{primaryBright, ui.Hex("#7547ab"), ui.Hex("#059669"), ui.Hex("#d97706"), ui.Hex("#0891b2"), ui.Hex("#64748b")}
 
 type diskBreakdownItem struct {
 	name  string

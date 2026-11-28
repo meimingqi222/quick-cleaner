@@ -108,7 +108,7 @@ func (s DeclutterPage) photoCard(c *ui.Context, a DeclutterPageActions, gi, pi i
 				ui.Text(c, p.Filename).FontSize(12).Bold().SingleLine()
 			} else {
 				selected := p.Selected
-				check := ui.Checkbox(c.Key(key+"-select"), &selected, p.Filename).Label(fmt.Sprintf(s.tr("selectionLabel"), p.Filename)).Disabled(s.busy() || a.TogglePhoto == nil)
+				check := ui.Checkbox(c.Key(key+"-select"), &selected, p.Filename).FontSize(12).Label(fmt.Sprintf(s.tr("selectionLabel"), p.Filename)).Disabled(s.busy() || a.TogglePhoto == nil)
 				if check.Changed() && a.TogglePhoto != nil {
 					a.TogglePhoto(gi, pi)
 				}

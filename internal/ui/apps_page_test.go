@@ -195,7 +195,7 @@ func TestAppsPageResidualReviewAndActionBar(t *testing.T) {
 		s.Residuals[0].Selected = on
 	}}
 	tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, a) }, 1280, 800)
-	for _, label := range []string{"Found 1 residual items for \"Alpha\"", "Certain", "Cache directory", "Directory", "/Users/test/Cache/Alpha"} {
+	for _, label := range []string{"Residual items for \"Alpha\": 1", "Certain", "Cache directory", "Directory", "/Users/test/Cache/Alpha"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing residual %q", label)
 		}

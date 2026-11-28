@@ -93,7 +93,7 @@ func (s DiskPage) RenderContent(c *ui.Context, a DiskPageActions) {
 				ui.Text(c, t.prompt).FontSize(16).Bold()
 				ui.Row(c).MaxWidth(720).Wrap().Justify(ui.Center).Gap(12).Children(func() {
 					for _, v := range s.Volumes {
-						b := ui.ButtonBase(c.Key("disk-initial-volume-"+v.ID.Mount)).Width(220).Padding(12, 16).Radius(12).Border(2, outlineVariant.Alpha(.6)).Gap(12).Disabled(a.SwitchVolume == nil)
+						b := ui.ButtonBase(c.Key("disk-initial-volume-"+v.ID.Mount)).Width(290).Padding(12, 16).Radius(12).Border(2, outlineVariant.Alpha(.6)).Gap(12).Disabled(a.SwitchVolume == nil)
 						fg := text
 						if v.ID == s.Volume {
 							b.Background(primaryFixed).BorderColor(primary)
@@ -106,7 +106,7 @@ func (s DiskPage) RenderContent(c *ui.Context, a DiskPageActions) {
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 								ui.Text(c, s.volumeLabel(v.ID)).FontSize(14).Bold().TextColor(fg).SingleLine()
 								if usage := s.volumeUsage(v.Space); usage != "" {
-									ui.Text(c, usage).FontSize(12).TextColor(outline)
+									ui.Text(c, usage).FontSize(12).TextColor(outline).SingleLine()
 								}
 							})
 						})
@@ -205,7 +205,7 @@ func (s DiskPage) browser(c *ui.Context, a DiskPageActions) {
 				a.SetViewSelected(!s.HeaderSelected)
 			}
 			ui.Text(c, t.name).Grow(1).FontSize(12).Bold().TextColor(outline)
-			ui.Text(c, t.size).Width(90).Shrink(0).FontSize(12).Bold().TextColor(outline)
+			ui.Text(c, t.size).Width(90).Shrink(0).FontSize(12).Bold().TextColor(outline).TextAlign(ui.End)
 			ui.Text(c, t.action).Width(40).Shrink(0).FontSize(12).TextColor(outline)
 		})
 		if len(s.Rows) == 0 {

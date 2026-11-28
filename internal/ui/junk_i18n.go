@@ -26,7 +26,7 @@ func junkStrings(l Language) junkCopy {
 			unscannedTitle: "System Junk Not Scanned Yet", startScan: "Start Full Scan",
 			selected: "Selected for Cleaning", items: "%d items", selectedItems: "(%d items)", clean: "Clean Now", preparing: "Preparing…", exclude: "Exclude", release: "Quit apps and clean", files: "%s files",
 			bannerDone: "Cleanup complete — freed %s (%s files removed)", bannerNothing: "Cleanup complete — nothing additional needed removal", bannerSkippedSub: "Active cache files held by running apps were automatically skipped",
-			failed: "%d item(s) could not be cleaned", showDetails: "Show details ▾", hideDetails: "Hide details ▴", more: "%d more not shown",
+			failed: "Items not cleaned: %d", showDetails: "Show details ▾", hideDetails: "Hide details ▴", more: "%d more not shown",
 			batch: [4]string{"Recommended", "Select All", "Invert", "Clear All"},
 		}
 	}
