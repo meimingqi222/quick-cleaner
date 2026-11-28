@@ -63,7 +63,7 @@ en = "Windows\\Logs"
 category = "Logs"
 operation = "contents"
 disposal = "permanent"
-recommended = true
+recommended = false
 
 [[entries]]
 root = "user_temp"
@@ -83,14 +83,14 @@ en = "CrashDumps"
 category = "Logs"
 operation = "contents"
 disposal = "permanent"
-recommended = true
+recommended = false
 
 [[entries]]
 root = "local"
 path = "D3DSCache"
 zh = "D3D 着色器缓存"
 en = "D3D shader cache"
-category = "Logs"
+category = "UserCache"
 operation = "contents"
 disposal = "permanent"
 recommended = true

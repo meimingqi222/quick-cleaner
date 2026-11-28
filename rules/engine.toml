@@ -173,7 +173,7 @@ group = "general"
 # 所以 `~/Library/Logs` 按顶层子目录展开，非日志的条目各自降级
 # （`system::push_log_dir_targets`）。
 [categories.Logs]
-safety = "safe"
+safety = "caution"
 group = "general"
 
 [categories.RecycleBin]

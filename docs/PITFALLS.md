@@ -1643,3 +1643,13 @@ Note: `2026-11-28-windows-ui-polish.md`
 - **防护**：`core.IsSystemManagedLocation` 单点识别 `Program Files` / `Program Files (x86)` 子树与 `Windows\Installer` / `Windows\SoftwareDistribution`；Disk Lens 行据此标保护并撤掉任意删除授权，`LargestFiles` 的隐藏目录集合按父链跳过这些子树，不能在堆外过滤或在大文件热路径逐项跑 `IsProtected`/`PathOf`。窗口最小尺寸保持 1000×700。
 - **禁止回退**：不要把 `Program Files` 子文件重新交给 Disk Lens 裸删；不要为了开放卸载/包管理通道而改 `IsProtected` 总开关；不要在视图里复制第二份系统路径黑名单；不要把最小窗口尺寸撤掉而不先完成响应式重构。
 - **测试**：`TestWindowsSafetyPolicy`、`TestLargestFilesHidesWindowsManagedSubtrees`，红绿证据见 Note。
+
+## P138 Windows 系统日志和崩溃转储是诊断证据，不能默认永久删除
+
+Note: `2026-11-28-smart-clean-default-diagnostics.md`
+
+- **症状**：`C:\Windows\Logs` 与 `%LOCALAPPDATA%\CrashDumps` 在智能清理推荐项里默认勾选，确认后被永久删除。
+- **根因**：Windows 规则把两类诊断证据标成 `recommended = true`；`D3DSCache` 又错归 Logs，掩盖了“缓存”和“诊断证据”的边界。
+- **防护**：`Windows\Logs` 与 `CrashDumps` 仍展示但 `recommended = false`；`Logs` 类别为 `caution`；`D3DSCache` 归 `UserCache` 并可默认勾选。
+- **禁止回退**：不能只改类别策略而保留逐 target 的 `recommended = true`（默认勾选单位是 target）；不能隐藏这些目标（用户仍可手动选择）；不能把崩溃转储、`.etl`/CBS/DISM 诊断现场当成可重建缓存；不能把着色器缓存重新归到日志类别。
+- **测试**：`TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache`、`TestJunkPageExclusionsFailuresAndLocalization`，红绿证据见 Note。
