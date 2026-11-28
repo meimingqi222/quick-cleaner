@@ -1,0 +1,387 @@
+package platform
+
+import (
+	"encoding/binary"
+	"errors"
+	"reflect"
+	"testing"
+	"unicode/utf16"
+)
+
+func buildUSNV2Record(usn int64, fileRef, parentRef uint64, reason, attrs uint32, name string) []byte {
+	units := utf16.Encode([]rune(name))
+	nameBytes := len(units) * 2
+	recLen := (usnRecordV2MinSize + nameBytes + 7) &^ 7
+	b := make([]byte, recLen)
+	le := binary.LittleEndian
+	le.PutUint32(b[0:4], uint32(recLen))
+	le.PutUint16(b[4:6], 2)
+	le.PutUint16(b[6:8], 0)
+	le.PutUint64(b[8:16], fileRef)
+	le.PutUint64(b[16:24], parentRef)
+	le.PutUint64(b[24:32], uint64(usn))
+	le.PutUint32(b[40:44], reason)
+	le.PutUint32(b[52:56], attrs)
+	le.PutUint16(b[56:58], uint16(nameBytes))
+	le.PutUint16(b[58:60], usnRecordV2MinSize)
+	for i, u := range units {
+		le.PutUint16(b[usnRecordV2MinSize+i*2:], u)
+	}
+	return b
+}
+
+func buildUSNV3Record(usn int64, fileRefLow, fileRefHigh, parentRefLow, parentRefHigh uint64, reason, attrs uint32, name string) []byte {
+	units := utf16.Encode([]rune(name))
+	nameBytes := len(units) * 2
+	recLen := (usnRecordV3MinSize + nameBytes + 7) &^ 7
+	b := make([]byte, recLen)
+	le := binary.LittleEndian
+	le.PutUint32(b[0:4], uint32(recLen))
+	le.PutUint16(b[4:6], 3)
+	le.PutUint16(b[6:8], 0)
+	le.PutUint64(b[8:16], fileRefLow)
+	le.PutUint64(b[16:24], fileRefHigh)
+	le.PutUint64(b[24:32], parentRefLow)
+	le.PutUint64(b[32:40], parentRefHigh)
+	le.PutUint64(b[40:48], uint64(usn))
+	le.PutUint32(b[56:60], reason)
+	le.PutUint32(b[68:72], attrs)
+	le.PutUint16(b[72:74], uint16(nameBytes))
+	le.PutUint16(b[74:76], usnRecordV3MinSize)
+	for i, u := range units {
+		le.PutUint16(b[usnRecordV3MinSize+i*2:], u)
+	}
+	return b
+}
+
+func wrapUSNBuffer(nextUSN int64, recs ...[]byte) []byte {
+	var buf []byte
+	var hdr [8]byte
+	binary.LittleEndian.PutUint64(hdr[:], uint64(nextUSN))
+	buf = append(buf, hdr[:]...)
+	for _, r := range recs {
+		buf = append(buf, r...)
+	}
+	return buf
+}
+
+func TestUSNParseRecordsV2AndV3(t *testing.T) {
+	r1 := buildUSNV2Record(100, 0x000100000000002a, 0x0005000000000005, USNReasonFileCreate|USNReasonClose, 0x20, "hello.txt")
+	r2 := buildUSNV3Record(160, 0x0002000000000099, 0, 0x000100000000002a, 0, USNReasonRenameNewName, usnFileAttrDirectory, "中文😀")
+	buf := wrapUSNBuffer(240, r1, r2)
+
+	nextUSN, recs, err := ParseUSNRecords(buf)
+	if err != nil {
+		t.Fatalf("ParseUSNRecords failed: %v", err)
+	}
+	if nextUSN != 240 {
+		t.Fatalf("nextUSN = %d, want 240", nextUSN)
+	}
+	want := []USNRecord{
+		{
+			USN:            100,
+			FileRef:        0x000100000000002a,
+			ParentFileRef:  0x0005000000000005,
+			Reason:         USNReasonFileCreate | USNReasonClose,
+			FileAttributes: 0x20,
+			Name:           "hello.txt",
+		},
+		{
+			USN:            160,
+			FileRef:        0x0002000000000099,
+			ParentFileRef:  0x000100000000002a,
+			Reason:         USNReasonRenameNewName,
+			FileAttributes: usnFileAttrDirectory,
+			Name:           "中文😀",
+		},
+	}
+	if !reflect.DeepEqual(recs, want) {
+		t.Fatalf("records = %+v, want %+v", recs, want)
+	}
+
+	// Empty record list with valid 8-byte nextUSN header succeeds.
+	nextEmpty, emptyRecs, err := ParseUSNRecords(wrapUSNBuffer(512))
+	if err != nil || nextEmpty != 512 || len(emptyRecs) != 0 {
+		t.Fatalf("empty buffer = (%d, %v, %v)", nextEmpty, emptyRecs, err)
+	}
+}
+
+func TestUSNParseRecordsRejectsMalformed(t *testing.T) {
+	validV2 := buildUSNV2Record(10, 100, 5, USNReasonFileCreate, 0, "ok.txt")
+
+	cases := []struct {
+		name string
+		buf  []byte
+	}{
+		{name: "too short header", buf: []byte{1, 2, 3}},
+		{name: "trailing partial header", buf: append(wrapUSNBuffer(10), 1, 2, 3, 4)},
+		{name: "zero record length", buf: func() []byte {
+			b := append([]byte(nil), validV2...)
+			binary.LittleEndian.PutUint32(b[0:4], 0)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "record length exceeds buffer", buf: func() []byte {
+			b := append([]byte(nil), validV2...)
+			binary.LittleEndian.PutUint32(b[0:4], uint32(len(b)+8))
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "v2 shorter than min size", buf: func() []byte {
+			b := make([]byte, 40)
+			binary.LittleEndian.PutUint32(b[0:4], 40)
+			binary.LittleEndian.PutUint16(b[4:6], 2)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "v3 shorter than min size", buf: func() []byte {
+			b := make([]byte, 64)
+			binary.LittleEndian.PutUint32(b[0:4], 64)
+			binary.LittleEndian.PutUint16(b[4:6], 3)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "unsupported major version", buf: func() []byte {
+			b := append([]byte(nil), validV2...)
+			binary.LittleEndian.PutUint16(b[4:6], 4)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "v2 filename offset before header", buf: func() []byte {
+			b := append([]byte(nil), validV2...)
+			binary.LittleEndian.PutUint16(b[58:60], 56)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "v2 filename odd length", buf: func() []byte {
+			b := append([]byte(nil), validV2...)
+			binary.LittleEndian.PutUint16(b[56:58], 5)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "v2 filename out of bounds", buf: func() []byte {
+			b := append([]byte(nil), validV2...)
+			binary.LittleEndian.PutUint16(b[56:58], 200)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "v2 filename embedded NUL", buf: func() []byte {
+			b := buildUSNV2Record(10, 100, 5, USNReasonFileCreate, 0, "ab")
+			binary.LittleEndian.PutUint16(b[usnRecordV2MinSize+2:], 0)
+			return wrapUSNBuffer(10, b)
+		}()},
+		{name: "v3 nonzero high file ref fails closed", buf: wrapUSNBuffer(10,
+			buildUSNV3Record(10, 100, 1, 5, 0, USNReasonFileCreate, 0, "a.txt"))},
+		{name: "v3 nonzero high parent ref fails closed", buf: wrapUSNBuffer(10,
+			buildUSNV3Record(10, 100, 0, 5, 2, USNReasonFileCreate, 0, "a.txt"))},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := ParseUSNRecords(tc.buf); !errors.Is(err, ErrUSNMalformed) {
+				t.Fatalf("ParseUSNRecords(%s) err = %v, want ErrUSNMalformed", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestUSNReduceJournalContinuityFailClosed(t *testing.T) {
+	baseInfo := USNJournalInfo{
+		JournalID:      777,
+		FirstUSN:       100,
+		LowestValidUSN: 120,
+		NextUSN:        500,
+		MaxUSN:         10000,
+	}
+
+	// JournalIdChanged: zero or mismatched journal ID.
+	for _, tc := range []struct {
+		name      string
+		sinceID   uint64
+		journalID uint64
+	}{
+		{"zero journal id", 0, 0},
+		{"mismatched journal id", 776, 777},
+	} {
+		info := baseInfo
+		info.JournalID = tc.journalID
+		got := ReduceUSNRecords(`C:\`, "", tc.sinceID, 200, info, nil, nil)
+		if !got.RequiresFullScan || got.FullScanReason != "JournalIdChanged" {
+			t.Fatalf("%s: got %+v, want JournalIdChanged", tc.name, got)
+		}
+	}
+
+	// JournalWrapped: below LowestValidUSN, below FirstUSN, or ahead of NextUSN.
+	for _, tc := range []struct {
+		name     string
+		sinceUSN int64
+		info     USNJournalInfo
+	}{
+		{"below LowestValidUSN", 119, baseInfo},
+		{"below FirstUSN", 99, USNJournalInfo{JournalID: 777, FirstUSN: 100, LowestValidUSN: 50, NextUSN: 500}},
+		{"ahead of NextUSN", 501, baseInfo},
+	} {
+		got := ReduceUSNRecords(`C:\`, "", 777, tc.sinceUSN, tc.info, nil, nil)
+		if !got.RequiresFullScan || got.FullScanReason != "JournalWrapped" {
+			t.Fatalf("%s: got %+v, want JournalWrapped", tc.name, got)
+		}
+	}
+}
+
+func TestUSNReduceCreateModifyDeleteRenameAndNoise(t *testing.T) {
+	info := USNJournalInfo{JournalID: 42, FirstUSN: 10, LowestValidUSN: 10, NextUSN: 900}
+	live := map[uint64]string{
+		100: `C:\Users\Alice`,
+		200: `C:\Users\Alice\Docs`,
+	}
+	resolve := func(frn uint64) (string, bool) {
+		p, ok := live[frn]
+		return p, ok
+	}
+
+	records := []USNRecord{
+		// Noise: pure security, EA, indexable, bare close, dir basic-info only -> ignored.
+		{USN: 20, FileRef: 301, ParentFileRef: 100, Reason: USNReasonSecurityChange | USNReasonClose, Name: "sec.txt"},
+		{USN: 21, FileRef: 302, ParentFileRef: 100, Reason: USNReasonIndexableChange, Name: "idx.txt"},
+		{USN: 22, FileRef: 303, ParentFileRef: 100, Reason: USNReasonEAChange | USNReasonClose, Name: "ea.txt"},
+		{USN: 23, FileRef: 304, ParentFileRef: 100, Reason: USNReasonClose, Name: "close.txt"},
+		{USN: 24, FileRef: 200, ParentFileRef: 100, Reason: USNReasonBasicInfoChange | USNReasonClose, FileAttributes: usnFileAttrDirectory, Name: "Docs"},
+
+		// File events -> Paths.
+		{USN: 30, FileRef: 310, ParentFileRef: 100, Reason: USNReasonFileCreate | USNReasonDataExtend | USNReasonClose, Name: "new.bin"},
+		{USN: 31, FileRef: 311, ParentFileRef: 200, Reason: USNReasonDataOverwrite, Name: "edit.txt"},
+		{USN: 32, FileRef: 312, ParentFileRef: 200, Reason: USNReasonBasicInfoChange | USNReasonClose, Name: "touched.txt"},
+		{USN: 33, FileRef: 313, ParentFileRef: 200, Reason: USNReasonFileDelete | USNReasonClose, Name: "gone.txt"},
+		{USN: 34, FileRef: 314, ParentFileRef: 100, Reason: USNReasonRenameOldName, Name: "old.txt"},
+		{USN: 35, FileRef: 314, ParentFileRef: 200, Reason: USNReasonRenameNewName | USNReasonClose, Name: "moved.txt"},
+
+		// Directory create / rename / reparse -> MustRescan (old dir name & dir delete -> Paths).
+		{USN: 40, FileRef: 401, ParentFileRef: 100, Reason: USNReasonFileCreate, FileAttributes: usnFileAttrDirectory, Name: "NewDir"},
+		{USN: 41, FileRef: 402, ParentFileRef: 100, Reason: USNReasonRenameOldName, FileAttributes: usnFileAttrDirectory, Name: "OldDir"},
+		{USN: 42, FileRef: 402, ParentFileRef: 200, Reason: USNReasonRenameNewName, FileAttributes: usnFileAttrDirectory, Name: "MovedDir"},
+		{USN: 43, FileRef: 403, ParentFileRef: 100, Reason: USNReasonReparsePointChange, FileAttributes: usnFileAttrDirectory | usnFileAttrReparsePoint, Name: "LinkDir"},
+		{USN: 44, FileRef: 404, ParentFileRef: 100, Reason: USNReasonFileDelete, FileAttributes: usnFileAttrDirectory, Name: "DeletedDir"},
+	}
+
+	got := ReduceUSNRecords(`C:\`, "", 42, 10, info, records, resolve)
+	if got.RequiresFullScan {
+		t.Fatalf("unexpected full scan: %+v", got)
+	}
+	if got.JournalID != 42 || got.NextUSN != 900 || got.RawEventCount != len(records) {
+		t.Fatalf("metadata mismatch: %+v", got)
+	}
+	wantPaths := []string{
+		`C:\Users\Alice\DeletedDir`,
+		`C:\Users\Alice\Docs\edit.txt`,
+		`C:\Users\Alice\Docs\gone.txt`,
+		`C:\Users\Alice\Docs\moved.txt`,
+		`C:\Users\Alice\Docs\touched.txt`,
+		`C:\Users\Alice\new.bin`,
+		`C:\Users\Alice\old.txt`,
+		`C:\Users\Alice\OldDir`,
+	}
+	wantRescan := []string{
+		`C:\Users\Alice\Docs\MovedDir`,
+		`C:\Users\Alice\LinkDir`,
+		`C:\Users\Alice\NewDir`,
+	}
+	if !reflect.DeepEqual(got.Paths, wantPaths) {
+		t.Fatalf("Paths =\n%v\nwant:\n%v", got.Paths, wantPaths)
+	}
+	if !reflect.DeepEqual(got.MustRescan, wantRescan) {
+		t.Fatalf("MustRescan =\n%v\nwant:\n%v", got.MustRescan, wantRescan)
+	}
+}
+
+func TestUSNReduceDeletedSubtreeResolvedViaLocalFRNChain(t *testing.T) {
+	info := USNJournalInfo{JournalID: 99, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 500}
+	// None of the deleted directories resolve via OpenFileById anymore; only root FRN 5 (with sequence number) anchors the chain.
+	resolve := func(frn uint64) (string, bool) {
+		return "", false
+	}
+
+	rootFRN := uint64(0x0005000000000005)
+	records := []USNRecord{
+		// Leaf deleted first, then inner dir, then outer dir (typical recursive delete order).
+		{USN: 100, FileRef: 300, ParentFileRef: 200, Reason: USNReasonFileDelete | USNReasonClose, Name: "deep.log"},
+		{USN: 110, FileRef: 200, ParentFileRef: 100, Reason: USNReasonFileDelete | USNReasonClose, FileAttributes: usnFileAttrDirectory, Name: "sub"},
+		{USN: 120, FileRef: 100, ParentFileRef: rootFRN, Reason: USNReasonFileDelete | USNReasonClose, FileAttributes: usnFileAttrDirectory, Name: "TempTree"},
+	}
+
+	got := ReduceUSNRecords(`C:\`, "", 99, 0, info, records, resolve)
+	if got.RequiresFullScan {
+		t.Fatalf("deleted subtree should resolve via local FRN chain, got %+v", got)
+	}
+	wantPaths := []string{
+		`C:\TempTree`,
+		`C:\TempTree\sub`,
+		`C:\TempTree\sub\deep.log`,
+	}
+	if !reflect.DeepEqual(got.Paths, wantPaths) {
+		t.Fatalf("Paths = %v, want %v", got.Paths, wantPaths)
+	}
+}
+
+func TestUSNReduceUnresolvedFRNAndCycleFailClosed(t *testing.T) {
+	info := USNJournalInfo{JournalID: 7, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 100}
+	failResolve := func(uint64) (string, bool) { return "", false }
+
+	// Missing parent FRN -> UnresolvedFRN.
+	got := ReduceUSNRecords(`C:\`, "", 7, 0, info, []USNRecord{
+		{USN: 10, FileRef: 500, ParentFileRef: 9999, Reason: USNReasonFileCreate, Name: "orphan.txt"},
+	}, failResolve)
+	if !got.RequiresFullScan || got.FullScanReason != "UnresolvedFRN" {
+		t.Fatalf("missing parent should fail closed: %+v", got)
+	}
+
+	// Cycle in local FRN map -> must not hang, must fail closed.
+	got = ReduceUSNRecords(`C:\`, "", 7, 0, info, []USNRecord{
+		{USN: 10, FileRef: 10, ParentFileRef: 20, Reason: USNReasonFileDelete, FileAttributes: usnFileAttrDirectory, Name: "a"},
+		{USN: 11, FileRef: 20, ParentFileRef: 10, Reason: USNReasonFileDelete, FileAttributes: usnFileAttrDirectory, Name: "b"},
+	}, failResolve)
+	if !got.RequiresFullScan || got.FullScanReason != "UnresolvedFRN" {
+		t.Fatalf("FRN cycle should fail closed: %+v", got)
+	}
+
+	// Resolver returning a path outside mount -> fail closed.
+	got = ReduceUSNRecords(`C:\`, "", 7, 0, info, []USNRecord{
+		{USN: 10, FileRef: 500, ParentFileRef: 50, Reason: USNReasonFileCreate, Name: "x.txt"},
+	}, func(frn uint64) (string, bool) {
+		return `D:\OtherVolume`, true
+	})
+	if !got.RequiresFullScan || got.FullScanReason != "UnresolvedFRN" {
+		t.Fatalf("out-of-mount path should fail closed: %+v", got)
+	}
+}
+
+func TestUSNReduceFiltersCacheDirAndNTFSMetadata(t *testing.T) {
+	info := USNJournalInfo{JournalID: 11, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 200}
+	live := map[uint64]string{
+		11:  `C:\$Extend`,
+		100: `C:\Users\Me\AppData\Local\QuickCleaner\Cache`,
+		101: `C:\Users\Me\AppData\Local\QuickCleaner\Cache-Neighbor`,
+		102: `C:\$Recycle.Bin`,
+	}
+	resolve := func(frn uint64) (string, bool) {
+		p, ok := live[frn]
+		return p, ok
+	}
+
+	records := []USNRecord{
+		// Root NTFS metadata -> filtered.
+		{USN: 1, FileRef: 0, ParentFileRef: MFTRootRecord, Reason: USNReasonDataExtend, Name: "$MFT"},
+		{USN: 2, FileRef: 2, ParentFileRef: MFTRootRecord, Reason: USNReasonDataOverwrite, Name: "$LogFile"},
+		{USN: 3, FileRef: 30, ParentFileRef: 11, Reason: USNReasonDataExtend, Name: "$UsnJrnl"},
+		// Unresolvable parent for $UsnJrnl must still be ignored rather than failing closed.
+		{USN: 4, FileRef: 31, ParentFileRef: 88888, Reason: USNReasonDataExtend, Name: "$UsnJrnl"},
+		// Case-insensitive cacheDir filter with separator boundary.
+		{USN: 5, FileRef: 200, ParentFileRef: 100, Reason: USNReasonFileCreate, Name: "index.v7"},
+		{USN: 6, FileRef: 201, ParentFileRef: 101, Reason: USNReasonFileCreate, Name: "keep.txt"},
+		// $Recycle.Bin is user-visible disk usage and must NOT be filtered as NTFS metadata.
+		{USN: 7, FileRef: 202, ParentFileRef: 102, Reason: USNReasonFileCreate, Name: "$R12345.zip"},
+	}
+
+	got := ReduceUSNRecords(`C:\`, `c:\users\me\appdata\local\quickcleaner\cache`, 11, 0, info, records, resolve)
+	if got.RequiresFullScan {
+		t.Fatalf("unexpected full scan: %+v", got)
+	}
+	wantPaths := []string{
+		`C:\$Recycle.Bin\$R12345.zip`,
+		`C:\Users\Me\AppData\Local\QuickCleaner\Cache-Neighbor\keep.txt`,
+	}
+	if !reflect.DeepEqual(got.Paths, wantPaths) {
+		t.Fatalf("Paths = %v, want %v", got.Paths, wantPaths)
+	}
+}
