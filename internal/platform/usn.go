@@ -113,20 +113,33 @@ type USNChanges struct {
 // USN_RECORD_V2 or USN_RECORD_V3 records. Malformed, truncated, zero-length, or
 // 128-bit V3 records with non-zero high 64 bits fail closed with ErrUSNMalformed.
 func ParseUSNRecords(buf []byte) (int64, []USNRecord, error) {
+	nextUSN, _, records, err := parseUSNRecordsFiltered(buf, false)
+	if err != nil {
+		return 0, nil, err
+	}
+	return nextUSN, records, nil
+}
+
+func isUSNNoiseFileRecord(fileAttributes, reason uint32) bool {
+	return fileAttributes&usnFileAttrDirectory == 0 && reason&usnFileRelevantMask == 0
+}
+
+func parseUSNRecordsFiltered(buf []byte, skipNoiseFiles bool) (int64, int, []USNRecord, error) {
 	if len(buf) < 8 {
-		return 0, nil, ErrUSNMalformed
+		return 0, 0, nil, ErrUSNMalformed
 	}
 	le := binary.LittleEndian
 	nextUSN := int64(le.Uint64(buf[:8]))
 	p := buf[8:]
 	var records []USNRecord
+	rawCount := 0
 	for len(p) > 0 {
 		if len(p) < 8 {
-			return 0, nil, ErrUSNMalformed
+			return 0, 0, nil, ErrUSNMalformed
 		}
 		recLenU := le.Uint32(p[0:4])
 		if recLenU == 0 || uint64(recLenU) > uint64(len(p)) {
-			return 0, nil, ErrUSNMalformed
+			return 0, 0, nil, ErrUSNMalformed
 		}
 		recLen := int(recLenU)
 		major := le.Uint16(p[4:6])
@@ -136,7 +149,7 @@ func ParseUSNRecords(buf []byte) (int64, []USNRecord, error) {
 		switch major {
 		case 2:
 			if recLen < usnRecordV2MinSize {
-				return 0, nil, ErrUSNMalformed
+				return 0, 0, nil, ErrUSNMalformed
 			}
 			rec.FileRef = le.Uint64(recBuf[8:16])
 			rec.ParentFileRef = le.Uint64(recBuf[16:24])
@@ -146,15 +159,15 @@ func ParseUSNRecords(buf []byte) (int64, []USNRecord, error) {
 			nameLen = int(le.Uint16(recBuf[56:58]))
 			nameOff = int(le.Uint16(recBuf[58:60]))
 			if nameOff < usnRecordV2MinSize {
-				return 0, nil, ErrUSNMalformed
+				return 0, 0, nil, ErrUSNMalformed
 			}
 		case 3:
 			if recLen < usnRecordV3MinSize {
-				return 0, nil, ErrUSNMalformed
+				return 0, 0, nil, ErrUSNMalformed
 			}
 			// Fail closed if the 128-bit reference exceeds 64-bit NTFS FRNs.
 			if le.Uint64(recBuf[16:24]) != 0 || le.Uint64(recBuf[32:40]) != 0 {
-				return 0, nil, ErrUSNMalformed
+				return 0, 0, nil, ErrUSNMalformed
 			}
 			rec.FileRef = le.Uint64(recBuf[8:16])
 			rec.ParentFileRef = le.Uint64(recBuf[24:32])
@@ -164,23 +177,32 @@ func ParseUSNRecords(buf []byte) (int64, []USNRecord, error) {
 			nameLen = int(le.Uint16(recBuf[72:74]))
 			nameOff = int(le.Uint16(recBuf[74:76]))
 			if nameOff < usnRecordV3MinSize {
-				return 0, nil, ErrUSNMalformed
+				return 0, 0, nil, ErrUSNMalformed
 			}
 		default:
-			return 0, nil, ErrUSNMalformed
+			return 0, 0, nil, ErrUSNMalformed
 		}
 		if nameLen%2 != 0 || nameOff > recLen || nameLen > recLen-nameOff {
-			return 0, nil, ErrUSNMalformed
+			return 0, 0, nil, ErrUSNMalformed
 		}
-		name, ok := decodeUSNUTF16LE(recBuf[nameOff : nameOff+nameLen])
+		nameBytes := recBuf[nameOff : nameOff+nameLen]
+		rawCount++
+		if skipNoiseFiles && isUSNNoiseFileRecord(rec.FileAttributes, rec.Reason) {
+			if !validUSNUTF16LE(nameBytes) {
+				return 0, 0, nil, ErrUSNMalformed
+			}
+			p = p[recLen:]
+			continue
+		}
+		name, ok := decodeUSNUTF16LE(nameBytes)
 		if !ok {
-			return 0, nil, ErrUSNMalformed
+			return 0, 0, nil, ErrUSNMalformed
 		}
 		rec.Name = name
 		records = append(records, rec)
 		p = p[recLen:]
 	}
-	return nextUSN, records, nil
+	return nextUSN, rawCount, records, nil
 }
 
 type usnReadLoopResult struct {
@@ -194,6 +216,8 @@ type usnReadLoopResult struct {
 // readUSNLoop advances strictly by delivered USN progress, failing closed on
 // truncated (<8 byte) replies and marking Incomplete instead of jumping past
 // unread [deliveredUSN, info.NextUSN) history when the stream stops early.
+// Pure noise file records do not consume the maxRecords budget, while directory
+// records are always retained so FRN parent chains remain resolvable.
 func readUSNLoop(
 	ctx context.Context,
 	info USNJournalInfo,
@@ -204,6 +228,7 @@ func readUSNLoop(
 	curUSN := sinceUSN
 	targetUSN := info.NextUSN
 	var allRecords []USNRecord
+	totalRaw := 0
 
 	for curUSN < targetUSN {
 		if err := ctx.Err(); err != nil {
@@ -218,7 +243,7 @@ func readUSNLoop(
 				return usnReadLoopResult{
 					deliveredUSN:   curUSN,
 					fullScanReason: "JournalWrapped",
-					rawCount:       len(allRecords),
+					rawCount:       totalRaw,
 				}, nil
 			}
 			return usnReadLoopResult{}, err
@@ -226,15 +251,16 @@ func readUSNLoop(
 		if len(chunk) < 8 {
 			return usnReadLoopResult{}, ErrUSNMalformed
 		}
-		nextUSN, batch, err := ParseUSNRecords(chunk)
+		nextUSN, batchRaw, batch, err := parseUSNRecordsFiltered(chunk, true)
 		if err != nil {
 			return usnReadLoopResult{}, err
 		}
+		totalRaw += batchRaw
 		if len(allRecords)+len(batch) > maxRecords {
 			return usnReadLoopResult{
 				deliveredUSN:   curUSN,
 				fullScanReason: "TooManyUSNRecords",
-				rawCount:       len(allRecords) + len(batch),
+				rawCount:       totalRaw,
 			}, nil
 		}
 		allRecords = append(allRecords, batch...)
@@ -242,7 +268,7 @@ func readUSNLoop(
 		if progressed {
 			curUSN = nextUSN
 		}
-		if len(batch) == 0 || !progressed {
+		if batchRaw == 0 || !progressed {
 			break
 		}
 	}
@@ -251,8 +277,20 @@ func readUSNLoop(
 		records:      allRecords,
 		deliveredUSN: curUSN,
 		incomplete:   curUSN < targetUSN,
-		rawCount:     len(allRecords),
+		rawCount:     totalRaw,
 	}, nil
+}
+
+func validUSNUTF16LE(raw []byte) bool {
+	if len(raw)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(raw); i += 2 {
+		if raw[i] == 0 && raw[i+1] == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func decodeUSNUTF16LE(raw []byte) (string, bool) {

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 
@@ -83,5 +84,111 @@ func TestMFTDomainRefusesInvalidRootAndCancellation(t *testing.T) {
 	cancel()
 	if _, err := BuildMFTScanResult(ctx, raw, 0); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestBuildMFTPersistenceSafetyOrphansAndFutureMtime(t *testing.T) {
+	root := t.TempDir()
+	cacheDir := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+
+	raw := platform.MFTScanResult{
+		Volume:          vol,
+		RootRecord:      platform.MFTRootRecord,
+		Entries:         make([]platform.MFTEntry, 32),
+		RecordsExpected: 32,
+		MFTRunBytes:     32 * 1024,
+	}
+	raw.Entries[0] = platform.MFTEntry{Parent: 5, Name: "$MFT", Used: true, Size: 1024, Mtime: 1700000000}
+	raw.Entries[5] = platform.MFTEntry{Parent: 5, Name: ".", Used: true, IsDir: true, Mtime: 1700000000}
+	raw.Entries[6] = platform.MFTEntry{Parent: 5, Name: "docs", Used: true, IsDir: true, Mtime: 1700000100}
+	raw.Entries[7] = platform.MFTEntry{Parent: 5, Name: "links", Used: true, IsDir: true, Mtime: 1700000100}
+	// Normal file with future timestamp (> uint32 max) and single parent (LinkParents == nil).
+	raw.Entries[8] = platform.MFTEntry{
+		Parent: 6, Name: "future.bin", Used: true, Size: 2048,
+		Mtime: uint64(math.MaxUint32) + 86400,
+	}
+	// Hard-linked file with extension record contributing extra size + link parent.
+	raw.Entries[9] = platform.MFTEntry{
+		Parent: 6, Name: "shared.bin", Used: true, Size: 500, Mtime: 1700000200,
+		LinkParents: []uint64{6, 7},
+	}
+	raw.Entries[10] = platform.MFTEntry{
+		Parent: 999999, BaseRecord: 9, Size: 300, Mtime: uint64(math.MaxUint32) + 999,
+		LinkParents: []uint64{7},
+	}
+	// Unused record carrying out-of-range parent + future mtime + bad name.
+	raw.Entries[11] = platform.MFTEntry{
+		Parent: 999999, Name: "bad/unused", Size: 9999, Used: false,
+		Mtime: uint64(math.MaxUint32) + 5000,
+	}
+	// Used orphan whose parent exceeds len(Entries) / cacheParentMask.
+	raw.Entries[12] = platform.MFTEntry{
+		Parent: uint64(cacheParentMask) + 100, Name: "orphan-oob.dat", Used: true, Size: 777,
+	}
+	// Used orphan directory pointing to an unused slot, plus its child.
+	raw.Entries[13] = platform.MFTEntry{Parent: 11, Name: "orphan-dir", Used: true, IsDir: true}
+	raw.Entries[14] = platform.MFTEntry{Parent: 13, Name: "orphan-child.dat", Used: true, Size: 333}
+	// Used cycle A <-> B disconnected from root.
+	raw.Entries[15] = platform.MFTEntry{Parent: 16, Name: "cycle-a", Used: true, IsDir: true}
+	raw.Entries[16] = platform.MFTEntry{Parent: 15, Name: "cycle-b", Used: true, IsDir: true}
+	raw.Entries[17] = platform.MFTEntry{Parent: 16, Name: "cycle-leaf.dat", Used: true, Size: 111}
+	// Used child whose parent is a regular file, not a directory.
+	raw.Entries[18] = platform.MFTEntry{Parent: 8, Name: "under-file.dat", Used: true, Size: 222}
+
+	got, err := BuildMFTScanResult(context.Background(), raw, 0)
+	if err != nil {
+		t.Fatalf("BuildMFTScanResult failed: %v", err)
+	}
+
+	// Must pass strict v7 validation directly without quarantine clone.
+	if err := validateDiskTree(got.Tree, false); err != nil {
+		t.Fatalf("validateDiskTree failed on MFT build: %v", err)
+	}
+
+	// Verify unused/orphan/cycle slots were cleared and never invented fake root paths.
+	for _, idx := range []uint32{10, 11, 12, 13, 14, 15, 16, 17, 18} {
+		slot := got.Tree.slot(idx)
+		if slot.Used || slot.Parent != 0 || slot.Mtime != 0 {
+			t.Fatalf("slot %d not cleanly cleared: %+v", idx, slot)
+		}
+	}
+	for _, child := range got.Tree.Children(0) {
+		if child.Name != "docs" && child.Name != "links" {
+			t.Fatalf("unexpected root child (invented fake path?): %+v", child)
+		}
+	}
+
+	// Future mtime must be clamped to math.MaxUint32; normal mtime preserved.
+	if mtime := got.Tree.slot(8).Mtime; mtime != math.MaxUint32 {
+		t.Fatalf("future mtime = %d, want %d", mtime, uint64(math.MaxUint32))
+	}
+	if mtime := got.Tree.slot(9).Mtime; mtime != 1700000200 {
+		t.Fatalf("normal mtime = %d, want 1700000200", mtime)
+	}
+
+	// Hardlink accounting on reachable file with extension data.
+	if got.Tree.SizeOf(6) != 2048+800 || got.Tree.SizeOf(7) != 800 {
+		t.Fatalf("dir sizes = (docs=%d, links=%d), want (2848, 800)", got.Tree.SizeOf(6), got.Tree.SizeOf(7))
+	}
+
+	// Real cache Save + Load must succeed without ErrDiskIndexCorrupt.
+	cache, err := NewDiskIndexCache(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Save(vol, got.Tree, 42); err != nil {
+		t.Fatalf("cache.Save failed: %v", err)
+	}
+	loaded, err := cache.Load(vol)
+	if err != nil {
+		t.Fatalf("cache.Load failed: %v", err)
+	}
+	idx, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(root, "docs", "future.bin"))
+	if !ok {
+		t.Fatal("reloaded tree missing docs/future.bin")
+	}
+	if loaded.Scan.Tree.SizeOf(idx) != 2048 || loaded.Scan.Tree.slot(idx).Mtime != math.MaxUint32 {
+		t.Fatalf("reloaded future.bin mismatch: size=%d mtime=%d", loaded.Scan.Tree.SizeOf(idx), loaded.Scan.Tree.slot(idx).Mtime)
 	}
 }

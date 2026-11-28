@@ -5,9 +5,12 @@ import (
 	"io"
 	"math"
 	"runtime"
+	"sort"
 	"sync"
 	"time"
 )
+
+const mftScanChunkBytes = 8 * 1024 * 1024
 
 type mftGeometry struct{ Sector, Cluster, Record, Start, Valid uint64 }
 
@@ -61,43 +64,44 @@ func mftReadStream(ctx context.Context, r io.ReaderAt, runs []mftRun, cluster, o
 	if cluster == 0 {
 		return ErrMFTCorrupt
 	}
+	if len(b) == 0 {
+		return ctx.Err()
+	}
+	vcn := offset / cluster
+	idx := sort.Search(len(runs), func(i int) bool { return runs[i].VCN > vcn }) - 1
 	for len(b) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		vcn := offset / cluster
-		found := false
-		for _, run := range runs {
-			if vcn < run.VCN || vcn-run.VCN >= run.Clusters {
-				continue
-			}
-			found = true
-			left := run.Clusters - (vcn - run.VCN)
-			if left > math.MaxUint64/cluster {
-				return ErrMFTCorrupt
-			}
-			n := min(uint64(len(b)), left*cluster-offset%cluster)
-			if run.Sparse {
-				clear(b[:int(n)])
-			} else {
-				if run.LCN > math.MaxUint64-(vcn-run.VCN) {
-					return ErrMFTCorrupt
-				}
-				lcn := run.LCN + vcn - run.VCN
-				if lcn > math.MaxInt64/cluster {
-					return ErrMFTCorrupt
-				}
-				if err := mftReadAt(ctx, r, b[:int(n)], lcn*cluster+offset%cluster); err != nil {
-					return err
-				}
-			}
-			b = b[int(n):]
-			offset += n
-			break
+		vcn = offset / cluster
+		for idx >= 0 && idx < len(runs) && vcn >= runs[idx].VCN && vcn-runs[idx].VCN >= runs[idx].Clusters {
+			idx++
 		}
-		if !found {
+		if idx < 0 || idx >= len(runs) || vcn < runs[idx].VCN || vcn-runs[idx].VCN >= runs[idx].Clusters {
 			return ErrMFTCorrupt
 		}
+		run := runs[idx]
+		left := run.Clusters - (vcn - run.VCN)
+		if left > math.MaxUint64/cluster {
+			return ErrMFTCorrupt
+		}
+		n := min(uint64(len(b)), left*cluster-offset%cluster)
+		if run.Sparse {
+			clear(b[:int(n)])
+		} else {
+			if run.LCN > math.MaxUint64-(vcn-run.VCN) {
+				return ErrMFTCorrupt
+			}
+			lcn := run.LCN + vcn - run.VCN
+			if lcn > math.MaxInt64/cluster {
+				return ErrMFTCorrupt
+			}
+			if err := mftReadAt(ctx, r, b[:int(n)], lcn*cluster+offset%cluster); err != nil {
+				return err
+			}
+		}
+		b = b[int(n):]
+		offset += n
 	}
 	return nil
 }
@@ -121,6 +125,9 @@ func mftReadList(ctx context.Context, r io.ReaderAt, rec []byte, g mftGeometry) 
 		if err != nil {
 			return nil, err
 		}
+		if err = mftOrderRuns(runs); err != nil {
+			return nil, err
+		}
 		if g.Cluster == 0 || g.Cluster > 2*1024*1024 {
 			return nil, ErrMFTCorrupt
 		}
@@ -137,6 +144,26 @@ func mftReadList(ctx context.Context, r io.ReaderAt, rec []byte, g mftGeometry) 
 }
 
 func mftScanReader(ctx context.Context, r io.ReaderAt, volume VolumeID, g mftGeometry) (MFTScanResult, error) {
+	return mftScanReaderWithChunk(ctx, r, volume, g, mftScanChunkBytes)
+}
+
+func growMFTEntries(entries []MFTEntry, needed, initCap int) []MFTEntry {
+	if needed <= cap(entries) {
+		return entries[:needed]
+	}
+	newCap := cap(entries) * 2
+	if newCap < initCap {
+		newCap = initCap
+	}
+	if newCap < needed {
+		newCap = needed
+	}
+	grown := make([]MFTEntry, needed, newCap)
+	copy(grown, entries)
+	return grown
+}
+
+func mftScanReaderWithChunk(ctx context.Context, r io.ReaderAt, volume VolumeID, g mftGeometry, chunkBytes uint64) (MFTScanResult, error) {
 	result := MFTScanResult{Volume: volume, RootRecord: MFTRootRecord}
 	if err := g.validate(); err != nil {
 		return result, err
@@ -212,34 +239,77 @@ func mftScanReader(ctx context.Context, r io.ReaderAt, volume VolumeID, g mftGeo
 	}
 	// Like Rust, read up to the smaller of the valid length and the allocated
 	// runs; large volumes legitimately exceed any fixed record count. Tree
-	// indexes are uint32. Entries grow per chunk, so a corrupt run list fails
-	// on its first unreadable chunk instead of allocating its claimed size.
+	// indexes are uint32. Entries grow after the first chunk succeeds, so a
+	// corrupt run list fails on its first unreadable chunk before allocating.
 	count := min(g.Valid, result.MFTRunBytes) / g.Record
 	if count > math.MaxUint32 {
 		return result, ErrMFTCorrupt
 	}
 	result.RecordsExpected = count
-	result.Entries = make([]MFTEntry, 0, min(count, 1<<22))
-	buf := make([]byte, 8*1024*1024)
+	if chunkBytes < g.Record {
+		chunkBytes = g.Record
+	}
+	recsPerChunk := chunkBytes / g.Record
+	bufSize := int(recsPerChunk * g.Record)
 	recSize := int(g.Record)
+	initCap := int(min(count, 1<<22))
+
+	var bufs [2][]byte
+	bufs[0] = make([]byte, bufSize)
+	if count > recsPerChunk {
+		bufs[1] = make([]byte, bufSize)
+	}
+
+	var parseWG sync.WaitGroup
+	var parseDur time.Duration
+	parsing := false
+	waitParse := func() {
+		if !parsing {
+			return
+		}
+		parseWG.Wait()
+		result.Timings.Parse += parseDur
+		parsing = false
+	}
+
+	cur := 0
 	for no := uint64(0); no < count; {
 		if err = ctx.Err(); err != nil {
+			waitParse()
 			return result, err
 		}
-		n := min(uint64(len(buf))/g.Record, count-no)
-		result.Entries = append(result.Entries, make([]MFTEntry, n)...)
-		chunk := buf[:int(n*g.Record)]
-		read := time.Now()
-		if err = mftReadStream(ctx, r, runs, g.Cluster, no*g.Record, chunk); err != nil {
-			return result, err
+		n := min(recsPerChunk, count-no)
+		chunk := bufs[cur][:int(n*g.Record)]
+		readStart := time.Now()
+		readErr := mftReadStream(ctx, r, runs, g.Cluster, no*g.Record, chunk)
+		result.Timings.Read += time.Since(readStart)
+		// Wait for the previous chunk's parser before growing/reslicing
+		// result.Entries or returning on read error.
+		waitParse()
+		if readErr != nil {
+			return result, readErr
 		}
-		result.Timings.Read += time.Since(read)
-		parsed := time.Now()
-		decodeMFTChunk(chunk, recSize, g.Sector, result.Entries[no:no+n])
-		result.Timings.Parse += time.Since(parsed)
 		result.BytesRead += uint64(len(chunk))
+		result.Entries = growMFTEntries(result.Entries, int(no+n), initCap)
+		out := result.Entries[no : no+n]
+		if no+n < count {
+			parsing = true
+			parseWG.Add(1)
+			go func(chunk []byte, out []MFTEntry) {
+				defer parseWG.Done()
+				parsed := time.Now()
+				decodeMFTChunk(chunk, recSize, g.Sector, out)
+				parseDur = time.Since(parsed)
+			}(chunk, out)
+			cur ^= 1
+		} else {
+			parsed := time.Now()
+			decodeMFTChunk(chunk, recSize, g.Sector, out)
+			result.Timings.Parse += time.Since(parsed)
+		}
 		no += n
 	}
+	waitParse()
 	return result, nil
 }
 
@@ -274,7 +344,6 @@ func decodeMFTChunk(chunk []byte, recSize int, sector uint64, out []MFTEntry) {
 
 func decodeMFTRecords(chunk []byte, recSize int, sector uint64, out []MFTEntry, start, end int) {
 	var scratch mftDecodeScratch
-	scratch.parents = make([]uint64, 0, end-start)
 	for i := start; i < end; i++ {
 		rec := chunk[i*recSize : (i+1)*recSize]
 		if mftFixup(rec, sector) == nil {

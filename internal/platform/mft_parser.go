@@ -232,8 +232,12 @@ func mftDecodeRecord(rec []byte) (MFTEntry, error) {
 }
 
 func mftDecodeRecordScratch(rec []byte, scratch *mftDecodeScratch) (MFTEntry, error) {
-	if err := mftEachAttr(rec, func(mftAttribute) error { return nil }); err != nil {
-		return MFTEntry{}, err
+	if len(rec) < 0x30 || string(rec[:4]) != "FILE" {
+		return MFTEntry{}, ErrMFTCorrupt
+	}
+	pos := int(mftLE.Uint16(rec[0x14:]))
+	if pos < 0x30 || pos > len(rec)-4 {
+		return MFTEntry{}, ErrMFTCorrupt
 	}
 	flags := mftLE.Uint16(rec[22:])
 	if flags&1 == 0 {
@@ -244,6 +248,7 @@ func mftDecodeRecordScratch(rec []byte, scratch *mftDecodeScratch) (MFTEntry, er
 	e.BaseRecord = mftLE.Uint64(rec[32:]) & mftRefMask
 	best := 4
 	got := false
+	var bestNameRaw []byte
 	scratch.batch = scratch.batch[:0]
 	err := mftEachAttr(rec, func(a mftAttribute) error {
 		switch {
@@ -265,6 +270,7 @@ func mftDecodeRecordScratch(rec []byte, scratch *mftDecodeScratch) (MFTEntry, er
 			for _, p := range scratch.batch {
 				if p == parent {
 					found = true
+					break
 				}
 			}
 			if !found {
@@ -283,8 +289,7 @@ func mftDecodeRecordScratch(rec []byte, scratch *mftDecodeScratch) (MFTEntry, er
 				best = rank
 				e.Parent = parent
 				units := int(v[64])
-				scratch.name = mftAppendUTF16(scratch.name[:0], v[66:66+units*2])
-				e.Name = string(scratch.name)
+				bestNameRaw = v[66 : 66+units*2]
 				got = true
 			}
 		case a.typ == 0x80 && !a.named:
@@ -301,7 +306,11 @@ func mftDecodeRecordScratch(rec []byte, scratch *mftDecodeScratch) (MFTEntry, er
 	if err != nil {
 		return MFTEntry{}, err
 	}
-	if len(scratch.batch) > 0 {
+	if got {
+		scratch.name = mftAppendUTF16(scratch.name[:0], bestNameRaw)
+		e.Name = string(scratch.name)
+	}
+	if len(scratch.batch) > 1 || (e.BaseRecord != 0 && len(scratch.batch) > 0) {
 		start := len(scratch.parents)
 		scratch.parents = append(scratch.parents, scratch.batch...)
 		end := len(scratch.parents)

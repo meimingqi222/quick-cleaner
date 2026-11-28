@@ -21,7 +21,7 @@ func ScanMFT(ctx context.Context, volume VolumeID) (MFTScanResult, error) {
 	}
 	path, _ := windows.UTF16PtrFromString(`\\.\` + string(letter) + ":")
 	opened := time.Now()
-	h, err := windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	h, err := windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_SEQUENTIAL_SCAN, 0)
 	open := time.Since(opened)
 	if err != nil {
 		return MFTScanResult{}, err

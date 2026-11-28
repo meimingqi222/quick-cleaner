@@ -69,10 +69,6 @@ func buildMFTScanResult(ctx context.Context, raw platform.MFTScanResult, topN in
 	entries := make([]treeSlot, len(raw.Entries))
 	for i, entry := range raw.Entries {
 		used := entry.Used && entry.BaseRecord == 0
-		entries[mapRecord(uint64(i))].TreeIndexEntry = TreeIndexEntry{
-			Parent: mapRecord(entry.Parent), Name: entry.Name, IsDir: entry.IsDir,
-			Size: sizes[i], Used: used, Mtime: entry.Mtime,
-		}
 		if !used {
 			continue
 		}
@@ -82,17 +78,39 @@ func buildMFTScanResult(ctx context.Context, raw platform.MFTScanResult, topN in
 			result.UniqueSize = saturatingAdd(result.UniqueSize, sizes[i])
 			result.UniqueFiles++
 		}
+		mappedIdx := mapRecord(uint64(i))
+		parent := uint32(0)
+		if mappedIdx != 0 {
+			parent = mapRecord(entry.Parent)
+			if parent >= uint32(len(entries)) || parent > cacheParentMask {
+				// Orphan outside the MFT range: never store an out-of-range
+				// parent (> cacheParentMask) or invent a fake root path.
+				continue
+			}
+		}
+		mtime := entry.Mtime
+		if mtime > math.MaxUint32 {
+			mtime = math.MaxUint32
+		}
+		entries[mappedIdx].TreeIndexEntry = TreeIndexEntry{
+			Parent: parent, Name: entry.Name, IsDir: entry.IsDir,
+			Size: sizes[i], Used: true, Mtime: mtime,
+		}
 	}
 	entries[0].Parent = 0
+	pruneUnreachableMFTSlots(entries)
 	tree := newSizeTreeFromSlots(raw.Volume, entries)
 	tree.ntfs = true
 	built := time.Since(building)
 	result.Tree, result.TotalSize, result.FileCount = tree, result.UniqueSize, result.UniqueFiles
 	aggregating := time.Now()
-	seen := make(map[[2]uint64]struct{})
+	var seen map[[2]uint64]struct{}
 	for i, entry := range raw.Entries {
 		if i%4096 == 0 && ctx.Err() != nil {
 			return ScanResult{}, ctx.Err()
+		}
+		if len(entry.LinkParents) == 0 {
+			continue
 		}
 		record := uint64(i)
 		if entry.BaseRecord != 0 {
@@ -105,10 +123,14 @@ func buildMFTScanResult(ctx context.Context, raw platform.MFTScanResult, topN in
 		if !base.Used || base.IsDir || base.BaseRecord != 0 {
 			continue
 		}
+		mappedRecord := mapRecord(record)
 		for _, parent := range entry.LinkParents {
-			key := [2]uint64{record, parent}
 			if parent == base.Parent {
 				continue
+			}
+			key := [2]uint64{record, parent}
+			if seen == nil {
+				seen = make(map[[2]uint64]struct{})
 			}
 			if _, found := seen[key]; found {
 				continue
@@ -118,11 +140,13 @@ func buildMFTScanResult(ctx context.Context, raw platform.MFTScanResult, topN in
 			result.TotalSize = saturatingAdd(result.TotalSize, sizes[record])
 			result.FileCount++
 			mapped := mapRecord(parent)
-			tree.NoteExtraParent(mapRecord(record), mapped)
-			tree.ancestors(mapped, func(slot *treeSlot) {
-				slot.Size = saturatingAdd(slot.Size, sizes[record])
-				slot.files++
-			})
+			if mapped < uint32(len(entries)) && mapped <= cacheParentMask && entries[mapped].Used && entries[mapped].IsDir && entries[mappedRecord].Used {
+				tree.NoteExtraParent(mappedRecord, mapped)
+				tree.ancestors(mapped, func(slot *treeSlot) {
+					slot.Size = saturatingAdd(slot.Size, sizes[record])
+					slot.files++
+				})
+			}
 		}
 	}
 	aggregated := time.Since(aggregating)
@@ -154,4 +178,56 @@ func buildMFTScanResult(ctx context.Context, raw platform.MFTScanResult, topN in
 		times.Tree = built + time.Since(ranking)
 	}
 	return result, nil
+}
+
+// pruneUnreachableMFTSlots clears live nodes whose parent chain cannot reach
+// root (0) without cycles or non-directory ancestors so v7 persistence never
+// rejects an NTFS snapshot for orphan or cyclic records.
+func pruneUnreachableMFTSlots(entries []treeSlot) {
+	if len(entries) <= 1 {
+		return
+	}
+	// 0 = unvisited, 1 = visiting, 2 = reaches root, 3 = unreachable/invalid.
+	state := make([]uint8, len(entries))
+	state[0] = 2
+	var chain []uint32
+	for i := 1; i < len(entries); i++ {
+		if !entries[i].Used || state[i] != 0 {
+			continue
+		}
+		p := entries[i].Parent
+		if int(p) < len(entries) && state[p] == 2 && entries[p].Used && entries[p].IsDir {
+			state[i] = 2
+			continue
+		}
+		chain = chain[:0]
+		cur := uint32(i)
+		ok := false
+		for {
+			state[cur] = 1
+			chain = append(chain, cur)
+			parent := entries[cur].Parent
+			if parent == cur || int(parent) >= len(entries) || parent > cacheParentMask || !entries[parent].Used || !entries[parent].IsDir {
+				break
+			}
+			switch state[parent] {
+			case 2:
+				ok = true
+			case 0:
+				cur = parent
+				continue
+			}
+			break
+		}
+		if ok {
+			for _, idx := range chain {
+				state[idx] = 2
+			}
+		} else {
+			for _, idx := range chain {
+				state[idx] = 3
+				entries[idx] = treeSlot{}
+			}
+		}
+	}
 }

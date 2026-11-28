@@ -457,3 +457,88 @@ func TestUSNReadLoopDeliveredWatermarkAndBounds(t *testing.T) {
 		t.Fatalf("record cap = (%+v, %v), want TooManyUSNRecords", got, err)
 	}
 }
+
+func TestUSNReadLoopFiltersNoiseFilesPreservesDirLineageAndWatermark(t *testing.T) {
+	info := USNJournalInfo{JournalID: 55, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 500}
+	rootFRN := uint64(0x0005000000000005)
+
+	// Chunk 1 (100 -> 200): 10 pure noise file records (exceeds maxRecords=4 if not filtered).
+	var noiseOnly [][]byte
+	for i := 0; i < 10; i++ {
+		reason := USNReasonSecurityChange | USNReasonClose
+		if i%2 == 1 {
+			reason = USNReasonIndexableChange | USNReasonEAChange
+		}
+		noiseOnly = append(noiseOnly, buildUSNV2Record(int64(110+i), uint64(1000+i), rootFRN, reason, 0x20, "noise.tmp"))
+	}
+
+	// Chunk 2 (200 -> 350): deleted child file + noise-only parent directory record (must keep dir for FRN lineage) + more noise files.
+	dirNoise := buildUSNV2Record(210, 700, rootFRN, USNReasonSecurityChange|USNReasonClose, usnFileAttrDirectory, "OldDir")
+	childDel := buildUSNV2Record(220, 701, 700, USNReasonFileDelete|USNReasonClose, 0x20, "leaf.log")
+	extraNoise := buildUSNV2Record(230, 1050, rootFRN, USNReasonClose, 0x20, "ignored.log")
+
+	// Chunk 3 (350 -> 500): one real file create + more noise files.
+	fileCreate := buildUSNV2Record(400, 702, rootFRN, USNReasonFileCreate|USNReasonClose, 0x20, "fresh.dat")
+	tailNoise := buildUSNV2Record(410, 1060, rootFRN, USNReasonObjectIDChange, 0x20, "oid.dat")
+
+	chunks := map[int64][]byte{
+		100: wrapUSNBuffer(200, noiseOnly...),
+		200: wrapUSNBuffer(350, dirNoise, childDel, extraNoise),
+		350: wrapUSNBuffer(500, fileCreate, tailNoise),
+	}
+	got, err := readUSNLoop(context.Background(), info, 100, 4, func(start int64) ([]byte, error) {
+		b, ok := chunks[start]
+		if !ok {
+			t.Fatalf("unexpected startUSN %d", start)
+		}
+		return b, nil
+	})
+	if err != nil {
+		t.Fatalf("readUSNLoop failed: %v", err)
+	}
+	if got.fullScanReason != "" || got.incomplete || got.deliveredUSN != 500 {
+		t.Fatalf("noise chunks must advance cleanly to targetUSN: %+v", got)
+	}
+	if got.rawCount != 15 {
+		t.Fatalf("rawCount = %d, want 15", got.rawCount)
+	}
+	// Retained records: dirNoise + childDel + fileCreate (3 <= maxRecords=4).
+	if len(got.records) != 3 {
+		t.Fatalf("retained records = %d, want 3 (%+v)", len(got.records), got.records)
+	}
+
+	// Verify directory lineage survived filtering so ReduceUSNRecords resolves deleted leaf without OpenFileById.
+	reduced := ReduceUSNRecords(`C:\`, "", 55, 100, info, got.records, func(uint64) (string, bool) { return "", false })
+	if reduced.RequiresFullScan {
+		t.Fatalf("unexpected full scan after noise filtering: %+v", reduced)
+	}
+	wantPaths := []string{
+		`C:\fresh.dat`,
+		`C:\OldDir\leaf.log`,
+	}
+	if !reflect.DeepEqual(reduced.Paths, wantPaths) {
+		t.Fatalf("Paths = %v, want %v", reduced.Paths, wantPaths)
+	}
+
+	// Noise-only chunk followed by EOF must still preserve strict deliveredUSN watermark and Incomplete=true.
+	eofCalls := 0
+	partial, err := readUSNLoop(context.Background(), info, 100, 4, func(start int64) ([]byte, error) {
+		eofCalls++
+		if eofCalls == 1 {
+			return wrapUSNBuffer(200, noiseOnly...), nil
+		}
+		return nil, errUSNHandleEOF
+	})
+	if err != nil || partial.deliveredUSN != 200 || !partial.incomplete || len(partial.records) != 0 || partial.rawCount != 10 {
+		t.Fatalf("noise+EOF watermark mismatch: %+v err=%v", partial, err)
+	}
+
+	// Malformed noise file record (embedded NUL in filename) must still fail closed with ErrUSNMalformed.
+	badNoise := buildUSNV2Record(150, 999, rootFRN, USNReasonSecurityChange, 0x20, "ab")
+	binary.LittleEndian.PutUint16(badNoise[usnRecordV2MinSize+2:], 0)
+	if _, err := readUSNLoop(context.Background(), info, 100, 10, func(int64) ([]byte, error) {
+		return wrapUSNBuffer(500, badNoise), nil
+	}); !errors.Is(err, ErrUSNMalformed) {
+		t.Fatalf("malformed noise record err = %v, want ErrUSNMalformed", err)
+	}
+}

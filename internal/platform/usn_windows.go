@@ -19,7 +19,7 @@ const (
 	fsctlReadUSNJournal  uint32 = 0x000900bb
 	fsctlQueryUSNJournal uint32 = 0x000900f4
 
-	usnReadBufSize    = 64 * 1024
+	usnReadBufSize    = 1024 * 1024
 	usnMaxRawRecords  = 200_000
 	usnMaxNameInfoBuf = 64 * 1024
 )
@@ -209,9 +209,10 @@ func ReadUSNChanges(ctx context.Context, volume VolumeID, sinceJournalID uint64,
 	info.NextUSN = loopRes.deliveredUSN
 	if len(loopRes.records) == 0 {
 		return &USNChanges{
-			JournalID:  info.JournalID,
-			NextUSN:    info.NextUSN,
-			Incomplete: loopRes.incomplete,
+			JournalID:     info.JournalID,
+			NextUSN:       info.NextUSN,
+			RawEventCount: loopRes.rawCount,
+			Incomplete:    loopRes.incomplete,
 		}, nil
 	}
 
@@ -226,6 +227,7 @@ func ReadUSNChanges(ctx context.Context, volume VolumeID, sinceJournalID uint64,
 
 	resolver := newUSNFRNResolver(hint, mount)
 	changes := ReduceUSNRecords(mount, cacheDir, sinceJournalID, sinceUSN, info, loopRes.records, resolver.resolve)
+	changes.RawEventCount = loopRes.rawCount
 	changes.Incomplete = loopRes.incomplete
 	return changes, nil
 }

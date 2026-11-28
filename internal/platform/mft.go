@@ -17,14 +17,14 @@ var (
 // Size is the unnamed stream's logical length, not allocation or named ADS size.
 // Consumers merge extension sizes into their base record before aggregation.
 type MFTEntry struct {
-	Parent      uint64
 	Name        string
-	IsDir       bool
+	LinkParents []uint64 // Distinct FILE_NAME parents when multiple parents exist or on extension records.
+	Parent      uint64
 	Size        uint64
-	Used        bool
 	Mtime       uint64 // Unix seconds from STANDARD_INFORMATION; zero if unavailable.
 	BaseRecord  uint64
-	LinkParents []uint64 // Distinct FILE_NAME parents, including the selected parent.
+	IsDir       bool
+	Used        bool
 }
 
 // MFTTimings matches the Rust volume-scan phases so the two logs can be compared.

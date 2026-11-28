@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"testing"
 	"unicode/utf16"
+	"unsafe"
 )
 
 func mftTestResident(typ uint32, value []byte) []byte {
@@ -328,3 +329,214 @@ func TestMFTArbitraryBytesNeverPanic(t *testing.T) {
 		_ = mftFixup(b, 512)
 	}
 }
+
+func TestMFTEntryTightAlignment(t *testing.T) {
+	if got := unsafe.Sizeof(MFTEntry{}); got > 80 {
+		t.Fatalf("sizeof(MFTEntry) = %d, want <= 80 (avoid alignment padding)", got)
+	}
+}
+
+func TestMFTSinglePassDecodeUnusedAndLinkParents(t *testing.T) {
+	// Unused record (flags&1 == 0) skips attribute walk even if attribute bytes are garbage,
+	// while still validating header/magic/first-attr offset bounds.
+	unused := mftTestRecord(0, false)
+	mftLE.PutUint16(unused[22:], 0)
+	// Write invalid attribute size=0 at pos=56; single-pass unused fast path must skip walking it.
+	mftLE.PutUint32(unused[56:], 0x30)
+	mftLE.PutUint32(unused[60:], 0)
+	e, err := mftDecodeRecord(unused)
+	if err != nil || e.Used || e.Name != "" || e.LinkParents != nil {
+		t.Fatalf("unused record = (%+v, %v), want zero entry and nil error", e, err)
+	}
+	badHeader := bytes.Clone(unused)
+	badHeader[0] = 'X'
+	if _, err := mftDecodeRecord(badHeader); !errors.Is(err, ErrMFTCorrupt) {
+		t.Fatalf("unused bad magic err = %v, want ErrMFTCorrupt", err)
+	}
+	badOffset := bytes.Clone(unused)
+	mftLE.PutUint16(badOffset[20:], 1024)
+	if _, err := mftDecodeRecord(badOffset); !errors.Is(err, ErrMFTCorrupt) {
+		t.Fatalf("unused bad offset err = %v, want ErrMFTCorrupt", err)
+	}
+
+	// Single-parent file with both DOS 8.3 and Win32 names under the same parent
+	// selects Win32 name and does NOT allocate LinkParents.
+	single := mftTestRecord(0, false,
+		mftTestName(5, "LONGFI~1.TXT", 2),
+		mftTestName(5, "LongFileName.txt", 1),
+		mftTestResident(0x80, []byte("payload")),
+	)
+	e, err = mftDecodeRecord(single)
+	if err != nil || !e.Used || e.Name != "LongFileName.txt" || e.Parent != 5 || e.Size != 7 || e.LinkParents != nil {
+		t.Fatalf("single-parent record = (%+v, %v), want LinkParents == nil", e, err)
+	}
+
+	// Multi-parent hardlink allocates LinkParents with all distinct parents.
+	multi := mftTestRecord(0, false,
+		mftTestName(5, "alias1.txt", 1),
+		mftTestName(9, "alias2.txt", 1),
+		mftTestResident(0x80, []byte("xy")),
+	)
+	e, err = mftDecodeRecord(multi)
+	if err != nil || !e.Used || !reflect.DeepEqual(e.LinkParents, []uint64{5, 9}) {
+		t.Fatalf("multi-parent record = (%+v, %v), want LinkParents [5 9]", e, err)
+	}
+
+	// Extension record retains LinkParents even with a single parent.
+	ext := mftTestRecord(100, false, mftTestName(12, "ext-link.txt", 1))
+	e, err = mftDecodeRecord(ext)
+	if err != nil || e.Used || e.BaseRecord != 100 || !reflect.DeepEqual(e.LinkParents, []uint64{12}) {
+		t.Fatalf("extension record = (%+v, %v), want LinkParents [12]", e, err)
+	}
+
+	// Valid FILE_NAME followed by corrupt trailing attribute must fail closed
+	// without leaking partial fields or dirtying scratch.parents.
+	var scratch mftDecodeScratch
+	corruptTail := mftTestRecord(0, false, mftTestName(5, "good.txt", 1), mftTestName(6, "good2.txt", 1))
+	// Overwrite end marker (0xffffffff) with a bogus attribute claiming size=0.
+	endOff := 56 + len(mftTestName(5, "good.txt", 1)) + len(mftTestName(6, "good2.txt", 1))
+	mftLE.PutUint32(corruptTail[endOff:], 0x80)
+	mftLE.PutUint32(corruptTail[endOff+4:], 0)
+	e, err = mftDecodeRecordScratch(corruptTail, &scratch)
+	if !errors.Is(err, ErrMFTCorrupt) || e.Used || e.Name != "" || len(scratch.parents) != 0 {
+		t.Fatalf("corrupt tail leaked state: entry=%+v err=%v parents=%v", e, err, scratch.parents)
+	}
+}
+
+func TestMFTDoubleBufferedScanAndMultiRunBinarySearch(t *testing.T) {
+	// Build a 320-record synthetic NTFS MFT split across 3 non-contiguous physical
+	// runs plus 1 sparse run, then scan with a small chunk size to exercise
+	// double-buffered I/O + parallel decode and compare against direct decoding.
+	const (
+		totalRecs = 320
+		recSize   = 1024
+		cluster   = 1024
+	)
+	g := mftGeometry{Sector: 512, Cluster: cluster, Record: recSize, Start: 4, Valid: totalRecs * recSize}
+	disk := make([]byte, 512*cluster)
+
+	// Run 0: VCN 0..99   -> LCN 4..103   (100 records)
+	// Run 1: VCN 100..119 -> Sparse      (20 zeroed records)
+	// Run 2: VCN 120..219 -> LCN 300..399 (100 records)
+	// Run 3: VCN 220..319 -> LCN 150..249 (100 records)
+	// Encode runlist for $MFT record 0:
+	//   run0: len=100, lcn delta=+4   -> 0x11, 100, 4
+	//   run1: len=20,  sparse         -> 0x01, 20
+	//   run2: len=100, lcn delta=+296 (0x0128) -> 0x21, 100, 0x28, 0x01
+	//   run3: len=100, lcn delta=-150 (0xff6a) -> 0x21, 100, 0x6a, 0xff
+	//   end:  0x00
+	runBytes := []byte{
+		0x11, 100, 4,
+		0x01, 20,
+		0x21, 100, 0x28, 0x01,
+		0x21, 100, 0x6a, 0xff,
+		0x00,
+	}
+	want := make([]MFTEntry, totalRecs)
+	writeRec := func(vcn int, raw []byte) {
+		var lcn int
+		switch {
+		case vcn < 100:
+			lcn = 4 + vcn
+		case vcn < 120:
+			return // sparse hole
+		case vcn < 220:
+			lcn = 300 + (vcn - 120)
+		default:
+			lcn = 150 + (vcn - 220)
+		}
+		copy(disk[lcn*cluster:], mftTestProtect(raw))
+		fixed := bytes.Clone(raw)
+		if decoded, err := mftDecodeRecord(fixed); err == nil {
+			want[vcn] = decoded
+		}
+	}
+
+	writeRec(0, mftTestRecord(0, false, mftTestName(5, "$MFT", 1), mftTestData(0, g.Valid, runBytes)))
+	writeRec(5, mftTestRecord(0, true, mftTestName(5, ".", 1)))
+	writeRec(6, mftTestRecord(0, true, mftTestName(5, "dirA", 1)))
+	writeRec(7, mftTestRecord(0, true, mftTestName(5, "dirB", 1)))
+	for i := 8; i < totalRecs; i++ {
+		if i >= 100 && i < 120 {
+			continue // sparse hole stays zero
+		}
+		switch i % 5 {
+		case 0:
+			// Unused record
+			u := mftTestRecord(0, false)
+			mftLE.PutUint16(u[22:], 0)
+			writeRec(i, u)
+		case 1:
+			// Hardlinked file with 2 distinct parents
+			writeRec(i, mftTestRecord(0, false,
+				mftTestName(6, "hardlink.dat", 1),
+				mftTestName(7, "hardlink.dat", 1),
+				mftTestResident(0x80, []byte("12345")),
+			))
+		case 2:
+			// Extension record pointing to record 9
+			writeRec(i, mftTestRecord(9, false,
+				mftTestName(7, "ext.dat", 1),
+				mftTestResident(0x80, []byte("ext")),
+			))
+		default:
+			// Normal single-parent file
+			writeRec(i, mftTestRecord(0, false,
+				mftTestName(6, "file.bin", 1),
+				mftTestResident(0x80, []byte("ok")),
+			))
+		}
+	}
+
+	// Test both small multi-chunk (4 recs/chunk = 80 pipelined chunks) and
+	// parallel-worker multi-chunk (160 recs/chunk = 2 pipelined chunks with >=128 recs each).
+	for _, chunkBytes := range []uint64{4 * recSize, 160 * recSize} {
+		got, err := mftScanReaderWithChunk(context.Background(), bytes.NewReader(disk), VolumeFromDriveLetter('E'), g, chunkBytes)
+		if err != nil {
+			t.Fatalf("chunkBytes=%d scan failed: %v", chunkBytes, err)
+		}
+		if got.RecordsExpected != totalRecs || len(got.Entries) != totalRecs || got.BytesRead != totalRecs*recSize {
+			t.Fatalf("chunkBytes=%d counts mismatch: len=%d expected=%d bytes=%d", chunkBytes, len(got.Entries), got.RecordsExpected, got.BytesRead)
+		}
+		if !reflect.DeepEqual(got.Entries, want) {
+			for i := range want {
+				if !reflect.DeepEqual(got.Entries[i], want[i]) {
+					t.Fatalf("chunkBytes=%d entry %d mismatch:\ngot:  %+v\nwant: %+v", chunkBytes, i, got.Entries[i], want[i])
+				}
+			}
+		}
+	}
+
+	// Cancellation mid-pipeline must stop cleanly and return context.Canceled without racing.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reads := 0
+	cancelAfter := mftTestReadFunc(func(p []byte, off int64) (int, error) {
+		reads++
+		if reads == 5 {
+			cancel()
+		}
+		return bytes.NewReader(disk).ReadAt(p, off)
+	})
+	if _, err := mftScanReaderWithChunk(ctx, cancelAfter, VolumeFromDriveLetter('E'), g, 4*recSize); !errors.Is(err, context.Canceled) {
+		t.Fatalf("mid-pipeline cancel err = %v, want context.Canceled", err)
+	}
+
+	// Mid-pipeline read error must wait for in-flight parser and return the read error cleanly.
+	boom := errors.New("simulated disk io error")
+	errReads := 0
+	failAfter := mftTestReadFunc(func(p []byte, off int64) (int, error) {
+		errReads++
+		if errReads == 5 {
+			return 0, boom
+		}
+		return bytes.NewReader(disk).ReadAt(p, off)
+	})
+	if _, err := mftScanReaderWithChunk(context.Background(), failAfter, VolumeFromDriveLetter('E'), g, 4*recSize); !errors.Is(err, boom) {
+		t.Fatalf("mid-pipeline error = %v, want %v", err, boom)
+	}
+}
+
+type mftTestReadFunc func(p []byte, off int64) (int, error)
+
+func (f mftTestReadFunc) ReadAt(p []byte, off int64) (int, error) { return f(p, off) }
