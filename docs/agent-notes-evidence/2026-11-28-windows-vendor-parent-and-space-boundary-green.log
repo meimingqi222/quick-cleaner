@@ -1,0 +1,6 @@
+=== RUN   TestWindowsResidualNamePolicy
+--- PASS: TestWindowsResidualNamePolicy (0.00s)
+=== RUN   TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys
+--- PASS: TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.092s

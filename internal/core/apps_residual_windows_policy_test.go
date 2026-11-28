@@ -13,17 +13,28 @@ import (
 )
 
 type windowsResidualFixture struct {
-	subs      map[string][]string
-	values    map[string]map[string]string
-	keys      map[string]bool
-	shortcuts map[string]string
+	subs          map[string][]string
+	values        map[string]map[string]string
+	keys          map[string]bool
+	shortcuts     map[string]string
+	subkeysDenied string
 }
 
 func newWindowsResidualFixture() *windowsResidualFixture {
-	return &windowsResidualFixture{map[string][]string{}, map[string]map[string]string{}, map[string]bool{}, map[string]string{}}
+	return &windowsResidualFixture{map[string][]string{}, map[string]map[string]string{}, map[string]bool{}, map[string]string{}, ""}
 }
-func (f *windowsResidualFixture) KeyExists(root, path string) bool   { return f.keys[root+":"+path] }
-func (f *windowsResidualFixture) Subkeys(root, path string) []string { return f.subs[root+":"+path] }
+func (f *windowsResidualFixture) KeyExists(root, path string) bool { return f.keys[root+":"+path] }
+func (f *windowsResidualFixture) Subkeys(root, path string) []string {
+	names, _ := f.SubkeysChecked(root, path)
+	return names
+}
+func (f *windowsResidualFixture) SubkeysChecked(root, path string) ([]string, error) {
+	key := root + ":" + path
+	if key == f.subkeysDenied {
+		return nil, os.ErrPermission
+	}
+	return f.subs[key], nil
+}
 func (f *windowsResidualFixture) Values(root, path string) map[string]string {
 	return f.values[root+":"+path]
 }
@@ -78,7 +89,7 @@ func TestWindowsResidualNamePolicy(t *testing.T) {
 	if !c.mentions(`"C:/Program Files/Foo/app.exe" --run`) {
 		t.Fatal("missing path text evidence")
 	}
-	for _, sibling := range []string{`C:\Program Files\Foo2\app.exe`, `C:\Program Files\Foo_old\app.exe`, `C:\Program Files\Foo.bak\app.exe`, `my_c:\Program Files\Foo\app.exe`} {
+	for _, sibling := range []string{`C:\Program Files\Foo2\app.exe`, `C:\Program Files\Foo_old\app.exe`, `C:\Program Files\Foo.bak\app.exe`, `my_c:\Program Files\Foo\app.exe`, `C:\Program Files\Foo Insiders\app.exe`, `C:\Program Files\Foo (old)\app.exe`} {
 		if c.mentions(sibling) {
 			t.Errorf("mentions matched non-boundary path %q", sibling)
 		}
@@ -171,6 +182,36 @@ func TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys(t *testing.T) {
 	}
 	if !slices.Equal(amdVendorPaths, []string{`HKCU\Software\AMD\RadeonTool`}) {
 		t.Fatalf("amd vendor registry keys = %v, want [HKCU\\Software\\AMD\\RadeonTool]", amdVendorPaths)
+	}
+
+	// Real Tencent installers publish "Tencent Technology(Shenzhen) Company
+	// Limited", siblings often record no paths, and the foreign program can sit a
+	// level deeper. A first-level key with subkeys is never claimed wholesale.
+	realApp := app
+	realApp.Publisher = "Tencent Technology(Shenzhen) Company Limited"
+	realCtx := newWindowsResidualContext(realApp, snapshot)
+	g := newWindowsResidualFixture()
+	g.subs[`HKCU:Software`] = []string{"Tencent"}
+	g.values[`HKCU:Software\Tencent`] = map[string]string{"LastInstall": install}
+	g.subs[`HKCU:Software\Tencent`] = []string{"Androws", "QQ", "Locked"}
+	g.values[`HKCU:Software\Tencent\Androws`] = map[string]string{"InstallDir": install}
+	g.values[`HKCU:Software\Tencent\QQ`] = map[string]string{"Theme": "dark"}
+	g.subs[`HKCU:Software\Tencent\QQ`] = []string{"Deep"}
+	g.values[`HKCU:Software\Tencent\QQ\Deep`] = map[string]string{"Exe": `C:\Program Files\Tencent\QQ\QQ.exe`}
+	var realVendorPaths []string
+	for _, item := range scanWindowsResidualRegistry(context.Background(), realApp, realCtx, g) {
+		if item.Source == ResidualVendorRegKey {
+			realVendorPaths = append(realVendorPaths, item.Kind.Root.Label()+`\`+item.Kind.Path)
+		}
+	}
+	if !slices.Equal(realVendorPaths, want) {
+		t.Fatalf("real-publisher vendor registry keys = %v, want %v", realVendorPaths, want)
+	}
+	g.subkeysDenied = `HKCU:Software\Tencent`
+	for _, item := range scanWindowsResidualRegistry(context.Background(), realApp, realCtx, g) {
+		if item.Source == ResidualVendorRegKey {
+			t.Fatalf("claimed vendor key after subkey enumeration failed: %s", item.Kind.Path)
+		}
 	}
 }
 

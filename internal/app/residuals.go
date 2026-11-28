@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
@@ -26,9 +27,8 @@ func (r *Root) showResiduals(result core.ResidualScanResult, app *core.Installed
 	}
 	r.apps.ResidualSize = core.FmtSize(total)
 	r.residualSummary()
-	for _, line := range formatResidualScanLog(result, selected) {
-		log.Print(line)
-	}
+	// One write: each product-log write fsyncs, and this runs on the UI thread.
+	log.Print(strings.Join(formatResidualScanLog(result, selected), "\n"))
 	r.apps.Occupancy = result.Occupancy
 	// 说人话：勾选不等于一定会删，删除前还会再核一次，任一项不通过就整批不删。
 	r.apps.ResidualNotice = core.NewText(

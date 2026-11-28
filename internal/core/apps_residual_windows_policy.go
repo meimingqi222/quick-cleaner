@@ -20,6 +20,7 @@ import (
 type windowsResidualReader interface {
 	KeyExists(root, path string) bool
 	Subkeys(root, path string) []string
+	SubkeysChecked(root, path string) ([]string, error)
 	Values(root, path string) map[string]string
 	Value(root, path, name string) string
 	Expand(string) string
@@ -186,7 +187,10 @@ func windowsPathEndBoundary(s string, end int) bool {
 		return true
 	}
 	switch next {
-	case '"', '\'', ' ', '\t', '\r', '\n', ';', '|', ',', '>', '*', ')', ']', '}', '?':
+	// A space is not a boundary: "Foo Insiders" and "Foo (old)" are sibling
+	// installs. Unquoted install paths followed by arguments go unmatched,
+	// which keeps their entries out rather than claiming a neighbour's.
+	case '"', '\'', '\r', '\n', ';', '|', ',', '>', '*', ')', ']', '}', '?':
 		return true
 	}
 	return false

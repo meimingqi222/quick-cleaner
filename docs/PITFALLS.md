@@ -1938,12 +1938,12 @@ Paths: `rules/windows.toml`, `rules/macos.toml`, `internal/core/rule_paths.go`
 ## P140 Windows 厂商配置项反查不能因单条值命中就整键删除共享注册表键
 
 Note: `2026-11-28-windows-shared-vendor-regkey.md`
-Paths: `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_policy.go`
+Paths: `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_policy.go`, `internal/platform/apps_residual_windows.go`
 
 - **症状**：卸载「腾讯移动应用引擎」后，`HKCU\Software\AMD\HKIDs` 被标为「确定 · 厂商配置项」并默认勾选待整键删除；该键实际是 AMD 显卡驱动记录本机二十余个系统与第三方进程的共享表。
 - **根因**：`scanWindowsResidualRegistry` 在 `SOFTWARE` 前两级子键做值文本反查时，只要任意一条值包含安装路径就整键标 `ResidualVendorRegKey`（`Certain`），既不排除系统/跨应用硬件共享命名空间，也不检验键内是否包含其他外部程序路径或同厂商兄弟子键；`mentions` 亦缺少路径边界校验。
-- **防护**：`windowsPathMentions` 校验安装路径起止边界；`windowsResidualBlockedVendorNamespace` 跳过系统根与非当前应用拥有的跨应用硬件/平台根；`windowsRegistryKeyHasForeignProgram` 拒绝包含外部程序/系统路径或多外部根的共享键；`windowsResidualVendorParentShared` 阻止整键删除多产品厂商一级父键。
-- **禁止回退**：不能把 `mentions` 改回裸 `strings.Contains`；不能退回「任意值命中安装路径即整键 `Certain`」；不能只靠单条 `HKIDs` 黑名单替代外部程序路径与多产品父键检测；不能在卸载厂商自身产品时绕过 `windowsRegistryKeyHasForeignProgram`。
+- **防护**：`windowsPathMentions` 校验安装路径起止边界；`windowsResidualBlockedVendorNamespace` 跳过系统根与非当前应用拥有的跨应用硬件/平台根；`windowsRegistryKeyHasForeignProgram` 拒绝包含外部程序/系统路径或多外部根的共享键；`SOFTWARE` 一级键只有确认没有子键才允许按值反查整键认领，枚举失败不等于没有子键；路径结束边界不含空格。
+- **禁止回退**：不能把 `mentions` 改回裸 `strings.Contains`；不能退回「任意值命中安装路径即整键 `Certain`」；不能只靠单条 `HKIDs` 黑名单替代外部程序路径与多产品父键检测；不能在卸载厂商自身产品时绕过 `windowsRegistryKeyHasForeignProgram`；不能改回「判断父键是否共享再整键认领」（发布者名对不上、兄弟子键不记路径或记在更深层、子键读不出，都会漏）；不能把空格加回路径结束边界。
 - **测试**：`TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys`、`TestWindowsResidualNamePolicy`、`TestWindowsResidualRegistryRoutesAndViews`，自然红绿证据见 Note。
 
 ## P141 Windows 残留归属不能把 basename / 单词名的 substring 当证据
