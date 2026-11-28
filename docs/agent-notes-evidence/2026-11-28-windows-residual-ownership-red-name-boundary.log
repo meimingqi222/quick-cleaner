@@ -1,0 +1,12 @@
+=== RUN   TestWindowsResidualSingleWordNameNeedsTokenBoundary
+    apps_residual_windows_policy_test.go:86: single-word app claimed a concatenated unrelated product name
+--- FAIL: TestWindowsResidualSingleWordNameNeedsTokenBoundary (0.00s)
+=== RUN   TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename
+--- PASS: TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename (0.00s)
+=== RUN   TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks
+    apps_residual_windows_policy_test.go:142: unrelated residual claimed: {Rule:0x3bce25420f70 Kind:{Type:1 Path:C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTask3493573026\001\Program Files (x86)\FormatFactory Bytes:9 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyAppDataDir Identity:0x3bce256e08c0 OwnerBundleID:<nil>}
+--- FAIL: TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks (0.01s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.031s
+FAIL
+name_boundary_red_exit=1

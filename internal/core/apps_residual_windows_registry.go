@@ -60,8 +60,12 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 					continue
 				}
 				p := base + `\` + name
-				subkeys := r.Subkeys(root.Label(), p)
-				if ownsKey(p) && !windowsResidualVendorParentShared(root, p, name, subkeys, c, r) {
+				// A first-level key with subkeys may be a multi-product vendor
+				// parent (Software\Tencent) whose siblings record no path or keep
+				// it deeper, so only its matching children can be claimed; a
+				// dedicated Software\<token> is already a direct config key.
+				subkeys, err := r.SubkeysChecked(root.Label(), p)
+				if err == nil && len(subkeys) == 0 && ownsKey(p) {
 					key(root, p, ResidualVendorRegKey, Certain)
 					continue
 				}
@@ -330,26 +334,6 @@ func windowsResidualAppOwnsNamespace(name string, c windowsResidualContext) bool
 func windowsRegistryValuesMention(values map[string]string, c windowsResidualContext) bool {
 	for _, text := range values {
 		if c.mentions(text) {
-			return true
-		}
-	}
-	return false
-}
-
-func windowsResidualVendorParentShared(root AppRegRoot, parent, name string, subkeys []string, c windowsResidualContext, r windowsResidualReader) bool {
-	if len(subkeys) == 0 {
-		return false
-	}
-	// A multi-product vendor parent (e.g. Software\Tencent with sibling subkeys)
-	// cannot be deleted wholesale when the parent name only matches the publisher.
-	if c.publisher != "" && windowsResidualName(name) == windowsResidualName(c.publisher) && !c.matches(name) {
-		return true
-	}
-	for i, child := range subkeys {
-		if i >= 200 {
-			break
-		}
-		if windowsRegistryKeyHasForeignProgram(r.Values(root.Label(), parent+`\`+child), c) {
 			return true
 		}
 	}

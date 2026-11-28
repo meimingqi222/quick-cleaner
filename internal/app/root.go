@@ -78,6 +78,8 @@ type Root struct {
 	residualApp           *core.InstalledApp
 	residualAuthority     func(context.Context, core.InstalledApp, []core.ResidualItem) bool
 	uninstallApp          func(core.InstalledApp) error
+	cleanResiduals        func(context.Context, []core.ResidualItem, *core.CleanProgress) core.CleanReport
+	verifyResiduals       func(context.Context, []core.ResidualItem) ([]core.ResidualItem, error)
 	cleanArbitrary        func([]core.ArbitraryTarget, core.Disposal, *core.CleanProgress) core.CleanReport
 	volumeSpace           func(core.VolumeID) (total, free uint64, ok bool)
 	searchDone            chan struct{}
@@ -150,6 +152,8 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	r.trashSeen = map[string]bool{}
 	r.residualAuthority = appResidualsAllowed
 	r.uninstallApp = uninstallApp
+	r.cleanResiduals = cleanResiduals
+	r.verifyResiduals = verifyResiduals
 	r.cleanArbitrary = core.CleanArbitraryItems
 	r.volumeSpace = platform.GetVolumeSpace
 	r.measureDevStorage = core.MeasureBatchStorage

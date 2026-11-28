@@ -20,6 +20,7 @@ import (
 type windowsResidualReader interface {
 	KeyExists(root, path string) bool
 	Subkeys(root, path string) []string
+	SubkeysChecked(root, path string) ([]string, error)
 	Values(root, path string) map[string]string
 	Value(root, path, name string) string
 	Expand(string) string
@@ -34,6 +35,7 @@ type windowsResidualContext struct {
 	// shortToken is the display name with a trailing version removed, when that
 	// differs from token; the half-length rule in matches needs it.
 	shortToken string
+	nameWords  []string
 	exes       []string
 	snapshot   *RuleSnapshot
 }
@@ -97,6 +99,25 @@ func windowsResidualToken(text string) string {
 		return -1
 	}, strings.TrimSpace(text)))
 }
+func windowsResidualWords(text string) []string {
+	var out []string
+	var word strings.Builder
+	flush := func() {
+		if word.Len() > 0 {
+			out = append(out, word.String())
+			word.Reset()
+		}
+	}
+	for _, c := range text {
+		if unicode.IsLetter(c) || unicode.IsNumber(c) || unicode.Is(unicode.Other_Alphabetic, c) {
+			word.WriteRune(unicode.ToLower(c))
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return out
+}
 func (c windowsResidualContext) matchable() bool {
 	return utf8.RuneCountInString(c.name) >= 3 && IsSafeAppToken(c.token)
 }
@@ -106,7 +127,17 @@ func (c windowsResidualContext) matches(text string) bool {
 	}
 	n := windowsResidualName(text)
 	size := utf8.RuneCountInString(n)
-	return size >= 3 && (strings.Contains(n, c.name) || strings.Contains(c.name, n) && size*2 >= utf8.RuneCountInString(c.name) && !slices.Contains(c.list("generic_folder_names"), n))
+	if size < 3 {
+		return false
+	}
+	reverse := strings.Contains(c.name, n) && size*2 >= utf8.RuneCountInString(c.name) && !slices.Contains(c.list("generic_folder_names"), n)
+	forward := strings.Contains(n, c.name)
+	// One bare word is not ownership evidence inside a longer concatenated
+	// brand: Factory must not claim FormatFactory.
+	if forward && len(c.nameWords) == 1 && n != c.name {
+		forward = slices.Contains(windowsResidualWords(text), c.nameWords[0])
+	}
+	return forward || reverse
 }
 func (c windowsResidualContext) mentions(text string) bool {
 	if c.install == "" {
@@ -156,7 +187,10 @@ func windowsPathEndBoundary(s string, end int) bool {
 		return true
 	}
 	switch next {
-	case '"', '\'', ' ', '\t', '\r', '\n', ';', '|', ',', '>', '*', ')', ']', '}', '?':
+	// A space is not a boundary: "Foo Insiders" and "Foo (old)" are sibling
+	// installs. Unquoted install paths followed by arguments go unmatched,
+	// which keeps their entries out rather than claiming a neighbour's.
+	case '"', '\'', '\r', '\n', ';', '|', ',', '>', '*', ')', ']', '}', '?':
 		return true
 	}
 	return false
@@ -165,9 +199,43 @@ func windowsPathEndBoundary(s string, end int) bool {
 func isASCIIWord(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
+func windowsResidualExeNameChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.Is(unicode.Other_Alphabetic, r) || r == '_' || r == '-' || r == '.'
+}
+
+// Task and registry command lines are text, not parsed executables. Require
+// basename boundaries so update.exe cannot own EdgeUpdate.exe or CCUpdate.exe.
+func windowsResidualExeMentioned(text, exe string) bool {
+	text, exe = asciiLower(text), asciiLower(exe)
+	if exe == "" || len(text) < len(exe) {
+		return false
+	}
+	for offset := 0; offset <= len(text)-len(exe); {
+		at := strings.Index(text[offset:], exe)
+		if at < 0 {
+			return false
+		}
+		at += offset
+		end := at + len(exe)
+		before := true
+		if at > 0 {
+			r, _ := utf8.DecodeLastRuneInString(text[:at])
+			before = !windowsResidualExeNameChar(r)
+		}
+		after := true
+		if end < len(text) {
+			r, _ := utf8.DecodeRuneInString(text[end:])
+			after = !windowsResidualExeNameChar(r)
+		}
+		if before && after {
+			return true
+		}
+		offset = at + 1
+	}
+	return false
+}
 func (c windowsResidualContext) mentionsExe(text string) bool {
-	text = asciiLower(text)
-	return slices.ContainsFunc(c.exes, func(exe string) bool { return strings.Contains(text, exe) })
+	return slices.ContainsFunc(c.exes, func(exe string) bool { return windowsResidualExeMentioned(text, exe) })
 }
 func (c windowsResidualContext) list(key string) []string {
 	return c.snapshot.List("residual-windows", key)
@@ -181,7 +249,7 @@ func (c windowsResidualContext) anchor(key string) string {
 }
 func newWindowsResidualContext(app InstalledApp, snapshot *RuleSnapshot) windowsResidualContext {
 	name := windowsResidualShortName(app.Name)
-	c := windowsResidualContext{name: windowsResidualName(name), token: windowsResidualToken(app.Name), publisher: windowsResidualToken(app.Publisher), snapshot: snapshot}
+	c := windowsResidualContext{name: windowsResidualName(name), token: windowsResidualToken(app.Name), publisher: windowsResidualToken(app.Publisher), nameWords: windowsResidualWords(name), snapshot: snapshot}
 	if short := windowsResidualToken(name); short != c.token && IsSafeAppToken(short) {
 		c.shortToken = short
 	}
@@ -191,9 +259,10 @@ func newWindowsResidualContext(app InstalledApp, snapshot *RuleSnapshot) windows
 			c.install = ""
 		}
 	}
+	genericExes := snapshot.List("residual-windows", "generic_executable_names")
 	push := func(name string) {
 		name = asciiLower(name)
-		if strings.HasSuffix(name, ".exe") && !slices.Contains(c.exes, name) {
+		if strings.HasSuffix(name, ".exe") && !slices.Contains(genericExes, name) && !slices.Contains(c.exes, name) {
 			c.exes = append(c.exes, name)
 		}
 	}

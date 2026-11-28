@@ -13,17 +13,28 @@ import (
 )
 
 type windowsResidualFixture struct {
-	subs      map[string][]string
-	values    map[string]map[string]string
-	keys      map[string]bool
-	shortcuts map[string]string
+	subs          map[string][]string
+	values        map[string]map[string]string
+	keys          map[string]bool
+	shortcuts     map[string]string
+	subkeysDenied string
 }
 
 func newWindowsResidualFixture() *windowsResidualFixture {
-	return &windowsResidualFixture{map[string][]string{}, map[string]map[string]string{}, map[string]bool{}, map[string]string{}}
+	return &windowsResidualFixture{map[string][]string{}, map[string]map[string]string{}, map[string]bool{}, map[string]string{}, ""}
 }
-func (f *windowsResidualFixture) KeyExists(root, path string) bool   { return f.keys[root+":"+path] }
-func (f *windowsResidualFixture) Subkeys(root, path string) []string { return f.subs[root+":"+path] }
+func (f *windowsResidualFixture) KeyExists(root, path string) bool { return f.keys[root+":"+path] }
+func (f *windowsResidualFixture) Subkeys(root, path string) []string {
+	names, _ := f.SubkeysChecked(root, path)
+	return names
+}
+func (f *windowsResidualFixture) SubkeysChecked(root, path string) ([]string, error) {
+	key := root + ":" + path
+	if key == f.subkeysDenied {
+		return nil, os.ErrPermission
+	}
+	return f.subs[key], nil
+}
 func (f *windowsResidualFixture) Values(root, path string) map[string]string {
 	return f.values[root+":"+path]
 }
@@ -78,7 +89,7 @@ func TestWindowsResidualNamePolicy(t *testing.T) {
 	if !c.mentions(`"C:/Program Files/Foo/app.exe" --run`) {
 		t.Fatal("missing path text evidence")
 	}
-	for _, sibling := range []string{`C:\Program Files\Foo2\app.exe`, `C:\Program Files\Foo_old\app.exe`, `C:\Program Files\Foo.bak\app.exe`, `my_c:\Program Files\Foo\app.exe`} {
+	for _, sibling := range []string{`C:\Program Files\Foo2\app.exe`, `C:\Program Files\Foo_old\app.exe`, `C:\Program Files\Foo.bak\app.exe`, `my_c:\Program Files\Foo\app.exe`, `C:\Program Files\Foo Insiders\app.exe`, `C:\Program Files\Foo (old)\app.exe`} {
 		if c.mentions(sibling) {
 			t.Errorf("mentions matched non-boundary path %q", sibling)
 		}
@@ -171,6 +182,110 @@ func TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys(t *testing.T) {
 	}
 	if !slices.Equal(amdVendorPaths, []string{`HKCU\Software\AMD\RadeonTool`}) {
 		t.Fatalf("amd vendor registry keys = %v, want [HKCU\\Software\\AMD\\RadeonTool]", amdVendorPaths)
+	}
+
+	// Real Tencent installers publish "Tencent Technology(Shenzhen) Company
+	// Limited", siblings often record no paths, and the foreign program can sit a
+	// level deeper. A first-level key with subkeys is never claimed wholesale.
+	realApp := app
+	realApp.Publisher = "Tencent Technology(Shenzhen) Company Limited"
+	realCtx := newWindowsResidualContext(realApp, snapshot)
+	g := newWindowsResidualFixture()
+	g.subs[`HKCU:Software`] = []string{"Tencent"}
+	g.values[`HKCU:Software\Tencent`] = map[string]string{"LastInstall": install}
+	g.subs[`HKCU:Software\Tencent`] = []string{"Androws", "QQ", "Locked"}
+	g.values[`HKCU:Software\Tencent\Androws`] = map[string]string{"InstallDir": install}
+	g.values[`HKCU:Software\Tencent\QQ`] = map[string]string{"Theme": "dark"}
+	g.subs[`HKCU:Software\Tencent\QQ`] = []string{"Deep"}
+	g.values[`HKCU:Software\Tencent\QQ\Deep`] = map[string]string{"Exe": `C:\Program Files\Tencent\QQ\QQ.exe`}
+	var realVendorPaths []string
+	for _, item := range scanWindowsResidualRegistry(context.Background(), realApp, realCtx, g) {
+		if item.Source == ResidualVendorRegKey {
+			realVendorPaths = append(realVendorPaths, item.Kind.Root.Label()+`\`+item.Kind.Path)
+		}
+	}
+	if !slices.Equal(realVendorPaths, want) {
+		t.Fatalf("real-publisher vendor registry keys = %v, want %v", realVendorPaths, want)
+	}
+	g.subkeysDenied = `HKCU:Software\Tencent`
+	for _, item := range scanWindowsResidualRegistry(context.Background(), realApp, realCtx, g) {
+		if item.Source == ResidualVendorRegKey {
+			t.Fatalf("claimed vendor key after subkey enumeration failed: %s", item.Kind.Path)
+		}
+	}
+}
+
+func TestWindowsResidualSingleWordNameNeedsTokenBoundary(t *testing.T) {
+	c := windowsResidualTestContext(t, "Factory")
+	if c.matches("FormatFactory") {
+		t.Fatal("single-word app claimed a concatenated unrelated product name")
+	}
+	for _, name := range []string{"Factory", "Factory Beta", "The San Francisco AI Factory, Inc"} {
+		if !c.matches(name) {
+			t.Errorf("separated factory word not matched: %q", name)
+		}
+	}
+}
+
+func TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename(t *testing.T) {
+	for _, row := range []struct {
+		text, exe string
+		want      bool
+	}{
+		{`C:\Apps\Factory\fixture.exe --run`, "fixture.exe", true},
+		{`"C:\Apps\Factory\fixture.exe"`, "fixture.exe", true},
+		{`D:\other\myfixture.exe`, "fixture.exe", false},
+		{`D:\other\fixture.exe.config`, "fixture.exe", false},
+		{`C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe`, "update.exe", false},
+		{`C:\Program Files\CCleaner\CCUpdate.exe`, "update.exe", false},
+		{`C:\Users\me\Programs\Opera\autoupdate\opera_autoupdate.exe`, "update.exe", false},
+	} {
+		if got := windowsResidualExeMentioned(row.text, row.exe); got != row.want {
+			t.Errorf("windowsResidualExeMentioned(%q, %q)=%v want %v", row.text, row.exe, got, row.want)
+		}
+	}
+}
+
+func TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "Factory")
+	residualFixtureWrite(t, filepath.Join(install, "Update.exe"), "uninstaller")
+	programFiles := filepath.Join(root, "Program Files (x86)")
+	residualFixtureWrite(t, filepath.Join(programFiles, "FormatFactory", "formatfactory.exe"), "unrelated")
+	startMenu := filepath.Join(root, "Start Menu")
+	residualFixtureWrite(t, filepath.Join(startMenu, "The San Francisco AI Factory, Inc", "Factory.lnk"), "shortcut")
+	tasks := filepath.Join(root, "Windows", "System32", "Tasks")
+	for name, command := range map[string]string{
+		"MicrosoftEdgeUpdateTaskMachineCore":    `C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe`,
+		"CCleaner Update":                       `C:\Program Files\CCleaner\CCUpdate.exe`,
+		"Opera scheduled Autoupdate 1786713817": `C:\Users\me\Programs\Opera\autoupdate\opera_autoupdate.exe`,
+		"Rogue Update":                          `D:\other\update.exe`,
+		"Factory Update":                        filepath.Join(install, "Update.exe"),
+	} {
+		residualFixtureWrite(t, filepath.Join(tasks, name), "<Command>"+command+"</Command>")
+	}
+	roots := windowsResidualRoots{data: []string{programFiles}, shortcuts: []string{startMenu}, system: filepath.Join(root, "Windows")}
+	uninstall := install + `\Update.exe --uninstall`
+	app := InstalledApp{ID: "factory", Name: "Factory", Publisher: "Factory AI", InstallLocation: &install, UninstallString: &uninstall}
+	result, err := scanWindowsAppResiduals(context.Background(), app, newWindowsResidualFixture(), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Items {
+		base := asciiLower(filepath.Base(item.Kind.Path))
+		if base == "formatfactory" || strings.Contains(base, "edgeupdate") || strings.Contains(base, "ccleaner") || strings.Contains(base, "opera") || strings.Contains(base, "rogue update") {
+			t.Errorf("unrelated residual claimed: %+v", item)
+		}
+	}
+	if !slices.ContainsFunc(result.Items, func(i ResidualItem) bool {
+		return i.Kind.Type == ResidualScheduledTask && strings.Contains(asciiLower(i.Kind.Path), "factory update") && i.Confidence == Certain
+	}) {
+		t.Fatal("factory task backed by install path missing")
+	}
+	if !slices.ContainsFunc(result.Items, func(i ResidualItem) bool {
+		return i.Source == ResidualStartMenuDir && strings.Contains(asciiLower(i.Kind.Path), "the san francisco ai factory")
+	}) {
+		t.Fatal("factory start-menu folder missing")
 	}
 }
 

@@ -1,0 +1,5 @@
+--- FAIL: TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys (0.01s)
+    apps_residual_windows_policy_test.go:213: claimed vendor key after subkey enumeration failed: Software\Tencent
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	1.087s
+FAIL

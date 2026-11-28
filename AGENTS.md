@@ -29,19 +29,20 @@ go run ./cmd/quick-cleaner --no-elevate
 
 Windows 的 Git Bash 里，PATH 上的 `python`/`python3` 若解析到 `WindowsApps` 执行别名（商店版 Python），启动后会永久挂起且 `kill -9` 无效；文中 `python` 命令请换成非 WindowsApps 的解释器（`command -v -a` 查看），pre-commit 会自动跳过这类别名，也可用 `QC_PYTHON` 指定。
 
-仓库带 `.githooks/pre-commit`（暂存 Go 文件的 gofmt 检查、agent-notes 反查提醒、PITFALLS 指针校验），clone 后可执行 `git config core.hooksPath .githooks` 启用；提交时以实际 hook 输出为准。
+仓库带 `.githooks/pre-commit`（暂存 Go 文件的 gofmt 检查、agent-notes 反查提醒、PITFALLS 路由提醒与指针校验），clone 后可执行 `git config core.hooksPath .githooks` 启用；提交时以实际 hook 输出为准。
 
 ## Commit 前必做：核对立项 pitfalls
 
-准备 commit **之前**，必须打开 [`docs/PITFALLS.md`](docs/PITFALLS.md)，逐条核对本轮改动有没有重新踩中。
+[`docs/PITFALLS.md`](docs/PITFALLS.md) 是唯一的 pitfalls 台账，编号以它为准（P10–P13 已废弃空缺，P18、P30、P55、P58、P59、P61 已移到 [`docs/PITFALLS-archive.md`](docs/PITFALLS-archive.md)）。不要整份读进上下文，按改动路由：
 
-1. 读完整份列表，不要只看标题。
-2. 本轮动到某条列出的文件或相关逻辑时，那一条视为 **必须过**：不能拆掉防护、不能把测试改成永远绿、不能用「看起来更合理」的回退（例如把「是文件」检查改回「存在」检查）。
-3. 没直接改那些文件，也要扫一眼是否间接触及（解析命令行、拉起卸载器、残留名字匹配、路径保护）。
+1. 准备 commit **之前**，对本轮改过的文件跑 `python scripts/pitfalls-for-path.py --staged`（或列出文件路径；pre-commit 也会打印），把列出的每一条完整读完。
+2. 列出的条目视为 **必须过**：不能拆掉防护、不能把测试改成永远绿、不能用「看起来更合理」的回退（例如把「是文件」检查改回「存在」检查）。条目的决策和测试在它 `Note:` 指向的 note 里。
+3. 路由只按路径命中。改动间接触及解析命令行、拉起卸载器、残留名字匹配、路径保护时，再用 `rg` 按关键词搜一遍 PITFALLS。
 4. 核对结果写进自己的检查，不要默认「这次无关」。
-5. 新发现的、用户已经踩过、根因不直观、以后很容易改回去的问题，**补进 PITFALLS**，不要只写在 commit message 里。
 
-现在已有清单见 [`docs/PITFALLS.md`](docs/PITFALLS.md)——它是唯一的 pitfalls 台账，编号以它为准（P10–P13 已废弃空缺）。较早的条目以 Rust 实现写成，其中的 `.rs` 路径和测试名是历史记录，约束本身同样适用于对应的 Go 代码。有 `Note:` 指针的条目，决策理由和测试绑定在 `docs/agent-notes/` 对应的 note 里单点维护；`Note:` 指针由 `scripts/check-pitfall-notes.py` 校验（CI 已接线），note 归档或改名时必须同批更新指针。
+新增条目的门槛比 note 高：用户已经踩过、跨模块、根因不直观、**而且**以后很容易被「看起来更合理」的改法改回去，才补进 PITFALLS。普通 bug 修复只写 note + 回归测试（见下一节）。能写成测试或 lint 的约束，优先写成测试。新条目要短：一句规则、`Note:` 指针、`Paths:`（守卫所在的源文件、目录或 glob，不列测试文件）、禁止回退的写法；症状与根因留在 note 里。
+
+`scripts/check-pitfall-notes.py`（CI 已接线）校验每条的 `Note:` 指向现存的 implemented note、`Paths:` 每项都匹配仓库里的文件；note 归档或改名、守卫文件改名时，必须同批更新指针。守卫代码已不存在的条目（`Paths: none`）移到归档文件。较早的条目以 Rust 实现写成，其中的 `.rs` 路径和测试名是历史记录，约束本身同样适用于 `Paths:` 指向的 Go 代码。
 
 ## 回归记录（agent-notes）
 

@@ -1,9 +1,9 @@
 name: Verify regression notes
 on:
   push:
-    paths: ['docs/agent-notes/**', 'docs/PITFALLS.md', 'internal/**', 'cmd/**', 'scripts/**', 'tools/regression-notes/**', '.github/workflows/agent-notes.yml']
+    paths: ['docs/agent-notes/**', 'docs/PITFALLS.md', 'internal/**', 'cmd/**', 'scripts/**', 'tools/**', 'rules/**', 'assets/**', '.github/**', '.githooks/**', 'mygo.json', 'go.mod']
   pull_request:
-    paths: ['docs/agent-notes/**', 'docs/PITFALLS.md', 'internal/**', 'cmd/**', 'scripts/**', 'tools/regression-notes/**', '.github/workflows/agent-notes.yml']
+    paths: ['docs/agent-notes/**', 'docs/PITFALLS.md', 'internal/**', 'cmd/**', 'scripts/**', 'tools/**', 'rules/**', 'assets/**', '.github/**', '.githooks/**', 'mygo.json', 'go.mod']
   workflow_dispatch:
 env:
   # The Rust reference tree (src/, examples/) and its UI guard scripts were

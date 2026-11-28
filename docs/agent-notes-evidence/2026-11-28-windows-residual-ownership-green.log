@@ -1,0 +1,9 @@
+=== RUN   TestWindowsResidualSingleWordNameNeedsTokenBoundary
+--- PASS: TestWindowsResidualSingleWordNameNeedsTokenBoundary (0.00s)
+=== RUN   TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename
+--- PASS: TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename (0.00s)
+=== RUN   TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks
+--- PASS: TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks (0.01s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.033s
+green_exit=0

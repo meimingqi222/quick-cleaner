@@ -40,13 +40,16 @@ func (r WindowsResidualReader) KeyExists(root, path string) bool {
 	return true
 }
 func (r WindowsResidualReader) Subkeys(root, path string) []string {
+	names, _ := r.SubkeysChecked(root, path)
+	return names
+}
+func (r WindowsResidualReader) SubkeysChecked(root, path string) ([]string, error) {
 	k, err := r.open(root, path)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer k.Close()
-	names, _ := k.ReadSubKeyNames(-1)
-	return names
+	return k.ReadSubKeyNames(-1)
 }
 func (r WindowsResidualReader) Values(root, path string) map[string]string {
 	k, err := r.open(root, path)
