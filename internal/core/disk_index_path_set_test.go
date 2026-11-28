@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 func TestMacIndexRemovedPathsClearCoverageInOneBatch(t *testing.T) {
@@ -36,7 +34,7 @@ func TestMacIndexRemovedPathsClearCoverageInOneBatch(t *testing.T) {
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	updated, err := refreshMacDiskIndex(context.Background(), original, &platform.FSEventChanges{Paths: removed}, &macIndexFixture{})
+	updated, err := refreshDiskIndex(context.Background(), original, &IndexChanges{Paths: removed}, &macIndexFixture{})
 	runtime.ReadMemStats(&after)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +70,7 @@ func TestMacIndexBatchClearPreservesNewSubtreeGaps(t *testing.T) {
 	v := VolumeFromMountPoint(root)
 	tree := NewSizeTree(v, []TreeIndexEntry{{Used: true, IsDir: true, Name: "root"}, {Used: true, IsDir: true, Name: "changed"}})
 	tree.SetBlockedSubtrees([]string{dir})
-	updated, err := refreshMacDiskIndex(context.Background(), ScanResult{Volume: v, Tree: tree}, &platform.FSEventChanges{Paths: []string{dir}}, blockedSubtreeSource{&macIndexFixture{}})
+	updated, err := refreshDiskIndex(context.Background(), ScanResult{Volume: v, Tree: tree}, &IndexChanges{Paths: []string{dir}}, blockedSubtreeSource{&macIndexFixture{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,9 +81,9 @@ func TestMacIndexBatchClearPreservesNewSubtreeGaps(t *testing.T) {
 
 func TestMacIndexPathSetMatchesLexicalCoverage(t *testing.T) {
 	roots := []string{"/a/b", "/a/b-x", "/other"}
-	set := make(macIndexPathSet)
+	set := make(diskIndexPathSet)
 	for _, root := range roots {
-		set[root] = struct{}{}
+		set.add(root)
 	}
 	for _, path := range []string{"/a/b", "/a/b/child", "/a/b/", "/a/b//child", "/a/b/../c", "/a/b-x/child", "/a/b-extra", "/other/x", "/other/../else", "/a", "/"} {
 		want := false

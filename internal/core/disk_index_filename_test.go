@@ -69,7 +69,7 @@ func TestDiskIndexCacheLoadsExistingNativeFilename(t *testing.T) {
 	entry := int(cacheU32(raw, 84)) + 3*24
 	name := int(cacheU32(raw, 80)) + int(cacheU32(raw, entry+4)) + 2
 	raw[name+5] = '\\' // index.js -> index\js, as an already-persisted Unix index.
-	if err := publishDiskIndexCovered(base, raw, tree, 0, 1, false); err != nil {
+	if err := publishDiskIndexCovered(base, raw, tree, 0, IndexWatermark{Position: 1}, false); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := c.Load(v)

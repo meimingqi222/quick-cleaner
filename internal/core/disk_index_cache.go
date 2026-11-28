@@ -65,7 +65,11 @@ func (c *DiskIndexCache) Paths(volume VolumeID) (base, delta string) {
 }
 
 type DiskIndexMetadata struct {
-	LastEventID, ScannedAt, FileCount, DirCount, TotalSize uint64
+	LastEventID, WatermarkIdentity, ScannedAt, FileCount, DirCount, TotalSize uint64
+}
+
+func (m DiskIndexMetadata) Watermark() IndexWatermark {
+	return IndexWatermark{Position: m.LastEventID, Identity: m.WatermarkIdentity}
 }
 
 type LoadedDiskIndex struct {
@@ -87,11 +91,15 @@ type DiskIndexSaveResult struct {
 
 var diskIndexWrites = struct {
 	sync.Mutex
-	watermarks map[string]uint64
+	watermarks map[string]IndexWatermark
 }{}
 
 func init() {
-	diskIndexWrites.watermarks = make(map[string]uint64)
+	diskIndexWrites.watermarks = make(map[string]IndexWatermark)
+}
+
+func watermarkIsStale(next, prev IndexWatermark) bool {
+	return next.Identity == prev.Identity && next.Position < prev.Position
 }
 
 func (c *DiskIndexCache) Load(volume VolumeID) (*LoadedDiskIndex, error) {
@@ -124,18 +132,27 @@ func (c *DiskIndexCache) load(volume VolumeID) (*LoadedDiskIndex, error) {
 	if mapped != nil {
 		mapped.releasePages()
 	}
-	if err := restoreDiskIndexCoverage(base, b, decoded.tree, decoded.checksum, decoded.meta.LastEventID, false); err != nil {
+	baseIdentity, err := restoreDiskIndexCoverage(base, b, decoded.tree, decoded.checksum, decoded.meta.LastEventID, false)
+	if err != nil {
 		if mapErr == nil {
 			mapped.close()
 		}
 		return nil, err
 	}
+	decoded.meta.WatermarkIdentity = baseIdentity
 	tree, meta := decoded.tree, decoded.meta
 	out := &LoadedDiskIndex{BaseChecksum: decoded.checksum}
 	if d, e := readDiskIndexRegular(delta); e == nil {
 		candidate, dm, e := decodeDiskIndexDelta(d, decoded)
 		if e == nil {
-			e = restoreDiskIndexCoverage(delta, d, candidate, decoded.checksum, dm.LastEventID, true)
+			var deltaIdentity uint64
+			deltaIdentity, e = restoreDiskIndexCoverage(delta, d, candidate, decoded.checksum, dm.LastEventID, true)
+			if e == nil && deltaIdentity != baseIdentity {
+				e = fmt.Errorf("%w: delta watermark identity mismatch", ErrDiskIndexIncomplete)
+			}
+			if e == nil {
+				dm.WatermarkIdentity = deltaIdentity
+			}
 		}
 		if e == nil {
 			tree, meta, out.DeltaApplied = candidate, dm, true
@@ -165,7 +182,12 @@ func (c *DiskIndexCache) load(volume VolumeID) (*LoadedDiskIndex, error) {
 // Save atomically publishes a compact Rust-v7 base and invalidates its delta.
 // Unknown coverage is preserved in a checksum-bound required sidecar.
 func (c *DiskIndexCache) Save(volume VolumeID, tree *SizeTree, lastEventID uint64) (DiskIndexSaveResult, error) {
-	return c.persist(volume, tree, lastEventID, false)
+	return c.SaveWatermark(volume, tree, IndexWatermark{Position: lastEventID})
+}
+
+// SaveWatermark atomically publishes a compact v7 base bound to a full watermark.
+func (c *DiskIndexCache) SaveWatermark(volume VolumeID, tree *SizeTree, watermark IndexWatermark) (DiskIndexSaveResult, error) {
+	return c.persist(volume, tree, watermark, false)
 }
 
 // PersistIncremental replaces the cumulative Rust-v1 overlay when stable slots
@@ -173,10 +195,16 @@ func (c *DiskIndexCache) Save(volume VolumeID, tree *SizeTree, lastEventID uint6
 // A tree loaded from a mapped base keeps that base; its edits are overrides, so
 // the diff reads the mapping instead of a second heap copy of every record.
 func (c *DiskIndexCache) PersistIncremental(volume VolumeID, tree *SizeTree, lastEventID uint64) (DiskIndexSaveResult, error) {
-	return c.persist(volume, tree, lastEventID, true)
+	return c.PersistIncrementalWatermark(volume, tree, IndexWatermark{Position: lastEventID})
 }
 
-func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, event uint64, incremental bool) (DiskIndexSaveResult, error) {
+// PersistIncrementalWatermark persists an incremental overlay bound to a full
+// watermark. A watermark identity change always compacts to a fresh base.
+func (c *DiskIndexCache) PersistIncrementalWatermark(volume VolumeID, tree *SizeTree, watermark IndexWatermark) (DiskIndexSaveResult, error) {
+	return c.persist(volume, tree, watermark, true)
+}
+
+func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWatermark, incremental bool) (DiskIndexSaveResult, error) {
 	diskIndexWrites.Lock()
 	defer diskIndexWrites.Unlock()
 	var result DiskIndexSaveResult
@@ -190,12 +218,12 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, event uint64, 
 		return result, err
 	}
 	base, delta := c.Paths(volume)
-	if event < diskIndexWrites.watermarks[base] {
+	if prev, ok := diskIndexWrites.watermarks[base]; ok && watermarkIsStale(wm, prev) {
 		return result, ErrDiskIndexStale
 	}
 	// Before the whole-tree validation below: skipping it is the point.
 	if incremental {
-		if r, ok, err := c.persistOverrides(volume, tree, event, base, delta); ok {
+		if r, ok, err := c.persistOverrides(volume, tree, wm, base, delta); ok {
 			return r, err
 		}
 	}
@@ -203,19 +231,19 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, event uint64, 
 		return result, err
 	}
 	previous, loadErr := c.load(volume)
-	if loadErr == nil && event < previous.LastEventID {
+	if loadErr == nil && watermarkIsStale(wm, previous.Watermark()) {
 		return result, ErrDiskIndexStale
 	}
-	meta := DiskIndexMetadata{LastEventID: event, ScannedAt: uint64(time.Now().Unix()), FileCount: tree.CountUsedFiles(), DirCount: tree.CountUsedDirs(), TotalSize: tree.SizeOf(0)}
+	meta := DiskIndexMetadata{LastEventID: wm.Position, WatermarkIdentity: wm.Identity, ScannedAt: uint64(time.Now().Unix()), FileCount: tree.CountUsedFiles(), DirCount: tree.CountUsedDirs(), TotalSize: tree.SizeOf(0)}
 	result.DiskIndexMetadata = meta
-	// A missing-required base sidecar cannot be repaired by adding a delta:
-	// loading must still be able to fall back safely to that base. Rewrite it.
-	if incremental && loadErr == nil {
+	// A missing-required base sidecar or changed watermark identity cannot be
+	// repaired by adding a delta: rewrite a fresh base instead.
+	if incremental && loadErr == nil && wm.Identity == previous.WatermarkIdentity {
 		if bytes, err := readDiskIndexRegular(base); err == nil {
 			if original, err := decodeDiskIndex(bytes, volume); err == nil {
 				if d, count, err := encodeDiskIndexDelta(tree, original, meta); err == nil && count <= DiskIndexDeltaCompactThreshold {
-					if err := publishDiskIndexCovered(delta, d, tree, original.checksum, event, true); err == nil {
-						diskIndexWrites.watermarks[base] = event
+					if err := publishDiskIndexCovered(delta, d, tree, original.checksum, wm, true); err == nil {
+						diskIndexWrites.watermarks[base] = wm
 						result.BaseChecksum, result.Delta = original.checksum, true
 						return result, nil
 					}
@@ -235,10 +263,11 @@ func (c *DiskIndexCache) publishBase(volume VolumeID, tree *SizeTree, meta DiskI
 	if err != nil {
 		return DiskIndexSaveResult{}, err
 	}
-	if err := publishDiskIndexCovered(base, b, tree, 0, meta.LastEventID, false); err != nil {
+	wm := meta.Watermark()
+	if err := publishDiskIndexCovered(base, b, tree, 0, wm, false); err != nil {
 		return DiskIndexSaveResult{}, err
 	}
-	diskIndexWrites.watermarks[base] = meta.LastEventID
+	diskIndexWrites.watermarks[base] = wm
 	result.BaseChecksum, result.Compacted = cacheU64(b, 72), compacted
 	// A stale delta is checksum-bound to the previous base and cannot apply even
 	// if removal fails. Report the cleanup error; the base is already published.

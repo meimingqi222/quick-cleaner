@@ -17,15 +17,36 @@ import (
 const diskIndexCoverageMagic = "QCCOV001"
 
 type diskIndexCoverage struct {
-	Version       int      `json:"version"`
-	BaseChecksum  uint64   `json:"base_checksum"`
-	DeltaChecksum uint64   `json:"delta_checksum"`
-	LastEventID   uint64   `json:"last_event_id"`
-	Blocked       []string `json:"blocked"`
+	Version           int      `json:"version"`
+	BaseChecksum      uint64   `json:"base_checksum"`
+	DeltaChecksum     uint64   `json:"delta_checksum"`
+	LastEventID       uint64   `json:"last_event_id"`
+	Blocked           []string `json:"blocked"`
+	WatermarkIdentity uint64   `json:"watermark_identity,omitempty"`
+	NTFS              bool     `json:"ntfs,omitempty"`
 }
 
 func diskIndexCoveragePath(path string, checksum uint64) string {
 	return fmt.Sprintf("%s.coverage-%016x.json", path, checksum)
+}
+
+// Keep zero-identity non-NTFS digests byte-identical to legacy macOS caches.
+// Non-default identity or NTFS flags fold into the digest so tampering fails closed.
+func diskIndexCoverageDigest(blockedPayload []byte, watermarkIdentity uint64, ntfs bool) uint64 {
+	if watermarkIdentity == 0 && !ntfs {
+		return cacheChecksum(blockedPayload, len(blockedPayload))
+	}
+	ext := struct {
+		Blocked           json.RawMessage `json:"blocked"`
+		WatermarkIdentity uint64          `json:"watermark_identity,omitempty"`
+		NTFS              bool            `json:"ntfs,omitempty"`
+	}{
+		Blocked:           blockedPayload,
+		WatermarkIdentity: watermarkIdentity,
+		NTFS:              ntfs,
+	}
+	b, _ := json.Marshal(ext)
+	return cacheChecksum(b, len(b))
 }
 
 // Coverage is a snapshot of the EFFECTIVE tree, even for a metadata-only delta.
@@ -36,7 +57,7 @@ func diskIndexCoveragePath(path string, checksum uint64) string {
 func canonicalDiskIndexCoverage(mount string, blocked []string) ([]string, []byte, error) {
 	paths := append([]string{}, blocked...)
 	for _, path := range paths {
-		if !utf8.ValidString(path) || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) || filepath.Clean(path) != path || !pathWithin(path, mount) {
+		if !utf8.ValidString(path) || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) || filepath.Clean(path) != path || !diskIndexPathWithin(path, mount) {
 			return nil, nil, fmt.Errorf("%w: invalid blocked subtree", ErrDiskIndexIncomplete)
 		}
 	}
@@ -51,7 +72,7 @@ func canonicalDiskIndexCoverage(mount string, blocked []string) ([]string, []byt
 	return unique, payload, err
 }
 
-func prepareDiskIndexCoverage(path string, index []byte, tree *SizeTree, baseChecksum, event uint64, delta bool) (string, []byte, error) {
+func prepareDiskIndexCoverage(path string, index []byte, tree *SizeTree, baseChecksum uint64, wm IndexWatermark, delta bool) (string, []byte, error) {
 	blocked, payload, err := canonicalDiskIndexCoverage(tree.volume.Mount, tree.blocked)
 	if err != nil {
 		return "", nil, err
@@ -67,10 +88,17 @@ func prepareDiskIndexCoverage(path string, index []byte, tree *SizeTree, baseChe
 		}
 	}
 	copy(index[120:128], diskIndexCoverageMagic)
-	cachePut64(index, digestOff, cacheChecksum(payload, len(payload)))
+	cachePut64(index, digestOff, diskIndexCoverageDigest(payload, wm.Identity, tree.ntfs))
 	checksum := cacheChecksum(index, checksumOff)
 	cachePut64(index, checksumOff, checksum)
-	cov := diskIndexCoverage{Version: 1, BaseChecksum: baseChecksum, LastEventID: event, Blocked: blocked}
+	cov := diskIndexCoverage{
+		Version:           1,
+		BaseChecksum:      baseChecksum,
+		LastEventID:       wm.Position,
+		Blocked:           blocked,
+		WatermarkIdentity: wm.Identity,
+		NTFS:              tree.ntfs,
+	}
 	if delta {
 		cov.DeltaChecksum = checksum
 	} else {
@@ -80,8 +108,8 @@ func prepareDiskIndexCoverage(path string, index []byte, tree *SizeTree, baseChe
 	return diskIndexCoveragePath(path, checksum), b, err
 }
 
-func publishDiskIndexCovered(path string, index []byte, tree *SizeTree, baseChecksum, event uint64, delta bool) error {
-	coveragePath, coverage, err := prepareDiskIndexCoverage(path, index, tree, baseChecksum, event, delta)
+func publishDiskIndexCovered(path string, index []byte, tree *SizeTree, baseChecksum uint64, wm IndexWatermark, delta bool) error {
+	coveragePath, coverage, err := prepareDiskIndexCoverage(path, index, tree, baseChecksum, wm, delta)
 	if err != nil {
 		return err
 	}
@@ -125,52 +153,53 @@ func readDiskIndexRegular(path string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func restoreDiskIndexCoverage(path string, index []byte, tree *SizeTree, baseChecksum, event uint64, delta bool) error {
+func restoreDiskIndexCoverage(path string, index []byte, tree *SizeTree, baseChecksum, event uint64, delta bool) (uint64, error) {
 	checksumOff, digestOff := 72, 96
 	if delta {
 		checksumOff, digestOff = 100, 112
 	}
 	if string(index[120:128]) != diskIndexCoverageMagic {
 		if !bytes.Equal(index[120:128], make([]byte, 8)) || cacheU64(index, digestOff) != 0 {
-			return fmt.Errorf("%w: unknown coverage extension", ErrDiskIndexIncomplete)
+			return 0, fmt.Errorf("%w: unknown coverage extension", ErrDiskIndexIncomplete)
 		}
 		// Legacy Rust indexes carry no evidence about skipped trees. They remain
 		// readable for display/replay, but cannot establish complete coverage.
 		tree.SetBlockedSubtrees([]string{tree.volume.Mount})
-		return nil
+		return 0, nil
 	}
 	checksum := cacheU64(index, checksumOff)
 	b, err := readDiskIndexRegular(diskIndexCoveragePath(path, checksum))
 	if err != nil {
-		return fmt.Errorf("%w: required coverage unavailable: %v", ErrDiskIndexIncomplete, err)
+		return 0, fmt.Errorf("%w: required coverage unavailable: %v", ErrDiskIndexIncomplete, err)
 	}
 	var cov diskIndexCoverage
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cov); err != nil {
-		return fmt.Errorf("%w: coverage JSON", ErrDiskIndexIncomplete)
+		return 0, fmt.Errorf("%w: coverage JSON", ErrDiskIndexIncomplete)
 	}
 	// Require canonical encoding too: reject duplicate fields, trailing data,
 	// null-vs-empty ambiguity, unsorted paths, and changes outside the path digest.
 	canonical, err := json.Marshal(cov)
 	if err != nil || !bytes.Equal(canonical, b) {
-		return fmt.Errorf("%w: noncanonical coverage", ErrDiskIndexIncomplete)
+		return 0, fmt.Errorf("%w: noncanonical coverage", ErrDiskIndexIncomplete)
 	}
 	expectedBase, expectedDelta := checksum, uint64(0)
 	if delta {
 		expectedBase, expectedDelta = baseChecksum, checksum
 	}
 	if cov.Version != 1 || cov.BaseChecksum != expectedBase || cov.DeltaChecksum != expectedDelta || cov.LastEventID != event {
-		return fmt.Errorf("%w: coverage binding mismatch", ErrDiskIndexIncomplete)
+		return 0, fmt.Errorf("%w: coverage binding mismatch", ErrDiskIndexIncomplete)
 	}
 	blocked, payload, err := canonicalDiskIndexCoverage(tree.volume.Mount, cov.Blocked)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	canonicalBlocked, _ := json.Marshal(cov.Blocked)
-	if !bytes.Equal(payload, canonicalBlocked) || cacheChecksum(payload, len(payload)) != cacheU64(index, digestOff) {
-		return fmt.Errorf("%w: coverage digest mismatch", ErrDiskIndexIncomplete)
+	if !bytes.Equal(payload, canonicalBlocked) || diskIndexCoverageDigest(payload, cov.WatermarkIdentity, cov.NTFS) != cacheU64(index, digestOff) {
+		return 0, fmt.Errorf("%w: coverage digest mismatch", ErrDiskIndexIncomplete)
 	}
 	tree.SetBlockedSubtrees(blocked)
-	return nil
+	tree.ntfs = cov.NTFS
+	return cov.WatermarkIdentity, nil
 }

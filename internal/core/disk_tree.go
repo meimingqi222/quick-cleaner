@@ -1211,6 +1211,9 @@ type ScanResult struct {
 	Spill        *platform.MacWalkSpill
 	SpillRoot    string
 	SpillBlocked []string
+	// Stale is true when the live index source was unavailable and Load fell
+	// back to a previously persisted or in-memory snapshot.
+	Stale bool
 }
 
 func (s *ScanResult) RemovePath(path string) {

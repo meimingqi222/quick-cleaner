@@ -12,9 +12,10 @@ import (
 )
 
 type indexSaveRequest struct {
-	scan            *ScanResult
-	event, sequence uint64
-	incremental     bool
+	scan        *ScanResult
+	watermark   IndexWatermark
+	sequence    uint64
+	incremental bool
 }
 
 type indexPersistence struct {
@@ -25,25 +26,25 @@ type indexPersistence struct {
 	changed           chan struct{}
 	err               error
 	original, rebound *ScanResult
-	event             uint64
+	watermark         IndexWatermark
 }
 
-func (m *MacDiskIndex) queuePersistence(scan *ScanResult, event uint64, incremental bool) {
-	p := &m.persist
+func (m *DiskIndex) queuePersistence(v *volumeIndex, scan *ScanResult, wm IndexWatermark, incremental bool) {
+	p := &v.persist
 	p.Lock()
 	defer p.Unlock()
 	p.queued++
 	// Each snapshot contains the cumulative edits from its base. Keep only
 	// the newest pending snapshot while a single writer publishes in order.
-	p.pending = &indexSaveRequest{scan, event, p.queued, incremental}
+	p.pending = &indexSaveRequest{scan: scan, watermark: wm, sequence: p.queued, incremental: incremental}
 	if !p.running {
 		p.running = true
-		go m.persistSnapshots()
+		go m.persistSnapshots(v)
 	}
 }
 
-func (m *MacDiskIndex) persistSnapshots() {
-	p := &m.persist
+func (m *DiskIndex) persistSnapshots(v *volumeIndex) {
+	p := &v.persist
 	for {
 		p.Lock()
 		r := p.pending
@@ -57,12 +58,12 @@ func (m *MacDiskIndex) persistSnapshots() {
 		started := time.Now()
 		save := func(scan *ScanResult) (DiskIndexSaveResult, error) {
 			if r.incremental {
-				return m.writer.PersistIncremental(scan.Volume, scan.Tree, r.event)
+				return m.writer.PersistIncrementalWatermark(scan.Volume, scan.Tree, r.watermark)
 			}
-			return m.writer.Save(scan.Volume, scan.Tree, r.event)
+			return m.writer.SaveWatermark(scan.Volume, scan.Tree, r.watermark)
 		}
 		result, err := save(r.scan)
-		log.Printf("[disk index] phase=background-persist duration=%s incremental=%v delta=%v compacted=%v event=%d error=%v", time.Since(started).Round(time.Millisecond), r.incremental, result.Delta, result.Compacted, r.event, err)
+		log.Printf("[disk index] phase=background-persist duration=%s incremental=%v delta=%v compacted=%v watermark=%+v error=%v", time.Since(started).Round(time.Millisecond), r.incremental, result.Delta, result.Compacted, r.watermark, err)
 		// A failed checkpoint leaves the watermark behind, and every later
 		// launch replays a longer history until it ends in a volume rebuild.
 		if errors.Is(err, ErrDiskIndexCorrupt) {
@@ -81,7 +82,7 @@ func (m *MacDiskIndex) persistSnapshots() {
 			started = time.Now()
 			loaded, loadErr := m.writer.Load(r.scan.Volume)
 			log.Printf("[disk index] phase=background-rebind duration=%s error=%v", time.Since(started).Round(time.Millisecond), loadErr)
-			if loadErr == nil && loaded.LastEventID == r.event {
+			if loadErr == nil && loaded.Watermark() == r.watermark {
 				loaded.Scan.ElapsedMS = r.scan.ElapsedMS
 				rebound = &loaded.Scan
 			}
@@ -93,51 +94,59 @@ func (m *MacDiskIndex) persistSnapshots() {
 		}
 		p.Lock()
 		p.completed, p.err = r.sequence, err
-		p.original, p.rebound, p.event = r.scan, rebound, r.event
+		p.original, p.rebound, p.watermark = r.scan, rebound, r.watermark
 		close(p.changed)
 		p.changed = make(chan struct{})
 		p.Unlock()
 	}
 }
 
-// adoptPersisted is called only with the owner gate held. A completed older
+// adoptPersisted is called only with the volume gate held. A completed older
 // save cannot replace newer in-memory edits or move the event watermark back.
-func (m *MacDiskIndex) adoptPersisted() {
-	p := &m.persist
+func (m *DiskIndex) adoptPersisted(v *volumeIndex) {
+	p := &v.persist
 	p.Lock()
 	defer p.Unlock()
-	if p.rebound != nil && m.cached == p.original && m.eventID == p.event {
-		m.cached = p.rebound
+	if p.rebound != nil && v.cached == p.original && v.watermark == p.watermark {
+		v.cached = p.rebound
 		p.original, p.rebound = nil, nil
 	}
 }
 
-// Flush waits for writes queued before this call, including base validation.
-// Close stays nonblocking; callers that need durable completion must Flush.
-func (m *MacDiskIndex) Flush(ctx context.Context) error {
-	p := &m.persist
-	p.Lock()
-	target := p.queued
-	for p.completed < target {
-		changed := p.changed
+// Flush waits for writes queued before this call across all loaded volumes,
+// including base validation. Close stays nonblocking; callers that need durable
+// completion must Flush.
+func (m *DiskIndex) Flush(ctx context.Context) error {
+	entries := m.snapshotVolumeEntries()
+	var errs []error
+	for _, v := range entries {
+		p := &v.persist
+		p.Lock()
+		target := p.queued
+		for p.completed < target {
+			changed := p.changed
+			p.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-changed:
+			}
+			p.Lock()
+		}
+		err := p.err
 		p.Unlock()
+		if err != nil {
+			errs = append(errs, err)
+		}
 		select {
+		case v.gate <- struct{}{}:
+			m.adoptPersisted(v)
+			<-v.gate
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-changed:
 		}
-		p.Lock()
 	}
-	err := p.err
-	p.Unlock()
-	select {
-	case m.gate <- struct{}{}:
-		m.adoptPersisted()
-		<-m.gate
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return err
+	return errors.Join(errs...)
 }
 
 // quarantineUnrepresentable returns a private copy the v7 writer can encode;

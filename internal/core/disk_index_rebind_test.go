@@ -9,8 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 type compactingIndexSource struct {
@@ -38,8 +36,8 @@ func TestMacDiskIndexCompactionRebindsMappedBase(t *testing.T) {
 	for i := 0; i <= DiskIndexDeltaCompactThreshold/2; i++ {
 		entries = append(entries, TreeIndexEntry{Parent: 0, Name: fmt.Sprintf("file-%d", i), Used: true, Size: 1})
 	}
-	source := &compactingIndexSource{macIndexFixture: &macIndexFixture{current: 2, changes: &platform.FSEventChanges{Paths: []string{project}, LastEventID: 2}}, subtree: NewSizeTree(VolumeFromMountPoint(project), entries)}
-	owner := newMacDiskIndex(context.Background(), cache, source)
+	source := &compactingIndexSource{macIndexFixture: &macIndexFixture{current: 2, changes: &IndexChanges{Paths: []string{project}, Watermark: IndexWatermark{Position: 2}}}, subtree: NewSizeTree(VolumeFromMountPoint(project), entries)}
+	owner := NewDiskIndexWithCache(context.Background(), cache, source)
 	defer func() { owner.Close(); flushMacIndex(t, owner) }()
 	first, err := owner.Load(context.Background(), volume)
 	if err != nil {
@@ -63,7 +61,7 @@ func TestMacDiskIndexCompactionRebindsMappedBase(t *testing.T) {
 	}
 	before := diskCacheRead(t, base)
 	source.current = 3
-	source.changes = &platform.FSEventChanges{LastEventID: 3}
+	source.changes = &IndexChanges{Watermark: IndexWatermark{Position: 3}}
 	if _, err = owner.Load(context.Background(), volume); err != nil {
 		t.Fatal(err)
 	}

@@ -339,6 +339,12 @@ type spillLayout struct {
 // file and writes records. The layout is Rust's names-trailing layout, which the
 // loader already accepts. Publishing goes through the same coverage path as Save.
 func BuildMacWalkSpillIndex(cache *DiskIndexCache, volume VolumeID, rootName string, spill *platform.MacWalkSpill, blocked []string, lastEventID uint64) (*ScanResult, error) {
+	return BuildMacWalkSpillIndexWatermark(cache, volume, rootName, spill, blocked, IndexWatermark{Position: lastEventID})
+}
+
+// BuildMacWalkSpillIndexWatermark streams a spilled scan into a v7 base bound
+// to a full watermark.
+func BuildMacWalkSpillIndexWatermark(cache *DiskIndexCache, volume VolumeID, rootName string, spill *platform.MacWalkSpill, blocked []string, wm IndexWatermark) (*ScanResult, error) {
 	if spill == nil || spill.Count() == 0 {
 		return nil, platform.ErrMacWalkMalformed
 	}
@@ -362,7 +368,7 @@ func BuildMacWalkSpillIndex(cache *DiskIndexCache, volume VolumeID, rootName str
 		childCount += int(count)
 	}
 	layout := spillLayout{
-		n: n, mount: volume.Mount, label: volume.Label, rootName: rootName, event: lastEventID,
+		n: n, mount: volume.Mount, label: volume.Label, rootName: rootName, event: wm.Position,
 		entOff: align8(128 + len(volume.Mount) + len(volume.Label)),
 	}
 	layout.csOff = layout.entOff + n*24
@@ -400,7 +406,7 @@ func BuildMacWalkSpillIndex(cache *DiskIndexCache, volume VolumeID, rootName str
 		return nil, err
 	}
 	decoded.tree.SetBlockedSubtrees(blocked)
-	coveragePath, coverage, err := prepareDiskIndexCoverage(base, index, decoded.tree, 0, lastEventID, false)
+	coveragePath, coverage, err := prepareDiskIndexCoverage(base, index, decoded.tree, 0, wm, false)
 	if err != nil {
 		return nil, err
 	}
@@ -419,10 +425,10 @@ func BuildMacWalkSpillIndex(cache *DiskIndexCache, volume VolumeID, rootName str
 	}
 	diskIndexWrites.Lock()
 	defer diskIndexWrites.Unlock()
-	if lastEventID < diskIndexWrites.watermarks[base] {
+	if prev, ok := diskIndexWrites.watermarks[base]; ok && watermarkIsStale(wm, prev) {
 		return nil, ErrDiskIndexStale
 	}
-	if previous, err := cache.load(volume); err == nil && lastEventID < previous.LastEventID {
+	if previous, err := cache.load(volume); err == nil && watermarkIsStale(wm, previous.Watermark()) {
 		return nil, ErrDiskIndexStale
 	}
 	// The immutable sidecar precedes the base rename, just as in Save. Never
@@ -433,7 +439,7 @@ func BuildMacWalkSpillIndex(cache *DiskIndexCache, volume VolumeID, rootName str
 	if err := os.Rename(tmp, base); err != nil {
 		return nil, err
 	}
-	diskIndexWrites.watermarks[base] = lastEventID
+	diskIndexWrites.watermarks[base] = wm
 	if err := syncDiskIndexDirectory(base); err != nil {
 		return nil, err
 	}

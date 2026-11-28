@@ -22,9 +22,9 @@ func TestPersistenceQuarantinesUnrepresentableNodes(t *testing.T) {
 		!live.UpsertFileWithMtime(filepath.Join(project, "future.bin"), 20, math.MaxUint32+1) {
 		t.Fatal("fixture edits rejected")
 	}
-	m := newMacDiskIndex(context.Background(), cache, nil)
+	m := NewDiskIndexWithCache(context.Background(), cache, nil)
 	defer m.Close()
-	m.queuePersistence(&loaded.Scan, 2, true)
+	m.queuePersistence(m.volumeEntry(volume), &loaded.Scan, IndexWatermark{Position: 2}, true)
 	if err := m.Flush(context.Background()); err != nil {
 		t.Fatalf("one unencodable node blocked the checkpoint: %v", err)
 	}

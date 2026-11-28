@@ -73,13 +73,13 @@ func TestMacDiskIndexSpilledSubtreeDoesNotRebuildVolume(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			source := &incrementalSpillSource{macIndexFixture: &macIndexFixture{current: 11, changes: &platform.FSEventChanges{Paths: []string{changed}, LastEventID: 11}}, spill: spill, root: changed}
+			source := &incrementalSpillSource{macIndexFixture: &macIndexFixture{current: 11, changes: &IndexChanges{Paths: []string{changed}, Watermark: IndexWatermark{Position: 11}}}, spill: spill, root: changed}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if mode == "cancelled" {
 				source.cancel = cancel
 			}
-			owner := newMacDiskIndex(context.Background(), cache, source)
+			owner := NewDiskIndexWithCache(context.Background(), cache, source)
 			defer owner.Close()
 			updated, loadErr := owner.Load(ctx, v)
 			if mode == "valid" {

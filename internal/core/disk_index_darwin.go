@@ -9,10 +9,30 @@ import (
 
 type nativeMacDiskIndexSource struct{}
 
-func (nativeMacDiskIndexSource) Current() (uint64, error) { return platform.CurrentFSEventID() }
-func (nativeMacDiskIndexSource) Changes(ctx context.Context, root string, since uint64, cache string) (*platform.FSEventChanges, error) {
-	return platform.ReadFSEventChanges(ctx, root, since, cache)
+func (nativeMacDiskIndexSource) Current(VolumeID) (IndexWatermark, error) {
+	id, err := platform.CurrentFSEventID()
+	if err != nil {
+		return IndexWatermark{}, err
+	}
+	return IndexWatermark{Position: id}, nil
 }
+
+func (nativeMacDiskIndexSource) Changes(ctx context.Context, mount string, since IndexWatermark, cacheDir string) (*IndexChanges, error) {
+	raw, err := platform.ReadFSEventChanges(ctx, mount, since.Position, cacheDir)
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	return &IndexChanges{
+		Paths:            raw.Paths,
+		MustRescan:       raw.MustRescan,
+		Watermark:        IndexWatermark{Position: raw.LastEventID, Identity: since.Identity},
+		RequiresFullScan: raw.RequiresFullScan,
+		FullScanReason:   raw.FullScanReason,
+		RawEventCount:    raw.RawEventCount,
+		Incomplete:       raw.Incomplete,
+	}, nil
+}
+
 func (nativeMacDiskIndexSource) Scan(ctx context.Context, volume VolumeID, few bool) (ScanResult, error) {
 	started := time.Now()
 	var raw platform.MacWalkResult
@@ -25,7 +45,15 @@ func (nativeMacDiskIndexSource) Scan(ctx context.Context, volume VolumeID, few b
 	return finishMacWalkScan(ctx, raw, err, started)
 }
 
-func NewMacDiskIndex(ctx context.Context) (*MacDiskIndex, error) {
+func (nativeMacDiskIndexSource) CanonicalPath(path string) string {
+	return platform.CanonicalFSEventPath(path)
+}
+
+func (nativeMacDiskIndexSource) IgnoredPath(path, mount string) bool {
+	return platform.DiskWalkIgnoredPath(path, mount)
+}
+
+func NewMacDiskIndex(ctx context.Context) (*DiskIndex, error) {
 	cache, err := NewDiskIndexCache("")
 	if err != nil {
 		return nil, err
@@ -35,12 +63,12 @@ func NewMacDiskIndex(ctx context.Context) (*MacDiskIndex, error) {
 
 // NewMacDiskIndexWithCache runs the product owner against an explicit cache,
 // including disposable cache snapshots used by the command-line profiler.
-func NewMacDiskIndexWithCache(ctx context.Context, cache *DiskIndexCache) *MacDiskIndex {
-	return newMacDiskIndex(ctx, cache, nativeMacDiskIndexSource{})
+func NewMacDiskIndexWithCache(ctx context.Context, cache *DiskIndexCache) *DiskIndex {
+	return NewDiskIndexWithCache(ctx, cache, nativeMacDiskIndexSource{})
 }
 
 // ScanVolume is an explicit fresh analysis, not a cache read. Product scan,
-// search and disk controllers share a MacDiskIndex for cached/replayed analysis.
+// search and disk controllers share a DiskIndex for cached/replayed analysis.
 func ScanVolume(ctx context.Context, volume VolumeID, _ int) (ScanResult, error) {
 	return (nativeMacDiskIndexSource{}).Scan(ctx, volume, false)
 }

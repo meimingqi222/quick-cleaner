@@ -171,7 +171,7 @@ func TestDiskIndexCacheCoveragePublicationBoundariesAndRollback(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	covPath, cov, e := prepareDiskIndexCoverage(base, next, newTree, 0, 2, false)
+	covPath, cov, e := prepareDiskIndexCoverage(base, next, newTree, 0, IndexWatermark{Position: 2}, false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -179,7 +179,7 @@ func TestDiskIndexCacheCoveragePublicationBoundariesAndRollback(t *testing.T) {
 	if e = os.Mkdir(covPath, 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e = publishDiskIndexCovered(base, next, newTree, 0, 2, false); e == nil {
+	if e = publishDiskIndexCovered(base, next, newTree, 0, IndexWatermark{Position: 2}, false); e == nil {
 		t.Fatal("coverage publication failure reported success")
 	}
 	l, e := c.Load(v)
@@ -244,7 +244,7 @@ func TestDiskIndexCacheCoverageEqualWatermarkRewriteInvalidatesOldDelta(t *testi
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = publishDiskIndexCovered(base, b, tree, 0, 1, false); e != nil {
+	if e = publishDiskIndexCovered(base, b, tree, 0, IndexWatermark{Position: 1}, false); e != nil {
 		t.Fatal(e)
 	}
 	if cacheU64(oldBase, 72) == cacheU64(b, 72) {
@@ -324,7 +324,7 @@ func TestDiskIndexCacheCoverageDeltaStagingAndMissingBaseRepair(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	covPath, cov, e := prepareDiskIndexCoverage(delta, next, nextTree, original.checksum, 3, true)
+	covPath, cov, e := prepareDiskIndexCoverage(delta, next, nextTree, original.checksum, IndexWatermark{Position: 3}, true)
 	if e != nil {
 		t.Fatal(e)
 	}

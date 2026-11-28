@@ -128,9 +128,9 @@ type observingSpillWriter struct {
 	saves atomic.Int64
 }
 
-func (w *observingSpillWriter) Save(v VolumeID, t *SizeTree, event uint64) (DiskIndexSaveResult, error) {
+func (w *observingSpillWriter) SaveWatermark(v VolumeID, t *SizeTree, wm IndexWatermark) (DiskIndexSaveResult, error) {
 	w.saves.Add(1)
-	return w.DiskIndexCache.Save(v, t, event)
+	return w.DiskIndexCache.SaveWatermark(v, t, wm)
 }
 
 func TestSpillOwnerPublishesOnceAndReturnsMappedBase(t *testing.T) {
@@ -141,7 +141,7 @@ func TestSpillOwnerPublishesOnceAndReturnsMappedBase(t *testing.T) {
 	v := VolumeID{Mount: "/fixture", Label: "Fixture"}
 	spill := writeTestSpill(t, spillEntries(100, 4)[1:])
 	source := spillFixtureSource{&macIndexFixture{current: 7}, spill}
-	owner := newMacDiskIndex(context.Background(), cache, source)
+	owner := NewDiskIndexWithCache(context.Background(), cache, source)
 	defer owner.Close()
 	writer := &observingSpillWriter{DiskIndexCache: cache}
 	owner.writer = writer

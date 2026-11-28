@@ -19,7 +19,7 @@ import (
 // seconds and gigabytes per refresh on a multi-million-node index.
 // ok is false whenever a precondition is not known to hold; the caller then
 // takes the full path, which makes the final decision.
-func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, event uint64, basePath, deltaPath string) (DiskIndexSaveResult, bool, error) {
+func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, wm IndexWatermark, basePath, deltaPath string) (DiskIndexSaveResult, bool, error) {
 	var result DiskIndexSaveResult
 	if tree.base == nil || tree.baseCount == 0 {
 		return result, false, nil
@@ -30,8 +30,10 @@ func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, event
 	if err != nil || cacheU64(onDisk, 72) != checksum {
 		return result, false, nil
 	}
-	// A base whose required coverage is gone must be rewritten, not patched.
-	if err := restoreDiskIndexCoverage(basePath, header, &SizeTree{volume: volume}, checksum, baseEvent, false); err != nil {
+	// A base whose required coverage is gone or whose watermark identity
+	// changed must be rewritten, not patched.
+	baseIdentity, err := restoreDiskIndexCoverage(basePath, header, &SizeTree{volume: volume}, checksum, baseEvent, false)
+	if err != nil || wm.Identity != baseIdentity {
 		return result, false, nil
 	}
 	previous := baseEvent
@@ -43,10 +45,10 @@ func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, event
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, false, nil
 	}
-	if event < baseEvent {
+	if wm.Position < baseEvent {
 		return result, true, ErrDiskIndexStale
 	}
-	if event < previous {
+	if wm.Position < previous {
 		// Only a valid delta makes this stale; the full path decodes it.
 		return result, false, nil
 	}
@@ -70,7 +72,7 @@ func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, event
 		slices.Sort(kids)
 		extra[p] = slices.Compact(kids)
 	}
-	meta := DiskIndexMetadata{LastEventID: event, ScannedAt: uint64(time.Now().Unix()), FileCount: files, DirCount: dirs, TotalSize: tree.SizeOf(0)}
+	meta := DiskIndexMetadata{LastEventID: wm.Position, WatermarkIdentity: wm.Identity, ScannedAt: uint64(time.Now().Unix()), FileCount: files, DirCount: dirs, TotalSize: tree.SizeOf(0)}
 	count := len(tree.entries) + len(overrides)
 	for _, kids := range extra {
 		count += len(kids)
@@ -85,10 +87,10 @@ func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, event
 	if err != nil {
 		return result, false, nil
 	}
-	if err := publishDiskIndexCovered(deltaPath, d, tree, checksum, event, true); err != nil {
+	if err := publishDiskIndexCovered(deltaPath, d, tree, checksum, wm, true); err != nil {
 		return result, false, nil
 	}
-	diskIndexWrites.watermarks[basePath] = event
+	diskIndexWrites.watermarks[basePath] = wm
 	result.DiskIndexMetadata = meta
 	result.BaseChecksum, result.Delta = checksum, true
 	return result, true, nil

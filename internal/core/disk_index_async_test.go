@@ -10,8 +10,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 type pausedIndexCache struct {
@@ -20,9 +18,9 @@ type pausedIndexCache struct {
 	once             sync.Once
 }
 
-func (c *pausedIndexCache) PersistIncremental(v VolumeID, tree *SizeTree, event uint64) (DiskIndexSaveResult, error) {
+func (c *pausedIndexCache) PersistIncrementalWatermark(v VolumeID, tree *SizeTree, wm IndexWatermark) (DiskIndexSaveResult, error) {
 	c.once.Do(func() { close(c.started); <-c.release })
-	return c.DiskIndexCache.PersistIncremental(v, tree, event)
+	return c.DiskIndexCache.PersistIncrementalWatermark(v, tree, wm)
 }
 
 func TestMacDiskIndexSlowPersistenceDoesNotBlockReaders(t *testing.T) {
@@ -30,8 +28,8 @@ func TestMacDiskIndexSlowPersistenceDoesNotBlockReaders(t *testing.T) {
 	if _, err := cache.Save(volume, tree, 1); err != nil {
 		t.Fatal(err)
 	}
-	source := &macIndexFixture{current: 2, changes: &platform.FSEventChanges{LastEventID: 2}}
-	owner := newMacDiskIndex(context.Background(), cache, source)
+	source := &macIndexFixture{current: 2, changes: &IndexChanges{Watermark: IndexWatermark{Position: 2}}}
+	owner := NewDiskIndexWithCache(context.Background(), cache, source)
 	paused := &pausedIndexCache{DiskIndexCache: cache, started: make(chan struct{}), release: make(chan struct{})}
 	owner.writer = paused
 	var release sync.Once
@@ -67,12 +65,12 @@ func TestMacDiskIndexSlowPersistenceDoesNotBlockReaders(t *testing.T) {
 	path := filepath.Join(volume.Mount, "project", "new.bin")
 	macIndexWrite(t, path, 4096)
 	source.current = 3
-	source.changes = &platform.FSEventChanges{Paths: []string{path}, LastEventID: 3}
+	source.changes = &IndexChanges{Paths: []string{path}, Watermark: IndexWatermark{Position: 3}}
 	if _, err := owner.Load(context.Background(), volume); err != nil {
 		t.Fatal(err)
 	}
 	source.current = 4
-	source.changes = &platform.FSEventChanges{LastEventID: 4}
+	source.changes = &IndexChanges{Watermark: IndexWatermark{Position: 4}}
 	if _, err := owner.Load(context.Background(), volume); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +91,7 @@ func TestMacDiskIndexSlowPersistenceDoesNotBlockReaders(t *testing.T) {
 	}
 }
 
-func flushMacIndex(t *testing.T, owner *MacDiskIndex) {
+func flushMacIndex(t *testing.T, owner *DiskIndex) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -104,7 +102,7 @@ func flushMacIndex(t *testing.T, owner *MacDiskIndex) {
 
 type failingIndexWriter struct{ *DiskIndexCache }
 
-func (c failingIndexWriter) PersistIncremental(VolumeID, *SizeTree, uint64) (DiskIndexSaveResult, error) {
+func (c failingIndexWriter) PersistIncrementalWatermark(VolumeID, *SizeTree, IndexWatermark) (DiskIndexSaveResult, error) {
 	return DiskIndexSaveResult{}, os.ErrPermission
 }
 
@@ -113,8 +111,8 @@ func TestMacDiskIndexFlushReportsFailureAndPreservesSnapshot(t *testing.T) {
 	if _, err := cache.Save(volume, tree, 1); err != nil {
 		t.Fatal(err)
 	}
-	source := &macIndexFixture{current: 2, changes: &platform.FSEventChanges{LastEventID: 2}}
-	owner := newMacDiskIndex(context.Background(), cache, source)
+	source := &macIndexFixture{current: 2, changes: &IndexChanges{Watermark: IndexWatermark{Position: 2}}}
+	owner := NewDiskIndexWithCache(context.Background(), cache, source)
 	defer owner.Close()
 	owner.writer = failingIndexWriter{cache}
 	scan, err := owner.Load(context.Background(), volume)

@@ -21,7 +21,7 @@ import (
 type macIndexFixture struct {
 	mu          sync.Mutex
 	current     uint64
-	changes     *platform.FSEventChanges
+	changes     *IndexChanges
 	replayError error
 	scanError   error
 	forbidFull  bool
@@ -30,22 +30,28 @@ type macIndexFixture struct {
 	allowScan   <-chan struct{}
 }
 
-func (s *macIndexFixture) Current() (uint64, error) {
+func (s *macIndexFixture) Current(VolumeID) (IndexWatermark, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.current, nil
+	return IndexWatermark{Position: s.current}, nil
 }
-func (s *macIndexFixture) Changes(ctx context.Context, root string, since uint64, cache string) (*platform.FSEventChanges, error) {
+func (s *macIndexFixture) Changes(ctx context.Context, root string, since IndexWatermark, cache string) (*IndexChanges, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.replayError != nil {
 		return nil, s.replayError
 	}
 	if s.changes == nil {
-		return &platform.FSEventChanges{LastEventID: s.current}, nil
+		return &IndexChanges{Watermark: IndexWatermark{Position: s.current, Identity: since.Identity}}, nil
 	}
 	copy := *s.changes
 	return &copy, nil
+}
+func (s *macIndexFixture) CanonicalPath(path string) string {
+	return platform.CanonicalFSEventPath(path)
+}
+func (s *macIndexFixture) IgnoredPath(path, mount string) bool {
+	return platform.DiskWalkIgnoredPath(path, mount)
 }
 func (s *macIndexFixture) Scan(ctx context.Context, volume VolumeID, few bool) (ScanResult, error) {
 	s.mu.Lock()
@@ -122,7 +128,7 @@ func TestMacDiskIndexCheckpointReplayAndSharedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := &macIndexFixture{current: 100, afterScanID: 120}
-	owner := newMacDiskIndex(ctx, cache, source)
+	owner := NewDiskIndexWithCache(ctx, cache, source)
 	defer func() { owner.Close(); flushMacIndex(t, owner) }()
 	volume := VolumeFromMountPoint(root)
 	original, err := owner.Load(ctx, volume)
@@ -154,9 +160,9 @@ func TestMacDiskIndexCheckpointReplayAndSharedSnapshot(t *testing.T) {
 	macIndexWrite(t, filepath.Join(root, "direct.bin"), 12288)
 	source.mu.Lock()
 	source.current, source.afterScanID, source.forbidFull = 130, 0, true
-	source.changes = &platform.FSEventChanges{
+	source.changes = &IndexChanges{
 		Paths:      []string{root, filepath.Join(root, "direct.bin"), filepath.Join(root, "deleted"), filepath.Join(root, "hot-x")},
-		MustRescan: []string{filepath.Join(root, "hot/sub"), filepath.Join(root, "hot")}, LastEventID: 130, Incomplete: true,
+		MustRescan: []string{filepath.Join(root, "hot/sub"), filepath.Join(root, "hot")}, Watermark: IndexWatermark{Position: 130}, Incomplete: true,
 	}
 	source.mu.Unlock()
 	updated, err := owner.Load(ctx, volume)
@@ -208,7 +214,7 @@ func TestMacDiskIndexBackgroundNeverRebuilds(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := &macIndexFixture{current: 10}
-			owner := newMacDiskIndex(context.Background(), cache, source)
+			owner := NewDiskIndexWithCache(context.Background(), cache, source)
 			defer func() { owner.Close(); flushMacIndex(t, owner) }()
 			if advanced, err := owner.Advance(context.Background()); err != nil || advanced {
 				t.Fatalf("never-loaded index must remain idle: %v, %v", advanced, err)
@@ -218,7 +224,7 @@ func TestMacDiskIndexBackgroundNeverRebuilds(t *testing.T) {
 				t.Fatal(err)
 			}
 			source.forbidFull, source.current = true, 11
-			source.changes = &platform.FSEventChanges{LastEventID: 11}
+			source.changes = &IndexChanges{Watermark: IndexWatermark{Position: 11}}
 			switch failure {
 			case "unavailable":
 				source.replayError = errors.New("no history")
@@ -250,7 +256,7 @@ func TestMacDiskIndexCancellationAndNoBackgroundContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := &macIndexFixture{current: 5, started: make(chan struct{}, 1), allowScan: make(chan struct{})}
-	owner := newMacDiskIndex(context.Background(), cache, source)
+	owner := NewDiskIndexWithCache(context.Background(), cache, source)
 	root := t.TempDir()
 	done := make(chan error, 1)
 	go func() { _, err := owner.Load(context.Background(), VolumeFromMountPoint(root)); done <- err }()
@@ -300,17 +306,17 @@ func TestMacDiskIndexRawCoverageAndMetadataErrors(t *testing.T) {
 		t.Fatalf("raw coverage/allocated accounting lost: %+v, %v", scan, err)
 	}
 	source := &macIndexFixture{current: 2}
-	updated, err := refreshMacDiskIndex(context.Background(), scan, &platform.FSEventChanges{MustRescan: []string{cloud}}, source)
+	updated, err := refreshDiskIndex(context.Background(), scan, &IndexChanges{MustRescan: []string{cloud}}, source)
 	if err != nil || !updated.Tree.CoversSubtree(cloud) || scan.Tree.CoversSubtree(cloud) {
 		t.Fatalf("materialized subtree must heal only the new snapshot's coverage: %+v, %v", updated, err)
 	}
 	invalid := filepath.Join(root, "invalid") + string([]byte{0}) + "name"
-	updated, err = refreshMacDiskIndex(context.Background(), scan, &platform.FSEventChanges{Paths: []string{invalid}}, source)
+	updated, err = refreshDiskIndex(context.Background(), scan, &IndexChanges{Paths: []string{invalid}}, source)
 	if err != nil || updated.TotalSize != 8192 || !reflect.DeepEqual(updated.Tree.blocked, []string{cloud, invalid}) {
 		t.Fatalf("metadata failure must retain old data and unknown coverage: %+v, %v", updated, err)
 	}
 	// Component boundaries must not swallow a-x or rescan a/b twice.
-	roots := coalesceMacIndexRoots([]string{filepath.Join(root, "a", "b"), filepath.Join(root, "a-x"), filepath.Join(root, "a")})
+	roots := coalesceDiskIndexRoots([]string{filepath.Join(root, "a", "b"), filepath.Join(root, "a-x"), filepath.Join(root, "a")})
 	if len(roots) != 2 || !slices.Contains(roots, filepath.Join(root, "a")) || !slices.Contains(roots, filepath.Join(root, "a-x")) {
 		t.Fatalf("component-wise root collapse: %v", roots)
 	}
@@ -318,20 +324,24 @@ func TestMacDiskIndexRawCoverageAndMetadataErrors(t *testing.T) {
 
 type readOnlyIndexSource struct{}
 
-func (readOnlyIndexSource) Current() (uint64, error) { panic("cached lookup read events") }
-func (readOnlyIndexSource) Changes(context.Context, string, uint64, string) (*platform.FSEventChanges, error) {
+func (readOnlyIndexSource) Current(VolumeID) (IndexWatermark, error) {
+	panic("cached lookup read events")
+}
+func (readOnlyIndexSource) Changes(context.Context, string, IndexWatermark, string) (*IndexChanges, error) {
 	panic("cached lookup replayed events")
 }
 func (readOnlyIndexSource) Scan(context.Context, VolumeID, bool) (ScanResult, error) {
 	panic("cached lookup started a scan")
 }
+func (readOnlyIndexSource) CanonicalPath(path string) string    { return filepath.Clean(path) }
+func (readOnlyIndexSource) IgnoredPath(path, mount string) bool { return false }
 
 func TestMacDiskIndexCachedNeverStartsOrReplaysScan(t *testing.T) {
 	cache, volume, tree := diskCacheFixture(t)
 	if _, err := cache.Save(volume, tree, 37); err != nil {
 		t.Fatal(err)
 	}
-	owner := newMacDiskIndex(context.Background(), cache, readOnlyIndexSource{})
+	owner := NewDiskIndexWithCache(context.Background(), cache, readOnlyIndexSource{})
 	defer func() { owner.Close(); flushMacIndex(t, owner) }()
 	if owner.Peek(volume) != nil {
 		t.Fatal("peek must not load a cold cache")
@@ -343,16 +353,17 @@ func TestMacDiskIndexCachedNeverStartsOrReplaysScan(t *testing.T) {
 	if owner.Peek(volume) != first {
 		t.Fatal("peek missed the loaded snapshot")
 	}
-	owner.gate <- struct{}{}
+	entry := owner.volumeEntry(volume)
+	entry.gate <- struct{}{}
 	if owner.Peek(volume) != nil {
 		t.Fatal("peek waited for a busy owner")
 	}
-	<-owner.gate
+	<-entry.gate
 	second, err := owner.Cached(context.Background(), volume)
 	if err != nil || second != first {
 		t.Fatalf("snapshot was not reused: %v", err)
 	}
-	missing := newMacDiskIndex(context.Background(), cache, readOnlyIndexSource{})
+	missing := NewDiskIndexWithCache(context.Background(), cache, readOnlyIndexSource{})
 	defer missing.Close()
 	if _, err := missing.Cached(context.Background(), VolumeFromMountPoint(filepath.Join(volume.Mount, "missing"))); err == nil {
 		t.Fatal("missing index did not report fallback")
@@ -382,7 +393,7 @@ func TestMacDiskIndexLargeEventIDGapReplaysDeliveredHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 				source := &macIndexFixture{current: 10}
-				owner := newMacDiskIndex(context.Background(), cache, source)
+				owner := NewDiskIndexWithCache(context.Background(), cache, source)
 				defer owner.Close()
 				v := VolumeFromMountPoint(root)
 				original, err := owner.Load(context.Background(), v)
@@ -399,7 +410,7 @@ func TestMacDiskIndexLargeEventIDGapReplaysDeliveredHistory(t *testing.T) {
 				}
 				source.mu.Lock()
 				source.current, source.forbidFull = current, true
-				source.changes = &platform.FSEventChanges{Paths: []string{path}, LastEventID: delivered, Incomplete: incomplete, RawEventCount: 1}
+				source.changes = &IndexChanges{Paths: []string{path}, Watermark: IndexWatermark{Position: delivered}, Incomplete: incomplete, RawEventCount: 1}
 				source.mu.Unlock()
 				if background {
 					if advanced, err := owner.Advance(context.Background()); err != nil || !advanced {

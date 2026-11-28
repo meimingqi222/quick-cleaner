@@ -10,8 +10,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
-
-	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 type permissionIndexSource struct {
@@ -60,8 +58,8 @@ func TestMacDiskIndexPermissionFailureKeepsUnknownSubtreeWithoutRebuild(t *testi
 			if _, err = cache.Save(volume, original, 1); err != nil {
 				t.Fatal(err)
 			}
-			source := &permissionIndexSource{macIndexFixture: &macIndexFixture{current: 2, changes: &platform.FSEventChanges{Paths: []string{denied, healthy}, LastEventID: 2}}, denied: denied, denyErr: test.err}
-			owner := newMacDiskIndex(context.Background(), cache, source)
+			source := &permissionIndexSource{macIndexFixture: &macIndexFixture{current: 2, changes: &IndexChanges{Paths: []string{denied, healthy}, Watermark: IndexWatermark{Position: 2}}}, denied: denied, denyErr: test.err}
+			owner := NewDiskIndexWithCache(context.Background(), cache, source)
 			defer func() { owner.Close(); flushMacIndex(t, owner) }()
 			scan, err := owner.Load(context.Background(), volume)
 			if test.name == "corruption" {
@@ -95,7 +93,7 @@ func TestMacDiskIndexPermissionFailureKeepsUnknownSubtreeWithoutRebuild(t *testi
 			}
 			source.denyErr = nil
 			source.current = 3
-			source.changes = &platform.FSEventChanges{Paths: []string{denied}, LastEventID: 3}
+			source.changes = &IndexChanges{Paths: []string{denied}, Watermark: IndexWatermark{Position: 3}}
 			recovered, err := owner.Load(context.Background(), volume)
 			if err != nil || !recovered.Tree.CoversSubtree(denied) || scan.Tree.CoversSubtree(denied) {
 				t.Fatalf("recovery did not heal only the new snapshot: %v", err)

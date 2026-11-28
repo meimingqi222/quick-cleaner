@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 func TestMacIndexFutureFileTimestampPersistsAcrossRestart(t *testing.T) {
@@ -33,8 +31,8 @@ func TestMacIndexFutureFileTimestampPersistsAcrossRestart(t *testing.T) {
 	if _, err := cache.Save(volume, tree, 1); err != nil {
 		t.Fatal(err)
 	}
-	source := &macIndexFixture{current: 2, changes: &platform.FSEventChanges{Paths: []string{path}, LastEventID: 2}}
-	owner := newMacDiskIndex(context.Background(), cache, source)
+	source := &macIndexFixture{current: 2, changes: &IndexChanges{Paths: []string{path}, Watermark: IndexWatermark{Position: 2}}}
+	owner := NewDiskIndexWithCache(context.Background(), cache, source)
 	defer owner.Close()
 	if _, err := owner.Load(context.Background(), volume); err != nil {
 		t.Fatal(err)
@@ -50,9 +48,9 @@ func TestMacIndexFutureFileTimestampPersistsAcrossRestart(t *testing.T) {
 	if !ok || loaded.Scan.Tree.slot(idx).Mtime != math.MaxUint32 {
 		t.Fatal("future time wrapped into an old timestamp")
 	}
-	restarted := newMacDiskIndex(context.Background(), cache, source)
+	restarted := NewDiskIndexWithCache(context.Background(), cache, source)
 	defer restarted.Close()
-	if _, err := restarted.Cached(context.Background(), volume); err != nil || restarted.eventID != 2 {
+	if _, err := restarted.Cached(context.Background(), volume); err != nil || restarted.volumeEntry(volume).watermark.Position != 2 {
 		t.Fatal("restart replayed from stale checkpoint", err)
 	}
 }
