@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -193,5 +195,153 @@ func TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache(t *testing.T
 	}
 	if got := Logs.Policy().Safety; got != "caution" {
 		t.Fatalf("logs policy = %q, want caution", got)
+	}
+}
+
+// Chat apps keep rebuildable caches beside chat history, received files and
+// sign-in state. Smart Clean may take only the named cache leaves; anything
+// else under these roots is user data.
+func TestWindowsChatAppTargetsAreOnlyCacheLeaves(t *testing.T) {
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	home, local, roaming := filepath.Join(root, "home"), filepath.Join(root, "local"), filepath.Join(root, "roaming")
+	write := func(base, relative string) {
+		path := filepath.Join(base, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := "Tencent/xwechat/radium/web/profiles/multitab_a1"
+	caches := []string{profile + "/Cache", profile + "/Code Cache", profile + "/GPUCache", "QQ/Cache", "QQ/Code Cache"}
+	for _, relative := range caches {
+		write(roaming, relative+"/data_0")
+	}
+	for _, relative := range []string{
+		profile + "/Local Storage/leveldb/x", profile + "/IndexedDB/x", profile + "/Network/Cookies", profile + "/Service Worker/Database/x",
+		"Tencent/xwechat/config/x", "Tencent/xwechat/xplugin/x", "Tencent/xwechat/login/x",
+		"Tencent/QQNT/x", "Tencent/QQ/x", "QQ/global/nt_data/Pic/x", "QQ/Local Storage/leveldb/x", "QQ/Network/Cookies",
+	} {
+		write(roaming, relative)
+	}
+	for _, relative := range []string{
+		"xwechat_files/wxid_a/db_storage/message/message_0.db", "xwechat_files/wxid_a/msg/attach/h/2026-11/Img/x.dat", "xwechat_files/wxid_a/msg/file/2026-11/a.pdf",
+		"xwechat_files/wxid_a/cache/2026-11/Message/h/Thumb/x", "xwechat_files/all_users/login/wxid_a/key_info.db",
+		"Documents/WeChat Files/wxid_a/Msg/MicroMsg.db", "Documents/WeChat Files/wxid_a/FileStorage/Cache/x", "Documents/WeChat Files/wxid_a/FileStorage/Image/x",
+		"Documents/Tencent Files/123/nt_qq/nt_db/nt_msg.db", "Documents/Tencent Files/123/nt_qq/nt_data/Pic/x", "Documents/Tencent Files/123/FileRecv/a.zip",
+	} {
+		write(home, relative)
+	}
+	want := map[string]bool{}
+	for _, relative := range caches {
+		want[filepath.Join(roaming, relative)] = true
+	}
+	found := map[string]bool{}
+	for _, target := range FilesystemScanTargets(snapshot, map[string]string{"home": home, "local": local, "roaming": roaming}, "windows") {
+		inChatRoot := false
+		for _, base := range []string{filepath.Join(roaming, "Tencent"), filepath.Join(roaming, "QQ"), filepath.Join(home, "xwechat_files"), filepath.Join(home, "Documents")} {
+			if target.Path == base || strings.HasPrefix(target.Path, base+string(filepath.Separator)) {
+				inChatRoot = true
+			}
+		}
+		if !inChatRoot {
+			continue
+		}
+		if !want[target.Path] {
+			t.Errorf("chat app target outside the cache leaves: %s (%s)", target.Path, target.Label.Get(English))
+			continue
+		}
+		if target.Operation.Kind != OpContents || !target.Recommended || target.Category != UserCache {
+			t.Errorf("cache leaf %s: %+v", target.Path, target)
+		}
+		found[target.Path] = true
+	}
+	for path := range want {
+		if !found[path] {
+			t.Errorf("cache leaf not offered: %s", path)
+		}
+	}
+}
+
+// macOS WeChat keeps its data in a sandbox container. Reading it without Full
+// Disk Access makes macOS prompt for "data from other apps", so its targets
+// exist only when the container root does, and even then only cache leaves.
+func TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches(t *testing.T) {
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	containers := filepath.Join(home, "Library/Containers")
+	data := filepath.Join(containers, "com.tencent.xinWeChat/Data")
+	write := func(relative string) {
+		path := filepath.Join(data, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := "Documents/app_data/radium/web/profiles/p1"
+	for _, relative := range []string{
+		profile + "/Cache/data_0", "Documents/app_data/log/x.xlog", ".wxapplet/WMPF/x",
+		profile + "/Local Storage/leveldb/x", profile + "/IndexedDB/x", profile + "/Service Worker/Database/x",
+		"Documents/app_data/radium/users/u/x", "Documents/xwechat_files/wxid_a/db_storage/message/message_0.db",
+		"Documents/xwechat_files/wxid_a/msg/attach/h/2026-11/Img/x.dat", "Documents/xwechat_files/wxid_a/cache/2026-11/x",
+		"Library/Caches/x",
+	} {
+		write(relative)
+	}
+	want := map[string]bool{
+		filepath.Join(data, profile, "Cache"):         true,
+		filepath.Join(data, "Documents/app_data/log"): true,
+		filepath.Join(data, ".wxapplet/WMPF"):         false,
+	}
+	under := func(roots map[string]string) map[string]ScanTarget {
+		got := map[string]ScanTarget{}
+		for _, target := range FilesystemScanTargets(snapshot, roots, "macos") {
+			if strings.HasPrefix(target.Path, containers+string(filepath.Separator)) {
+				got[target.Path] = target
+			}
+		}
+		return got
+	}
+	if got := under(map[string]string{"home": home}); len(got) != 0 {
+		t.Fatalf("container targets without Full Disk Access: %v", got)
+	}
+	got := under(map[string]string{"home": home, "app_containers": containers})
+	for path, recommended := range want {
+		target, ok := got[path]
+		if !ok || target.Recommended != recommended || target.Operation.Kind != OpContents {
+			t.Errorf("target %s: %+v, exists=%v", path, target, ok)
+		}
+	}
+	for path := range got {
+		if _, ok := want[path]; !ok {
+			t.Errorf("container target outside the cache leaves: %s", path)
+		}
+	}
+}
+
+func TestContainerRootFollowsFullDiskAccess(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS sandbox containers")
+	}
+	home := t.TempDir()
+	if root := UserRuleRoots(home)["app_containers"]; root != "" {
+		t.Fatalf("container root without access: %q", root)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "Library/Safari"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if root := UserRuleRoots(home)["app_containers"]; root != filepath.Join(home, "Library/Containers") {
+		t.Fatalf("container root with access: %q", root)
 	}
 }

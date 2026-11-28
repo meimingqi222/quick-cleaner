@@ -209,3 +209,44 @@ en = "System login items"
 
 [numbers]
 login_item_min_age_seconds = 86400
+
+# 微信 4.x 的沙盒容器（根 app_containers 只在已授予完全磁盘访问时存在，
+# 否则读取会弹「访问其他 App 的数据」）。与 Mole 在 macOS 上的实测清单
+# 一致：内置浏览器每个 profile 的 Cache、app_data/log、.wxapplet/WMPF。
+# Documents/xwechat_files 是聊天记录和收到的文件，app_data/radium/users
+# 与 profile 里的其余目录是登录态，都不入表（P139）。
+[[directories]]
+id = "wechat-web-cache"
+root = "app_containers"
+paths = ["com.tencent.xinWeChat/Data/Documents/app_data/radium/web/profiles"]
+zh = "微信内置浏览器缓存 · {parent}"
+en = "WeChat web cache · {parent}"
+category = "UserCache"
+operation = "contents"
+disposal = "permanent"
+recommended = true
+[directories.select]
+kind = "named_directories"
+name = "Cache"
+child_depth = 1
+
+[[entries]]
+root = "app_containers"
+path = "com.tencent.xinWeChat/Data/Documents/app_data/log"
+zh = "微信日志"
+en = "WeChat logs"
+category = "Logs"
+operation = "contents"
+disposal = "permanent"
+recommended = true
+
+# 小程序运行框架，删掉后下次打开小程序要重新下载，只展示不预选。
+[[entries]]
+root = "app_containers"
+path = "com.tencent.xinWeChat/Data/.wxapplet/WMPF"
+zh = "微信小程序运行缓存"
+en = "WeChat mini program cache"
+category = "UserCache"
+operation = "contents"
+disposal = "permanent"
+recommended = false

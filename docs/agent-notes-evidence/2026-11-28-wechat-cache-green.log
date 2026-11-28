@@ -1,0 +1,4 @@
+=== RUN   TestWindowsChatAppTargetsAreOnlyCacheLeaves
+--- PASS: TestWindowsChatAppTargetsAreOnlyCacheLeaves (0.02s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.113s

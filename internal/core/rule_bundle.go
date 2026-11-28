@@ -190,7 +190,7 @@ func RuleRelative(s string) bool {
 	return !strings.Contains(strings.ReplaceAll(s, `\`, "/"), "//") && !strings.HasSuffix(s, "/") && !strings.HasSuffix(s, `\`)
 }
 func validRuleRoot(s string) bool {
-	return member(s, []string{"home", "local", "roaming", "cache", "temp", "user_temp", "system"}) || len(s) == 7 && strings.HasPrefix(s, "drive:") && s[6] >= 'A' && s[6] <= 'Z'
+	return member(s, []string{"home", "local", "roaming", "cache", "temp", "user_temp", "system", "app_containers"}) || len(s) == 7 && strings.HasPrefix(s, "drive:") && s[6] >= 'A' && s[6] <= 'Z'
 }
 func validDisposal(d Disposal) bool { return d == "permanent" || d == "recycle_bin" }
 func (b RuleBundle) Validate() error {

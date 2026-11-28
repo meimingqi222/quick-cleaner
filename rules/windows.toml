@@ -94,3 +94,52 @@ category = "UserCache"
 operation = "contents"
 disposal = "permanent"
 recommended = true
+
+# 微信 4.x 内置浏览器（radium）每个 profile 的磁盘缓存：只取 Cache、Code Cache、
+# GPUCache 三个叶子，与 Mole for Windows 实测清单一致。同级的 Local Storage、
+# IndexedDB 是登录态与网页数据；%USERPROFILE%\xwechat_files 与旧版
+# Documents\WeChat Files 是聊天记录和收到的文件，都不入表（P139）。
+[[directories]]
+id = "wechat-web-cache"
+root = "roaming"
+paths = ["Tencent/xwechat/radium/web/profiles"]
+zh = "微信内置浏览器缓存 · {parent}"
+en = "WeChat web cache · {parent}"
+category = "UserCache"
+operation = "contents"
+disposal = "permanent"
+recommended = true
+[directories.select]
+kind = "named_directories"
+name = "Cache"
+child_depth = 1
+
+[[directories]]
+id = "wechat-web-code-cache"
+root = "roaming"
+paths = ["Tencent/xwechat/radium/web/profiles"]
+zh = "微信内置浏览器代码缓存 · {parent}"
+en = "WeChat web code cache · {parent}"
+category = "UserCache"
+operation = "contents"
+disposal = "permanent"
+recommended = true
+[directories.select]
+kind = "named_directories"
+name = "Code Cache"
+child_depth = 1
+
+[[directories]]
+id = "wechat-web-gpu-cache"
+root = "roaming"
+paths = ["Tencent/xwechat/radium/web/profiles"]
+zh = "微信内置浏览器 GPU 缓存 · {parent}"
+en = "WeChat web GPU cache · {parent}"
+category = "UserCache"
+operation = "contents"
+disposal = "permanent"
+recommended = true
+[directories.select]
+kind = "named_directories"
+name = "GPUCache"
+child_depth = 1

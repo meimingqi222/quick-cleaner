@@ -1653,3 +1653,14 @@ Note: `2026-11-28-smart-clean-default-diagnostics.md`
 - **防护**：`Windows\Logs` 与 `CrashDumps` 仍展示但 `recommended = false`；`Logs` 类别为 `caution`；`D3DSCache` 归 `UserCache` 并可默认勾选。
 - **禁止回退**：不能只改类别策略而保留逐 target 的 `recommended = true`（默认勾选单位是 target）；不能隐藏这些目标（用户仍可手动选择）；不能把崩溃转储、`.etl`/CBS/DISM 诊断现场当成可重建缓存；不能把着色器缓存重新归到日志类别。
 - **测试**：`TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache`、`TestJunkPageExclusionsFailuresAndLocalization`，红绿证据见 Note。
+
+## P139 微信、QQ 只能清缓存叶子，聊天数据不能进智能清理，Mac 容器要先有完全磁盘访问
+
+Note: `2026-11-28-chat-app-cache-leaves.md`
+
+- **症状**（预防）：网上大量教程把 `xwechat_files\<wxid>\msg`、`WeChat Files\...\FileStorage\Image|Video|File`、`Tencent Files\...\FileRecv`、`nt_data` 说成「可清理」，照搬会永久删掉用户收到的图片和文件，旧的再也下载不回来；删 `db_storage` / `Msg` / `nt_db` 就是删聊天记录。
+- **根因**：聊天应用把可重建缓存和用户数据放在同一棵目录下，目录名（`cache`、`Image`）不能说明能不能重建。
+- **防护**：Windows 只收 `%APPDATA%\Tencent\xwechat\radium\web\profiles\*\{Cache,Code Cache,GPUCache}`（`rules/windows.toml`）和 Electron 签名探测出的 `%APPDATA%\QQ\{Cache,Code Cache}`；macOS 只收微信容器里的 `radium/web/profiles/*/Cache`、`app_data/log` 与不预选的 `.wxapplet/WMPF`，且锚在只有完全磁盘访问时才存在的 `app_containers` 根上；测试用含聊天库、收到的文件、登录态的完整目录树断言只有这五个叶子成为目标。
+- **禁止回退**：不能把任何 profile 整目录、`xwechat_files`、`WeChat Files`、`Tencent Files`、`%APPDATA%\Tencent` 整目录加进智能清理；不能凭社区文章或目录名新增微信/QQ 目标，必须先有实测清单并把同级状态目录写进测试反例；不能为通过测试缩小它的反例集合。
+- **macOS 容器**：不能让任何规则或扫描在没有完全磁盘访问时读 `~/Library/Containers`（会弹「访问其他 App 的数据」）；不能把 `app_containers` 根改成无条件给出。
+- **测试**：`TestWindowsChatAppTargetsAreOnlyCacheLeaves`、`TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches`、`TestContainerRootFollowsFullDiskAccess`，红绿证据见 Note。

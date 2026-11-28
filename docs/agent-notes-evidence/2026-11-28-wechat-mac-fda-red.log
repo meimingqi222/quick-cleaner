@@ -1,0 +1,5 @@
+--- FAIL: TestContainerRootFollowsFullDiskAccess (0.00s)
+    scan_providers_test.go:339: container root without access: "/var/folders/s2/fjfpxqyd61z0wgr35q8tswd40000gn/T/TestContainerRootFollowsFullDiskAccess786272451/001/Library/Containers"
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.351s
+FAIL

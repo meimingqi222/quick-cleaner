@@ -1,0 +1,6 @@
+=== RUN   TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches
+--- PASS: TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches (0.04s)
+=== RUN   TestContainerRootFollowsFullDiskAccess
+--- PASS: TestContainerRootFollowsFullDiskAccess (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.329s

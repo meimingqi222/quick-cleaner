@@ -45,7 +45,7 @@ func validateRuleDeclarations(r *RuleDefinition) error {
 	}
 	ids := map[string]bool{}
 	for _, d := range r.Directories {
-		if !ruleName(d.ID) || ids[d.ID] || len(d.Paths) == 0 || len(d.Paths) > 32 || !member(string(d.Root), []string{"home", "roaming", "local", "user_temp_parent"}) || !ruleCategory(d.Category) || d.Disposal != "permanent" || !member("file", r.Required) {
+		if !ruleName(d.ID) || ids[d.ID] || len(d.Paths) == 0 || len(d.Paths) > 32 || !member(string(d.Root), []string{"home", "roaming", "local", "user_temp_parent", "app_containers"}) || !ruleCategory(d.Category) || d.Disposal != "permanent" || !member("file", r.Required) {
 			return bad("directory")
 		}
 		ids[d.ID] = true

@@ -1,0 +1,7 @@
+--- FAIL: TestWindowsChatAppTargetsAreOnlyCacheLeaves (0.02s)
+    scan_providers_test.go:265: cache leaf not offered: /var/folders/s2/fjfpxqyd61z0wgr35q8tswd40000gn/T/TestWindowsChatAppTargetsAreOnlyCacheLeaves3037550699/001/roaming/Tencent/xwechat/radium/web/profiles/multitab_a1/Cache
+    scan_providers_test.go:265: cache leaf not offered: /var/folders/s2/fjfpxqyd61z0wgr35q8tswd40000gn/T/TestWindowsChatAppTargetsAreOnlyCacheLeaves3037550699/001/roaming/Tencent/xwechat/radium/web/profiles/multitab_a1/Code Cache
+    scan_providers_test.go:265: cache leaf not offered: /var/folders/s2/fjfpxqyd61z0wgr35q8tswd40000gn/T/TestWindowsChatAppTargetsAreOnlyCacheLeaves3037550699/001/roaming/Tencent/xwechat/radium/web/profiles/multitab_a1/GPUCache
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.107s
+FAIL

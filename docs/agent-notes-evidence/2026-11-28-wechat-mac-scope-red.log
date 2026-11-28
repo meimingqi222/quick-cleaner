@@ -1,0 +1,6 @@
+--- FAIL: TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches (0.05s)
+    scan_providers_test.go:323: target /var/folders/s2/fjfpxqyd61z0wgr35q8tswd40000gn/T/TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches767591409/001/home/Library/Containers/com.tencent.xinWeChat/Data/Documents/app_data/radium/web/profiles/p1/Cache: {Operation:{Kind: Registration: Reference: Name: Native: Identifier:} Disposal: Rule:{snapshot:<nil> origin:<nil> id: scope: contributors:[] blocked: observation:{RuleID: RuleVersion:0 Schema:0 Sequence:0 Scope: Variables:map[] Facts:map[] Detected: ProviderKey: ProviderPolicy:<nil> VersionGuard:<nil>}} Path: Label:{zh: en:} Category: Recommended:false SizeHint:<nil> Owner:<nil>}, exists=false
+    scan_providers_test.go:328: container target outside the cache leaves: /var/folders/s2/fjfpxqyd61z0wgr35q8tswd40000gn/T/TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches767591409/001/home/Library/Containers/com.tencent.xinWeChat/Data/Documents/app_data/radium/web/profiles/p1
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.398s
+FAIL
