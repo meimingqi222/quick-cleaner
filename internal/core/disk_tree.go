@@ -1067,12 +1067,15 @@ func (t *SizeTree) largestFileHiddenDirs() map[uint32]bool {
 	}
 	if p.goos == "windows" && p.windows != "" {
 		win := normToNativePath(p.windows)
-		for _, sub := range []string{"System32", "SysWOW64", "WinSxS", "Boot", "Fonts", "Servicing"} {
+		for _, sub := range []string{"System32", "SysWOW64", "WinSxS", "Boot", "Fonts", "Servicing", "Installer", "SoftwareDistribution"} {
 			mark(filepath.Join(win, sub))
 		}
 	}
 	if p.goos == "windows" {
 		mount := t.volume.Mount
+		for _, name := range []string{"Program Files", "Program Files (x86)"} {
+			mark(filepath.Join(mount, name))
+		}
 		for _, name := range []string{"System Volume Information", "$Windows.~BT", "Recovery"} {
 			mark(filepath.Join(mount, name))
 		}

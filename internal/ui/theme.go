@@ -30,6 +30,7 @@ func theme() *ui.Theme {
 	t := ui.LightTheme()
 	t.Background, t.Text, t.TextMuted = background, text, muted
 	t.Accent, t.AccentText, t.Focus = primary, card, primary
+	t.ScrollbarStyle = ui.ScrollbarStyle{TrackWidth: 12, ThumbWidth: 8, Track: surfaceLow, Thumb: outlineVariant, Hover: outline, Active: outline}
 	t.FontSize = 16
 	return t
 }

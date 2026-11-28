@@ -316,7 +316,11 @@ func (s DeclutterPage) overview(c *ui.Context, a DeclutterPageActions) {
 									ui.Text(c, label).FontSize(18).Bold().TextColor(primary)
 								})
 								ui.Row(c).Gap(16).AlignItems(ui.End).Children(func() {
-									for i, ext := range []string{".DMG", ".ZIP", ".PKG"} {
+									exts := []string{".DMG", ".ZIP", ".PKG"}
+									if s.Platform == "windows" {
+										exts = []string{".EXE", ".MSI", ".ZIP"}
+									}
+									for i, ext := range exts {
 										ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
 											ui.Box(c).Width(8).Height([]float32{36, 22, 14}[i]).Background([]ui.Color{primaryBright, ui.Hex("#7547ab"), caution}[i]).Radius(2, 2, 0, 0)
 											ui.Text(c, ext).FontSize(12).TextColor(outline)
@@ -341,7 +345,11 @@ func (s DeclutterPage) overview(c *ui.Context, a DeclutterPageActions) {
 							if len(s.Duplicates) == 1 {
 								sets = s.tr("set")
 							}
-							ui.Text(c, fmt.Sprintf("%d %s", len(s.Duplicates), sets)).FontSize(18).Bold()
+							label := s.tr("pendingShort")
+							if s.Scanned {
+								label = fmt.Sprintf("%d %s", len(s.Duplicates), sets)
+							}
+							ui.Text(c, label).FontSize(18).Bold()
 							ui.Text(c, s.tr("select")).FontSize(12).TextColor(primary)
 						case DeclutterSimilarPhotos:
 							status := s.tr("pending")
@@ -349,7 +357,11 @@ func (s DeclutterPage) overview(c *ui.Context, a DeclutterPageActions) {
 								status = s.tr("analyzed")
 							}
 							ui.Text(c, status).FontSize(12).TextColor(caution)
-							ui.Text(c, fmt.Sprintf("%s · %d", s.tr("photoGroups"), len(s.Photos))).FontSize(16).Bold()
+							photoLabel := s.tr("pendingShort")
+							if s.Scanned {
+								photoLabel = fmt.Sprintf("%s · %d", s.tr("photoGroups"), len(s.Photos))
+							}
+							ui.Text(c, photoLabel).FontSize(16).Bold()
 							ui.Box(c).FillWidth().Height(4).Radius(999).Background(surfaceHigh).Children(func() { ui.Box(c).Width(80).Height(4).Radius(999).Background(caution) })
 						}
 					})

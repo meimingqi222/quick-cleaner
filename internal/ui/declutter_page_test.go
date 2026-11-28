@@ -347,3 +347,24 @@ func TestDeclutterListsShowMoreInsteadOfHidingTheRest(t *testing.T) {
 		t.Fatal("the 51st duplicate group stayed hidden")
 	}
 }
+
+func TestDeclutterWindowsCopyAndUnscannedCards(t *testing.T) {
+	s := declutterFixture()
+	s.Scanned = false
+	tt := declutterTester(&s, DeclutterPageActions{})
+	for _, label := range []string{".EXE", ".MSI", ".ZIP"} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing Windows download extension %q: %v", label, tt.Texts())
+		}
+	}
+	for _, label := range []string{".DMG", ".PKG", "0 Sets found across folders", "Estimated groups · 0"} {
+		if tt.HasText(label) {
+			t.Fatalf("unscanned/mac copy %q remains: %v", label, tt.Texts())
+		}
+	}
+	s.Tab = DeclutterDownloads
+	tt.Frame()
+	if !tt.HasText("Clean old installers, archives and temp files from Downloads.") || tt.HasText("~/Downloads") {
+		t.Fatalf("windows downloads subtitle: %v", tt.Texts())
+	}
+}

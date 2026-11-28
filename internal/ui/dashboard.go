@@ -31,6 +31,7 @@ type Dashboard struct {
 	AppCount, Categories                 int
 	MacOS, Elevated, FullDiskAccess      bool
 	Version, StatusText                  string
+	StatusZh, StatusEn                   string
 	UpdateLabel                          string
 	UpdateAttention                      bool
 	StatusTab                            StatusTab
@@ -83,6 +84,12 @@ func (s Dashboard) RenderPage(c *ui.Context, active View, actions DashboardActio
 			s.progressBar(c)
 		}
 		status := s.StatusText
+		paired := status == s.StatusZh || status == s.StatusEn
+		if paired && s.Language == English && s.StatusEn != "" {
+			status = s.StatusEn
+		} else if paired && s.Language != English && s.StatusZh != "" {
+			status = s.StatusZh
+		}
 		if status == "" {
 			status = t.ready
 		}

@@ -32,7 +32,7 @@ func Run() error {
 				window.Invalidate()
 			}
 		})
-		opts := mygo.WindowOptions{Title: "QuickCleaner", Width: 1280, Height: 880, Content: ui.View(r.Render)}
+		opts := mygo.WindowOptions{Title: "QuickCleaner", Width: 1280, Height: 880, MinWidth: 1000, MinHeight: 700, Content: ui.View(r.Render)}
 		prepareStartupWindow(&opts)
 		window = mygo.NewWindow(opts)
 		r.window = window

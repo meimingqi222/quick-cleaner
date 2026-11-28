@@ -40,6 +40,16 @@ func TestWindowsSafetyPolicy(t *testing.T) {
 	if p.protected(`Z:\Windows\Temp`, true) || !p.protected(`Z:\Windows\System32`, true) || !p.systemRoot(`C:\Users`) {
 		t.Fatal("contents/root parity")
 	}
+	for _, path := range []string{`C:\Program Files\Vendor\app.dll`, `C:\Program Files (x86)\Vendor`, `Z:\Windows\Installer\patch.msp`, `Z:\Windows\SoftwareDistribution\Download\update.cab`} {
+		if !p.systemManagedLocation(path) {
+			t.Errorf("system-managed location not recognized: %s", path)
+		}
+	}
+	for _, path := range []string{`C:\Users\Admin\Downloads\setup.exe`, `C:\stuff\large.bin`, `Z:\Windows\Temp\a.tmp`} {
+		if p.systemManagedLocation(path) {
+			t.Errorf("ordinary file misclassified as system-managed: %s", path)
+		}
+	}
 }
 func TestMacSafetyPolicy(t *testing.T) {
 	p := newSafetyPolicy("darwin", `C:\Windows`, "/Users/Alice", "", "", nil)

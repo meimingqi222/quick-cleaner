@@ -61,6 +61,6 @@ var junkCategories = map[core.CategoryID][2]core.Text{
 	core.DevWorktrees:       {core.NewText("AI agent 临时 worktree", "AI Agent Git Worktrees"), core.NewText("AI agent 留下的临时 git worktree，可能含未提交改动", "Temporary worktrees created by AI agents, may contain uncommitted edits")},
 	core.LocalSnapshots:     {core.NewText("APFS 本地快照", "APFS Local Snapshots"), core.NewText("APFS 本地快照，macOS「磁盘莫名爆满」的头号原因", "APFS local snapshots, the #1 cause of mysterious disk-full on macOS")},
 	core.IosBackup:          {core.NewText("iOS 设备备份", "iOS Device Backup"), core.NewText("iTunes / Finder 创建的 iOS 设备完整备份，单个可达 100 GB+", "Full iOS device backups created by iTunes / Finder, can be 100 GB+ each")},
-	core.OldIdeData:         {core.NewText("旧版 IDE 数据", "Old IDE Version Data"), core.NewText("Application Support 下 JetBrains 的按版本数据目录，当前版本之外的旧目录，移入废纸篓", "Per-version JetBrains data dirs under Application Support, excluding the newest, moved to Trash")},
+	core.OldIdeData:         {core.NewText("旧版 IDE 数据", "Old IDE Version Data"), core.NewText("JetBrains 按版本保存的数据目录，当前版本之外的旧目录，移入废纸篓或回收站", "Per-version JetBrains data directories, excluding the newest, moved to Trash or Recycle Bin")},
 	core.DockerImages:       {core.NewText("冗余 Docker 镜像", "Redundant Docker Images"), core.NewText("悬空镜像、未被任何容器使用的镜像与同仓库旧版本标签，经 docker image rm 释放", "Dangling images, tags unused by any container and old versions, freed via docker image rm")},
 }

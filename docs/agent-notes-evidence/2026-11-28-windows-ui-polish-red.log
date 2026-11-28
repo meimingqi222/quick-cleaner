@@ -1,0 +1,23 @@
+--- FAIL: TestDashboardLocalizedStatusFollowsLanguageSwitch (0.12s)
+    dashboard_test.go:264: chinese status did not retranslate: [QuickCleaner 极速磁盘与软件清理 概览扫描 状态监控 智能清理 软件管理 磁盘透镜 冗余整理 文件搜索 本次已释放空间  界面语言 中文 English  概览扫描 普通模式 重新扫描 Disk analysis complete]
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.142s
+FAIL
+--- FAIL: TestJunkPageHidesMacOnlyLocalSnapshotsOffMac (0.11s)
+    junk_test.go:311: platform filtering: [Smart Clean Rebuildable app, browser, package-manager and update-package caches are selected; temp data and dev builds require manual selection Exclusions (0) Cleanable Found 2 B Application Cache Rebuildable data stored in application cache directories 1 B APFS Local Snapshots Manual Select APFS local snapshots, the #1 cause of mysterious disk-full on macOS 1 B Selected for Cleaning 0 B (0 items) Recommended Select All Invert Clear All 2 items Clean Now]
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.131s
+FAIL
+--- FAIL: TestWindowsSafetyPolicy (0.00s)
+    safety_test.go:45: system-managed location not recognized: C:\Program Files\Vendor\app.dll
+    safety_test.go:45: system-managed location not recognized: C:\Program Files (x86)\Vendor
+    safety_test.go:45: system-managed location not recognized: Z:\Windows\Installer\patch.msp
+    safety_test.go:45: system-managed location not recognized: Z:\Windows\SoftwareDistribution\Download\update.cab
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.018s
+FAIL
+--- FAIL: TestLargestFilesHidesWindowsManagedSubtrees (0.00s)
+    disk_tree_test.go:341: largest files=[{Idx:3 Name:app.dll IsDir:false Size:10000 FileCount:1 OwnSize:10000} {Idx:5 Name:movie.mp4 IsDir:false Size:100 FileCount:1 OwnSize:100}], want user movie only
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.018s
+FAIL

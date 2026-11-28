@@ -296,3 +296,23 @@ func TestJunkPageUnscannedStateRendersStartScanPrompt(t *testing.T) {
 		t.Fatalf("expected 1 rescan call, got %d", scanned)
 	}
 }
+
+func TestJunkPageHidesMacOnlyLocalSnapshotsOffMac(t *testing.T) {
+	page := appui.JunkPage{
+		Language: appui.English, Platform: "windows", Scanned: true,
+		Categories: []core.CategorySummary{
+			{Category: core.UserCache, Items: []core.ScanItem{{Path: "/fixture/cache", Label: core.NewText("缓存", "Cache"), Size: 1}}},
+			{Category: core.LocalSnapshots, Items: []core.ScanItem{{Path: "/fixture/snapshot", Label: core.NewText("快照", "Snapshot"), Size: 1}}},
+		},
+		Selected: map[string]bool{}, Expanded: map[core.CategoryID]bool{},
+	}
+	tt := ui.NewTester(func(c *ui.Context) { page.RenderContent(c, appui.JunkPageActions{}) }, 1280, 800)
+	if tt.HasText("APFS Local Snapshots") || !tt.HasText("Application Cache") {
+		t.Fatalf("platform filtering: %v", tt.Texts())
+	}
+	page.Platform = "macos"
+	tt.Frame()
+	if !tt.HasText("APFS Local Snapshots") {
+		t.Fatalf("macOS category hidden: %v", tt.Texts())
+	}
+}

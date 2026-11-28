@@ -118,6 +118,28 @@ func (p safetyPolicy) systemRoot(path string) bool {
 	n := Norm(path)
 	return len(n) <= 3 || (p.goos == "darwin" && beneath(n, macPrefixes)) || n == p.windows || (len(n) >= 2 && member(n[2:], driveExact))
 }
+
+// systemManagedLocation marks install- and servicing-owned Windows locations
+// that arbitrary file deletion must not treat as ordinary large files. They are
+// not part of IsProtected because owner-aware flows (for example uninstall or
+// package-manager channels) make their own narrower decisions.
+func (p safetyPolicy) systemManagedLocation(path string) bool {
+	if p.goos != "windows" {
+		return false
+	}
+	n := Norm(path)
+	if len(n) >= 2 && beneath(n[2:], []string{`\program files`, `\program files (x86)`}) {
+		return true
+	}
+	if p.windows != "" && atOrUnder(n, p.windows) {
+		rest := n[len(p.windows):]
+		return beneath(rest, []string{`\installer`, `\softwaredistribution`})
+	}
+	return false
+}
+
+func IsSystemManagedLocation(path string) bool { return defaultPolicy().systemManagedLocation(path) }
+
 func IsSystemRootDir(path string) bool         { return defaultPolicy().systemRoot(path) }
 func IsProtectedResidualPath(path string) bool { return IsSystemRootDir(path) || IsProtected(path) }
 func IsProtected(path string) bool             { return defaultPolicy().protected(path, false) }

@@ -157,7 +157,7 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	}
 	r.bundleStillInstalled = platform.BundleIsStillInstalled
 	r.dashboard = view.Dashboard{Language: settings.Language, MacOS: runtime.GOOS == "darwin", Elevated: platform.IsElevated(), Version: "v" + Version, Cleanable: "0 B", Freed: "0 B"}
-	r.junk = view.JunkPage{Selected: map[string]bool{}, Expanded: map[core.CategoryID]bool{}, ReleaseEligible: map[string]bool{}, Exclusions: append([]string(nil), settings.Whitelist...)}
+	r.junk = view.JunkPage{Platform: platformName(), Selected: map[string]bool{}, Expanded: map[core.CategoryID]bool{}, ReleaseEligible: map[string]bool{}, Exclusions: append([]string(nil), settings.Whitelist...)}
 	r.apps = view.AppsPage{MacOS: runtime.GOOS == "darwin", Sort: core.DefaultAppSortState(), TotalSize: "0 B", FilteredSize: "0 B"}
 	r.dev = view.DevEnvPage{Windows: runtime.GOOS == "windows", Selected: map[string]bool{}, Packages: map[string][]core.DevAssetItem{}, ChangedLabels: map[string]string{}}
 	r.status.ExpandedGroups = map[string]bool{}
@@ -179,7 +179,11 @@ func (r *Root) changed() {
 		r.invalidate()
 	}
 }
-func (r *Root) message(zh, en string) { r.dashboard.StatusText = r.tr(zh, en); r.changed() }
+func (r *Root) message(zh, en string) {
+	r.dashboard.StatusText = r.tr(zh, en)
+	r.dashboard.StatusZh, r.dashboard.StatusEn = zh, en
+	r.changed()
+}
 
 // failure reports an error in the status line. A cancellation is the user's
 // own request, so it gets localized wording instead of Go's "context canceled".

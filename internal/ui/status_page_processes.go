@@ -72,7 +72,7 @@ func (s *StatusPage) processRows(filtered []core.ProcInfo) []statusProcessRow {
 	return rows
 }
 
-var statusColumnWidths = []float32{0, 72, 80, 64, 74, 58, 82}
+var statusColumnWidths = []float32{0, 72, 80, 64, 74, 58, 104}
 var statusColumnKeys = []StatusSortKey{StatusSortName, StatusSortCPU, StatusSortMemory, StatusSortThreads, StatusSortCPUTime, StatusSortPID, StatusSortUser}
 
 func (s *StatusPage) renderProcesses(c *ui.Context, a StatusPageActions) {
@@ -250,7 +250,7 @@ func (s *StatusPage) renderProcessRow(c *ui.Context, row statusProcessRow, a Sta
 			pid = "-"
 		}
 		for i, value := range []string{core.FmtMem(p.MemBytes), fmt.Sprint(p.Threads), core.FmtCPUTime(p.CPUTimeMS), pid, statusString(p.User)} {
-			ui.Text(c, value).Width(statusColumnWidths[i+2]).Shrink(0).Clip().FontSize(12).FixedLineHeight(16).TextAlign(ui.End).TextColor(outline)
+			ui.Text(c, value).Width(statusColumnWidths[i+2]).Shrink(0).Clip().SingleLine().FontSize(12).FixedLineHeight(16).TextAlign(ui.End).TextColor(outline)
 		}
 	})
 	if b.Clicked() {
