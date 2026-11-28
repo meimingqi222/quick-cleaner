@@ -69,14 +69,6 @@ const (
 	searchPrefixScanLimit     = 4096
 )
 
-type mappedNameMatcher interface {
-	matchName(idx uint32, match func([]byte) bool) bool
-}
-
-type mappedNamePoolMatcher interface {
-	matchingNameOffsets(match func([]byte) bool) map[uint32]struct{}
-}
-
 // SizeTree preserves stable node IDs across incremental edits. Readers may run
 // concurrently, but callers must serialize mutations with all readers.
 type SizeTree struct {
@@ -279,23 +271,14 @@ func (t *SizeTree) rawName(idx uint32) string {
 	return t.entries[int(idx)-t.baseCount].Name
 }
 
-// matchBaseName tests an unoverridden mapped base node's name zero-copy when
-// supported by mappedTreeBase, falling back to name decoding otherwise.
-func (t *SizeTree) matchBaseName(idx uint32, matchBytes func([]byte) bool, matchStr func(string) bool) bool {
-	if m, ok := any(t.base).(mappedNameMatcher); ok {
-		return m.matchName(idx, matchBytes)
-	}
-	return matchStr(t.base.name(idx))
-}
-
 // matchNodeName tests a live node's name without allocating a string copy on
-// mapped base nodes when mappedTreeBase supports zero-copy name matching.
+// mapped base nodes.
 func (t *SizeTree) matchNodeName(idx uint32, matchBytes func([]byte) bool, matchStr func(string) bool) bool {
 	if int(idx) < t.baseCount {
 		if slot, ok := t.overrides[idx]; ok {
 			return matchStr(slot.Name)
 		}
-		return t.matchBaseName(idx, matchBytes, matchStr)
+		return t.base.matchName(idx, matchBytes)
 	}
 	return matchStr(t.entries[int(idx)-t.baseCount].Name)
 }
@@ -1206,17 +1189,23 @@ func (t *SizeTree) largestFileHiddenDirs() map[uint32]bool {
 	}
 	if p.goos == "windows" && p.windows != "" {
 		win := normToNativePath(p.windows)
-		for _, sub := range []string{"System32", "SysWOW64", "WinSxS", "Boot", "Fonts", "Servicing", "Installer", "SoftwareDistribution"} {
-			mark(filepath.Join(win, sub))
+		if winIdx, ok := t.FindNodeByPath(win); ok {
+			for _, sub := range []string{"System32", "SysWOW64", "WinSxS", "Boot", "Fonts", "Servicing", "Installer", "SoftwareDistribution"} {
+				if idx, ok := t.findChild(winIdx, sub); ok {
+					dirs[idx] = true
+				}
+			}
+		} else if pathWithin(t.volume.Mount, win) {
+			for _, sub := range []string{"System32", "SysWOW64", "WinSxS", "Boot", "Fonts", "Servicing", "Installer", "SoftwareDistribution"} {
+				mark(filepath.Join(win, sub))
+			}
 		}
 	}
 	if p.goos == "windows" {
-		mount := t.volume.Mount
-		for _, name := range []string{"Program Files", "Program Files (x86)"} {
-			mark(filepath.Join(mount, name))
-		}
-		for _, name := range []string{"System Volume Information", "$Windows.~BT", "Recovery"} {
-			mark(filepath.Join(mount, name))
+		for _, name := range []string{"Program Files", "Program Files (x86)", "System Volume Information", "$Windows.~BT", "Recovery"} {
+			if idx, ok := t.findChild(0, name); ok {
+				dirs[idx] = true
+			}
 		}
 	}
 	for _, path := range CurrentWhitelist() {
@@ -1368,7 +1357,7 @@ func (t *SizeTree) searchMatchingNodes(ctx context.Context, p NamePattern, maxRe
 		if t.base.bits(idx)&cacheUsedBit == 0 {
 			return false
 		}
-		if t.matchBaseName(idx, matchBytes, matchStr) && !t.hiddenNTFSMetadata(idx) {
+		if t.base.matchName(idx, matchBytes) && !t.hiddenNTFSMetadata(idx) {
 			candidates = append(candidates, sizedNode{t.base.values(idx).Size, idx})
 			return len(candidates) >= maxResults
 		}
@@ -1389,55 +1378,26 @@ func (t *SizeTree) searchMatchingNodes(ctx context.Context, p NamePattern, maxRe
 		if ctx.Err() != nil {
 			return nil, false
 		}
-		if poolMatcher, ok := any(t.base).(mappedNamePoolMatcher); ok {
-			matchedOffs := poolMatcher.matchingNameOffsets(matchBytes)
-			if ctx.Err() != nil {
-				return nil, false
-			}
-			if len(matchedOffs) == 0 {
-				if len(t.overrides) > 0 {
-					var ovKeys []uint32
-					for idx := range t.overrides {
-						if int(idx) >= prefixEnd && int(idx) < t.baseCount {
-							ovKeys = append(ovKeys, idx)
-						}
-					}
-					sort.Slice(ovKeys, func(i, j int) bool { return ovKeys[i] < ovKeys[j] })
-					for _, idx := range ovKeys {
-						if ctx.Err() != nil {
-							return nil, false
-						}
-						ov := t.overrides[idx]
-						if ov.Used && !t.hiddenNTFSMetadata(idx) && matchStr(ov.Name) {
-							candidates = append(candidates, sizedNode{ov.Size, idx})
-							if len(candidates) >= maxResults {
-								full = true
-								break
-							}
-						}
+		matchedOffs := t.base.matchingNameOffsets(matchBytes)
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		if len(matchedOffs) == 0 {
+			if len(t.overrides) > 0 {
+				var ovKeys []uint32
+				for idx := range t.overrides {
+					if int(idx) >= prefixEnd && int(idx) < t.baseCount {
+						ovKeys = append(ovKeys, idx)
 					}
 				}
-			} else {
-				for i := prefixEnd; i < t.baseCount; i++ {
-					if i%4096 == 0 && ctx.Err() != nil {
+				sort.Slice(ovKeys, func(i, j int) bool { return ovKeys[i] < ovKeys[j] })
+				for _, idx := range ovKeys {
+					if ctx.Err() != nil {
 						return nil, false
 					}
-					idx := uint32(i)
-					if ov, ok := t.overrides[idx]; ok {
-						if ov.Used && !t.hiddenNTFSMetadata(idx) && matchStr(ov.Name) {
-							candidates = append(candidates, sizedNode{ov.Size, idx})
-							if len(candidates) >= maxResults {
-								full = true
-								break
-							}
-						}
-						continue
-					}
-					if t.base.bits(idx)&cacheUsedBit == 0 {
-						continue
-					}
-					if _, hit := matchedOffs[t.base.nameOff(idx)]; hit && !t.hiddenNTFSMetadata(idx) {
-						candidates = append(candidates, sizedNode{t.base.values(idx).Size, idx})
+					ov := t.overrides[idx]
+					if ov.Used && !t.hiddenNTFSMetadata(idx) && matchStr(ov.Name) {
+						candidates = append(candidates, sizedNode{ov.Size, idx})
 						if len(candidates) >= maxResults {
 							full = true
 							break
@@ -1450,9 +1410,26 @@ func (t *SizeTree) searchMatchingNodes(ctx context.Context, p NamePattern, maxRe
 				if i%4096 == 0 && ctx.Err() != nil {
 					return nil, false
 				}
-				if checkBaseNode(uint32(i)) {
-					full = true
-					break
+				idx := uint32(i)
+				if ov, ok := t.overrides[idx]; ok {
+					if ov.Used && !t.hiddenNTFSMetadata(idx) && matchStr(ov.Name) {
+						candidates = append(candidates, sizedNode{ov.Size, idx})
+						if len(candidates) >= maxResults {
+							full = true
+							break
+						}
+					}
+					continue
+				}
+				if t.base.bits(idx)&cacheUsedBit == 0 {
+					continue
+				}
+				if _, hit := matchedOffs[t.base.nameOff(idx)]; hit && !t.hiddenNTFSMetadata(idx) {
+					candidates = append(candidates, sizedNode{t.base.values(idx).Size, idx})
+					if len(candidates) >= maxResults {
+						full = true
+						break
+					}
 				}
 			}
 		}

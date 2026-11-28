@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package core
 
@@ -108,6 +108,7 @@ func BenchmarkMappedCacheTagScan(b *testing.B) {
 		b.Fatal(err)
 	}
 	tree := loaded.Scan.Tree
+	b.Cleanup(tree.base.mapped.close)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

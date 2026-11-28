@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package core
 
@@ -120,6 +120,7 @@ func TestMappedCountsMatchLiveSlotsAcrossSnapshotChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := loaded.Scan.Tree
+	t.Cleanup(original.base.mapped.close)
 	check := func(tree *SizeTree) {
 		t.Helper()
 		var files, dirs uint64
@@ -159,6 +160,7 @@ func TestMappedCountsMatchLiveSlotsAcrossSnapshotChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(reloaded.Scan.Tree.base.mapped.close)
 	check(reloaded.Scan.Tree)
 	changed.RemoveSubtreeInplace(mustNode(t, changed, filepath.Join(v.Mount, "new")))
 	check(changed)
@@ -178,6 +180,7 @@ func BenchmarkMappedLiveCounts(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	b.Cleanup(loaded.Scan.Tree.base.mapped.close)
 	tree := loaded.Scan.Tree.Clone()
 	tree.UpsertFile(filepath.Join(v.Mount, "added"), 7)
 	b.ReportAllocs()

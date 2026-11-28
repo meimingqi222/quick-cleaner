@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -43,6 +44,17 @@ func diskCacheVolumeDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+func spillEntries(n, depth int) []TreeIndexEntry {
+	entries := []TreeIndexEntry{{Used: true, IsDir: true, Name: "Fixture"}}
+	for i := range depth {
+		entries = append(entries, TreeIndexEntry{Parent: uint32(i), Used: true, IsDir: true, Name: "dir"})
+	}
+	for i := range n {
+		entries = append(entries, TreeIndexEntry{Parent: uint32(depth), Used: true, Name: fmt.Sprintf("payload-%d", i), Size: 3, Mtime: 17})
+	}
+	return entries
 }
 
 func diskCacheRead(t *testing.T, path string) []byte {

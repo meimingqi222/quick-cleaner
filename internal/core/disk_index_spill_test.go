@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -101,17 +100,6 @@ func writeTestSpill(t testing.TB, entries []TreeIndexEntry) *platform.MacWalkSpi
 		nameBytes += 2 + uint64(len(entry.Name))
 	}
 	return platform.OpenMacWalkSpill(path, uint64(len(entries)), nameBytes)
-}
-
-func spillEntries(n, depth int) []TreeIndexEntry {
-	entries := []TreeIndexEntry{{Used: true, IsDir: true, Name: "Fixture"}}
-	for i := range depth {
-		entries = append(entries, TreeIndexEntry{Parent: uint32(i), Used: true, IsDir: true, Name: "dir"})
-	}
-	for i := range n {
-		entries = append(entries, TreeIndexEntry{Parent: uint32(depth), Used: true, Name: fmt.Sprintf("payload-%d", i), Size: 3, Mtime: 17})
-	}
-	return entries
 }
 
 type spillFixtureSource struct {
