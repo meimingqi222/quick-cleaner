@@ -47,16 +47,19 @@ func TestUnelevatedSearchWithoutAnIndexAsksForAdmin(t *testing.T) {
 		t.Skip()
 	}
 	r, q := testRoot(t)
-	r.diskOwner = nil
+	if r.diskOwner == nil {
+		t.Fatal("expected Windows disk index owner")
+	}
 	r.disk.Volumes = []view.DiskPageVolume{{ID: core.VolumeFromMountPoint(`C:\`)}}
 	r.scanSearch(false)
+	dispatchNext(t, q)
+	if r.job != nil || r.search.Indexing || r.search.Ready || r.search.Stale || !strings.Contains(r.dashboard.StatusText, "$MFT") {
+		t.Fatalf("status %q job=%v indexing=%v ready=%v stale=%v", r.dashboard.StatusText, r.job != nil, r.search.Indexing, r.search.Ready, r.search.Stale)
+	}
 	select {
 	case fn := <-q:
-		t.Fatalf("unelevated search published work: %T", fn)
+		t.Fatalf("unelevated search published unexpected extra work: %T", fn)
 	case <-time.After(50 * time.Millisecond):
-	}
-	if r.search.Indexing || r.search.Ready || !strings.Contains(r.dashboard.StatusText, "$MFT") {
-		t.Fatalf("status %q indexing %v ready %v", r.dashboard.StatusText, r.search.Indexing, r.search.Ready)
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 
 func testRoot(t *testing.T) (*Root, chan func()) {
 	t.Helper()
+	t.Setenv("QUICKCLEANER_CACHE_DIR", t.TempDir())
 	queue := make(chan func(), 32)
 	r := NewRoot(core.DefaultSettings(), func(fn func()) { queue <- fn }, func() {})
 	r.save = func(core.Settings) {}
