@@ -1,5 +1,5 @@
 id = "residual-windows"
-version = 5
+version = 6
 platform = "windows"
 required = ["file", "registration"]
 
@@ -32,6 +32,10 @@ com_classes_roots = ['SOFTWARE\\Classes', 'SOFTWARE\\Classes\\WOW6432Node']
 # 公共目录 / 骨架文件夹的归一化名。拿它们做反向包含匹配会把桌面、
 # 开始菜单根目录整棵当成某软件的残留。
 generic_folder_names = ["desktop", "documents", "downloads", "pictures", "videos", "music", "public", "users", "programs", "startup", "startmenu", "windows", "system", "system32", "temp", "tmp", "appdata", "programdata", "programfiles", "programfilesx86", "commonfiles", "common", "shared"]
+
+# 通用安装/更新程序文件名不能单独证明归属：EdgeUpdate、CCUpdate、
+# opera_autoupdate 等都包含 update.exe 子串。安装目录路径仍是确定证据。
+generic_executable_names = ["update.exe", "setup.exe", "install.exe", "installer.exe", "uninstall.exe", "uninstaller.exe", "unins000.exe", "unins001.exe"]
 
 # qingjian-team/qingjian c08ae57 的 Inno Setup 登记与数据目录约定。
 # 必须同时匹配登记 ID、显示名、发布者；别名不进入模糊扫描。
