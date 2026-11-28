@@ -188,6 +188,9 @@ func TestJunkPageExclusionsFailuresAndLocalization(t *testing.T) {
 		!tt.HasText("Active cache files held by running apps were automatically skipped") {
 		t.Fatalf("clean banner missing: %v", tt.Texts())
 	}
+	if !tt.HasText("Rebuildable caches are preselected; system logs, crash dumps, temp data and dev builds require manual confirmation") {
+		t.Fatalf("selection policy subtitle missing: %v", tt.Texts())
+	}
 	if err := tt.Click("Exclusions (1)"); err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +211,9 @@ func TestJunkPageExclusionsFailuresAndLocalization(t *testing.T) {
 	}
 	page.Language = appui.Chinese
 	tt.Frame()
+	if !tt.HasText("可重建缓存默认勾选；系统日志、崩溃转储、临时数据与开发产物需手动确认") {
+		t.Fatalf("translated selection policy subtitle missing: %v", tt.Texts())
+	}
 	if !tt.HasText("排除清单 (1)") || !tt.HasText("收起详情 ▴") ||
 		!tt.HasText("有 1 项因权限或异常未能清理") ||
 		!tt.HasText("清理完成，已释放 1 KB（共清理 12 个文件）") ||

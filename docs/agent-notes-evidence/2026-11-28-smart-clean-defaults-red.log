@@ -1,0 +1,20 @@
+--- FAIL: TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache (0.02s)
+    scan_providers_test.go:187: diagnostic target C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache2174241938\001\system\Logs: {Operation:{Kind:contents Registration: Reference: Name: Native: Identifier:} Disposal:permanent Rule:{snapshot:0xaf2ceb19350 origin:0xaf2ced85290 id:windows scope:C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache2174241938\001\system contributors:[] blocked: observation:{RuleID:windows RuleVersion:4 Schema:13 Sequence:1 Scope:C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache2174241938\001\system Variables:map[] Facts:map[] Detected:Confirmed ProviderKey: ProviderPolicy:<nil> VersionGuard:<nil>}} Path:C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache2174241938\001\system\Logs Label:{zh:Windows\Logs en:Windows\Logs} Category:Logs Recommended:true SizeHint:<nil> Owner:<nil>}, exists=true
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.038s
+FAIL
+--- FAIL: TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache (0.02s)
+    scan_providers_test.go:192: shader cache: {Operation:{Kind:contents Registration: Reference: Name: Native: Identifier:} Disposal:permanent Rule:{snapshot:0x3380df49e6f0 origin:0x3380df57f290 id:windows scope:C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache1517612715\001\local contributors:[] blocked: observation:{RuleID:windows RuleVersion:4 Schema:13 Sequence:1 Scope:C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache1517612715\001\local Variables:map[] Facts:map[] Detected:Confirmed ProviderKey: ProviderPolicy:<nil> VersionGuard:<nil>}} Path:C:\Users\ADMINI~1\AppData\Local\Temp\TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache1517612715\001\local\D3DSCache Label:{zh:D3D 着色器缓存 en:D3D shader cache} Category:Logs Recommended:true SizeHint:<nil> Owner:<nil>}, exists=true
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.035s
+FAIL
+--- FAIL: TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache (0.02s)
+    scan_providers_test.go:195: logs policy = "safe", want caution
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.038s
+FAIL
+--- FAIL: TestJunkPageExclusionsFailuresAndLocalization (0.10s)
+    junk_test.go:192: selection policy subtitle missing: [Smart Clean Rebuildable app, browser, package-manager and update-package caches are selected; temp data and dev builds require manual selection Exclusions (1) Cleanable Found 0 B ✓ Cleanup complete — freed 1 KB (12 files removed) Active cache files held by running apps were automatically skipped × Items not cleaned: 1 Show details ▾ Your system is clean Nothing cleanable was found. Scan again later to check. Selected for Cleaning 0 B (0 items) Recommended Select All Invert Clear All 0 items Clean Now]
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.127s
+FAIL

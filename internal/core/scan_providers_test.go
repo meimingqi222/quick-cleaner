@@ -154,3 +154,44 @@ func TestFilesystemProvidersPreserveMixedCachesAndWindowsPrivateState(t *testing
 		})
 	}
 }
+
+func TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache(t *testing.T) {
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	local := filepath.Join(root, "local")
+	roaming := filepath.Join(root, "roaming")
+	system := filepath.Join(root, "system")
+	for _, path := range []string{home, local, roaming, system} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	targets := RulePathTargets(snapshot, map[string]string{"home": home, "local": local, "roaming": roaming, "system": system}, "windows")
+	byPath := map[string]ScanTarget{}
+	for _, target := range targets {
+		byPath[target.Path] = target
+	}
+	for _, row := range []struct {
+		path     string
+		category CategoryID
+	}{
+		{filepath.Join(system, "Logs"), Logs},
+		{filepath.Join(local, "CrashDumps"), Logs},
+	} {
+		target, ok := byPath[row.path]
+		if !ok || target.Category != row.category || target.Recommended {
+			t.Fatalf("diagnostic target %s: %+v, exists=%v", row.path, target, ok)
+		}
+	}
+	shader, ok := byPath[filepath.Join(local, "D3DSCache")]
+	if !ok || shader.Category != UserCache || !shader.Recommended {
+		t.Fatalf("shader cache: %+v, exists=%v", shader, ok)
+	}
+	if got := Logs.Policy().Safety; got != "caution" {
+		t.Fatalf("logs policy = %q, want caution", got)
+	}
+}

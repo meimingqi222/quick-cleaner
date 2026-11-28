@@ -1634,3 +1634,13 @@ Note: `2026-11-05-disk-lens-system-volumes.md`
 - **禁止回退**：不能为了「空间诚实」把保护文件重新放进全盘大文件；不能在堆外过滤 top-N；不能把 `IsProtected`（含 worktree `Lstat`）放回大文件热路径；不能按 `/Volumes/` 前缀无条件忽略（会打掉外接盘索引）；不能从索引里砍掉整个 `/System` 或 `/private/var/vm` 来代替大文件过滤。
 - **测试**：`TestDiskWalkMirrorPruningAndDatalessCoverage`、`TestDiskWalkHelperVolumesAndMountsSkipped`、`TestLargestFilesSkipsProtectedWithoutStarvingTheList`、`TestLargestFilesHidesWhitelistSubtreeNotLocalSystemName`、`TestLargestFilesHidesMacPrefixSubtrees`、`TestMacSafetyPolicy`、`TestRebuildDiskLargestFilesOmitsProtected`，红绿证据见 Note。
 
+
+## P138 Windows 系统日志和崩溃转储是诊断证据，不能默认永久删除
+
+Note: `2026-11-28-smart-clean-default-diagnostics.md`
+
+- **症状**：`C:\Windows\Logs` 与 `%LOCALAPPDATA%\CrashDumps` 在智能清理推荐项里默认勾选，确认后被永久删除。
+- **根因**：Windows 规则把两类诊断证据标成 `recommended = true`；`D3DSCache` 又错归 Logs，掩盖了“缓存”和“诊断证据”的边界。
+- **防护**：`Windows\Logs` 与 `CrashDumps` 仍展示但 `recommended = false`；`Logs` 类别为 `caution`；`D3DSCache` 归 `UserCache` 并可默认勾选。
+- **禁止回退**：不能只改类别策略而保留逐 target 的 `recommended = true`（默认勾选单位是 target）；不能隐藏这些目标（用户仍可手动选择）；不能把崩溃转储、`.etl`/CBS/DISM 诊断现场当成可重建缓存；不能把着色器缓存重新归到日志类别。
+- **测试**：`TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache`、`TestJunkPageExclusionsFailuresAndLocalization`，红绿证据见 Note。

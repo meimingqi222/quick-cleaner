@@ -17,7 +17,7 @@ type junkCopy struct {
 func junkStrings(l Language) junkCopy {
 	if l == English {
 		return junkCopy{
-			headingSub: "Rebuildable app, browser, package-manager and update-package caches are selected; temp data and dev builds require manual selection",
+			headingSub: "Rebuildable caches are preselected; system logs, crash dumps, temp data and dev builds require manual confirmation",
 			found:      "Cleanable Found", exclusions: "Exclusions (%d)", exclusionsHint: "These paths are never touched by any cleanup",
 			exclusionsEmpty: "No exclusions yet. Click \"Exclude\" on an item below to add one", remove: "Remove",
 			loadingTitle: "Scanning system junk files…", loadingSub: "Safely checking system temp, caches, logs and Recycle Bin",
@@ -31,7 +31,7 @@ func junkStrings(l Language) junkCopy {
 		}
 	}
 	return junkCopy{
-		headingSub: "可重建的应用、浏览器、包管理与应用更新包缓存默认已勾选；临时数据与开发产物需手动勾选",
+		headingSub: "可重建缓存默认勾选；系统日志、崩溃转储、临时数据与开发产物需手动确认",
 		found:      "发现可清理内容", exclusions: "排除清单 (%d)", exclusionsHint: "这些路径不会被任何清理操作触碰",
 		exclusionsEmpty: "还没有排除项。在下方列表里点击条目的「排除」即可加入", remove: "移除",
 		loadingTitle: "正在全面扫描系统冗余垃圾", loadingSub: "安全检索系统临时缓存、应用日志与回收站，准备释放空间",
