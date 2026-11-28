@@ -268,11 +268,9 @@ func (s DeclutterPage) overview(c *ui.Context, a DeclutterPageActions) {
 				label = s.tr("scanBusy")
 			}
 			s.button(c, "scan", label, a.Scan, !s.busy()).Padding(12, 24).Background(primary).TextColor(card)
-			label = s.tr("eta")
 			if s.Scanned {
-				label = s.tr("savings") + " " + core.FmtSize(potential)
+				ui.Text(c, s.tr("savings")+" "+core.FmtSize(potential)).FontSize(12).TextColor(outline)
 			}
-			ui.Text(c, label).FontSize(12).TextColor(outline)
 		})
 	})
 	for _, pair := range [][2]DeclutterTab{{DeclutterDownloads, DeclutterLargeFiles}, {DeclutterDuplicates, DeclutterSimilarPhotos}} {
