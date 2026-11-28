@@ -22,6 +22,13 @@ metadata error keeps the row. For discovered applications this physical result
 replaces the source-label predicate. Registered applications retain their existing
 completion rule. Selected failures still retain the row for retry.
 
+In Go this lives in `internal/app/residuals.go` `requestResidualClean`: after
+the cleaner and the reviewed-candidate recheck, `FollowUpResidualClean`,
+`DiscoveredProgramFilesAbsent` and `AppGoneAfterResidualClean` decide whether
+`dropAppFromList` runs. The 2026-10-24 Go port copied those helpers but not this
+call site, so on Windows "Remove" left a cleaned portable app listed until
+2026-11-28.
+
 ## Alternatives considered
 
 Always hiding a row on cleaner success would hide partial removals. Rescanning all
@@ -38,5 +45,8 @@ changed. Missing discovery evidence fails closed instead of using a label fallba
 ## Verification
 
 - `src/core/apps.rs::discovered_cleanup_verifies_program_paths_without_source_labels`
+- `internal/app/uninstall_notice_test.go::TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone`
 
 Proved: a compatibility probe delegating to the old label-only predicate with no installation labels failed at "removed portable app must leave the list even without InstallDir labels"; output is in `docs/agent-notes-evidence/2026-10-07-discovered-cleanup-list-red.log`. Restoring filesystem verification passes the same focused test, recorded in `docs/agent-notes-evidence/2026-10-07-discovered-cleanup-list-green.log`. The final fixture also demonstrates deduplication losing the InstallDir label, partial artifact removal, empty ownership evidence and an existing directory.
+
+Go port, 2026-11-28 (TDD red): with the cleanup and recheck injected but no completion call site, `TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone` failed in `portable_program_files_absent` and `registered_install_dir_cleaned` with "row listed=true after residual clean, want gone=true" while the three keep-the-row controls passed; output is in `docs/agent-notes-evidence/2026-11-28-residual-clean-list-completion-red.log`. Wiring the completion check makes all five cases pass, recorded in `docs/agent-notes-evidence/2026-11-28-residual-clean-list-completion-green.log`.

@@ -28,6 +28,7 @@ coverage/
 /docs/*
 /docs/temp/
 !/docs/PITFALLS.md
+!/docs/PITFALLS-archive.md
 !/docs/CLI.md
 !/docs/ui-baselines/
 !/docs/agent-notes/

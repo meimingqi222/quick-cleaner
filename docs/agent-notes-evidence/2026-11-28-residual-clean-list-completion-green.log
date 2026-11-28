@@ -1,0 +1,11 @@
+=== RUN   TestSuccessfulUninstallDropsTheRowWithoutRescan
+--- PASS: TestSuccessfulUninstallDropsTheRowWithoutRescan (0.01s)
+=== RUN   TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone
+=== RUN   TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone/portable_program_files_absent
+=== RUN   TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone/portable_companion_still_present
+=== RUN   TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone/portable_selected_item_failed
+=== RUN   TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone/registered_install_dir_cleaned
+=== RUN   TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone/registered_only_cache_cleaned
+--- PASS: TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.700s

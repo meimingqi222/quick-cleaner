@@ -64,5 +64,13 @@ if [ -f "$VN" ] && [ -n "$staged" ]; then
         echo "$out" | grep -v "note(s) cite" | grep . >&2
     fi
 fi
+# PITFALLS 路由（不阻断）：只打印 Paths 覆盖了暂存文件的条目，提交前逐条核对。
+if [ -n "$staged" ]; then
+    out=$(run_py -X utf8 scripts/pitfalls-for-path.py --staged 2>/dev/null)
+    if [ -n "$out" ] && ! echo "$out" | grep -q "^0 pitfall(s)"; then
+        echo "== 以下 PITFALLS 条目覆盖本次暂存文件，提交前逐条核对 ==" >&2
+        echo "$out" | grep -v "pitfall(s) cover" >&2
+    fi
+fi
 run_py -X utf8 scripts/check-pitfall-notes.py || exit 1
 exit 0

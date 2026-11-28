@@ -1,0 +1,13 @@
+2026/11/28 20:53:26 残留复核：关闭面板
+2026/11/28 20:53:26 残留复核：关闭面板
+2026/11/28 20:53:26 残留复核：关闭面板
+2026/11/28 20:53:26 残留复核：关闭面板
+2026/11/28 20:53:26 残留复核：关闭面板
+--- FAIL: TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone (0.01s)
+    --- FAIL: TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone/portable_program_files_absent (0.00s)
+        uninstall_notice_test.go:315: row listed=true after residual clean, want gone=true
+    --- FAIL: TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone/registered_install_dir_cleaned (0.00s)
+        uninstall_notice_test.go:315: row listed=true after residual clean, want gone=true
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	1.146s
+FAIL
