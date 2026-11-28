@@ -41,7 +41,7 @@ func scanOrphans(context.Context) (*core.ResidualScanResult, error) {
 	return nil, fmt.Errorf("orphan residual inventory is implemented for macOS only")
 }
 func orphanAbsent(context.Context, []core.ResidualItem) bool { return false }
-func newDiskOwner(context.Context) (diskOwner, error)        { return nil, nil }
+func newDiskOwner(ctx context.Context) (diskOwner, error)    { return core.NewWindowsDiskIndex(ctx) }
 func scanNativeVolume(ctx context.Context, v core.VolumeID) (*core.ScanResult, error) {
 	// The directory ranking is only the CLI top-N list. Junk, disk and search
 	// do not read it, matching the Rust GUI scans that pass top_n 0.
