@@ -2,9 +2,9 @@
 
 反复踩过、根因不直观、以后很容易改回去的坑。
 
-**提交前必须过一遍。** 见仓库根目录 [`AGENTS.md`](../AGENTS.md) 的「Commit 前必做」。新发现的同类回归补在这里，不要只写在 commit message 里。
+**不要整份读。** 提交前用 `python scripts/pitfalls-for-path.py --staged` 列出 `Paths:` 覆盖本次改动的条目，逐条核对；新增门槛与写法见仓库根目录 [`AGENTS.md`](../AGENTS.md) 的「Commit 前必做」。
 
-每条都写：症状、根因、防护（代码 + 测试）、改相关代码时绝对不能做什么。
+每条都有 `Note:`（决策与测试所在的 note）和 `Paths:`（守卫所在的文件、目录或 glob），两者由 `scripts/check-pitfall-notes.py` 校验。守卫代码已不存在的条目移到 [`PITFALLS-archive.md`](PITFALLS-archive.md)，编号不复用。
 
 较早的条目写于 Rust 参照树时期（该树已于 2026-11-01 删除）。其中的 `.rs` 路径和 Rust 测试名是历史记录；约束本身仍然适用于对应的 Go 代码。
 
@@ -13,6 +13,7 @@
 ## P1 未加引号的 UninstallString 不能把目录当成 exe
 
 Note: `2026-10-05-unquoted-uninstall-strings.md`
+Paths: `internal/core/apps.go`
 
 - **症状**：点卸载，官方卸载窗口弹不出来。日志类似：
   ```text
@@ -39,6 +40,7 @@ Note: `2026-10-05-unquoted-uninstall-strings.md`
 ## P2 隐形占位块必须和真卡片有一样的内边距与边框
 
 Note: `2026-10-28-status-card-placeholder.md`
+Paths: `internal/ui/status_page_cards.go`
 
 - **症状**：状态监控页 4×2 的卡片网格，**下排的卡片比上排明显宽**（真机
   实测上排四张各 235px、下排两张各 255px），两排边缘对不齐，像布局坏了。
@@ -67,6 +69,7 @@ Note: `2026-10-28-status-card-placeholder.md`
 ## P3 卡片徽章不能靠「文字自己会缩」
 
 Note: `2026-10-05-os-version-badge-width.md`
+Paths: `internal/core/status.go`, `internal/ui/status_page_cards.go`
 
 - **症状**：健康概览卡片右上角的系统版本徽章画到了卡片**外面**，压在旁边
   那张卡的位置上。Windows 上必现，macOS 上不明显。
@@ -94,6 +97,7 @@ Note: `2026-10-05-os-version-badge-width.md`
 ## P4 WMI 方法入参的 `uint32` 在 VARIANT 里是 `VT_I4`
 
 Note: `2026-10-05-wmi-uint32-variant-type.md`
+Paths: `internal/platform/wmi_windows.go`
 
 - **症状**：调 WMI 方法（联想传感器的
   `LENOVO_OTHER_METHOD.GetFeatureValue(IDs)`）**每一次**都返回
@@ -128,6 +132,7 @@ Note: `2026-10-05-wmi-uint32-variant-type.md`
 ## P5 Windows 目录也有只读位，`RemoveDirectory` 对只读目录直接 access denied
 
 Note: `2026-10-05-readonly-directory-deletion.md`
+Paths: `internal/core/cleaner_files.go`
 
 - **症状**：`go/pkg/mod` 清理失败清单里一长串
   `拒绝访问 (os error 5)`，路径全是**目录**（`…@v1.2.3`、`.github`、
@@ -153,6 +158,7 @@ Note: `2026-10-05-readonly-directory-deletion.md`
 ## P6 应用写在日志目录上的 Deny Delete ACL，提权后要先拆再删
 
 Note: `2026-10-05-deny-delete-acl-override.md`
+Paths: `internal/core/cleaner_files.go`, `internal/platform/fileops_windows.go`
 
 - **症状**：WorkBuddy 进程早已退出（`Get-Process` 查不到），但
   `~/.workbuddy/logs/2026-09-06` 仍删不掉。`Get-Acl` 能看到：
@@ -198,6 +204,7 @@ Note: `2026-10-05-deny-delete-acl-override.md`
 ## P7 PendingFileRenameOperations 里的路径重启前谁都删不掉
 
 Note: `2026-10-05-pending-reboot-delete-paths.md`
+Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`
 
 - **症状**：卸载后残留目录（百度网盘
   `AppData\Roaming\baidu\BaiduNetdisk\YunShellExtV164.dll.<时间戳>`）反复
@@ -224,6 +231,7 @@ Note: `2026-10-05-pending-reboot-delete-paths.md`
 ## P8 见过卸载进程再没了，15s fail-fast 会误杀慢 UAC
 
 Note: `2026-10-05-uninstall-orphan-wait-windows.md`
+Paths: `internal/core/apps_uninstall_registered.go`
 
 - **症状**：Inno/NSIS 卸载，UAC 还在等用户点是，界面已经报卸载失败。用户读提示
   或离开座位超过十几秒必现。`--no-elevate` 或用户范围再提权时更容易碰到。
@@ -252,6 +260,7 @@ Note: `2026-10-05-uninstall-orphan-wait-windows.md`
 ## P9 自动更新：macOS 回退不能跨架构，helper 必须离开父进程
 
 Note: `2026-10-05-updater-arch-fallback-and-detach.md`
+Paths: `internal/core/updater.go`, `internal/ui/update_controller.go`, `.github/workflows/release.yml`
 
 - **症状**：Intel Mac 在没有 universal zip 时可能装上 aarch64 包，重启打不开。
   或用户点安装后应用退出，新版本没换上，只剩 `QuickCleaner.app.old`。
@@ -281,6 +290,7 @@ Note: `2026-10-05-updater-arch-fallback-and-detach.md`
 ## P14 未登记应用：快捷方式证明能启动，不证明拥有父目录或能卸载
 
 Note: `2026-10-04-unregistered-windows-apps.md`
+Paths: `internal/core/apps_discovery.go`, `internal/core/discovered_residual_portable.go`, `internal/core/source_adapter.go`
 
 - **症状**：Hermes 源码安装没有 ARP 卸载登记，应用列表找不到它。直接把快捷方式目标的父目录作为安装目录，会误删下载或共享工具目录。
 - **防护**：未登记应用保存精确 exe 与快捷方式证据；普通 portable 默认只移除这些文件。同名数据和注册表不默认勾选。官方卸载必须匹配内容与布局适配器，执行前复核，用程序树外运行时调用官方保留数据模式。
@@ -292,6 +302,7 @@ Note: `2026-10-04-unregistered-windows-apps.md`
 ## P15 Windows 陈旧 SQLite 的原始占用探测不能回调活库安全判定
 
 Note: `2026-10-04-windows-sqlite-probe-recursion.md`、`2026-10-05-live-database-crash-leftover-channel.md`
+Paths: `internal/core/database_guard.go`, `internal/platform/inuse_windows.go`
 
 - **症状**：陈旧 SQLite 删除测试栈溢出；增大线程栈也无效。
 - **根因**：`is_live_database → looks_like_crash_leftover → is_open → spot_check_without_handle_probe → is_live_database` 递归。
@@ -304,6 +315,7 @@ Note: `2026-10-04-windows-sqlite-probe-recursion.md`、`2026-10-05-live-database
 ## P16 Hermes 外置依赖与半卸载：最后才能删除安装记录
 
 Note: `2026-10-04-hermes-split-install-uninstall.md`
+Paths: `internal/core/source_install_flow.go`, `internal/core/source_install.go`, `rules/hermes.toml`
 
 - **症状**：官方 lite 卸载退出 0，启动器或源码已删，但外置 venv、工具与 Gateway 登记还在；应用又从列表消失，无法重试。
 - **根因**：依赖位于 `installs/<源码规范路径 SHA256 前16位>` 和 `tools`，不是源码子目录。官方模块可能吞掉错误，删除模块自身不证明卸载完成。
@@ -316,6 +328,7 @@ Note: `2026-10-04-hermes-split-install-uninstall.md`
 ## P17 Windows 降权启动：登记长命令超过原生接口限制
 
 Note: `2026-10-05-windows-desktop-user-long-command.md`
+Paths: `internal/platform/app_process.go`, `internal/platform/app_process_windows.go`
 
 - **症状**：Hermes 卸载动画结束，启动器已删，程序依赖和恢复记录仍在；降权启动报参数错误 `-2147024809`。
 - **根因**：`CreateProcessWithTokenW` 命令行最多 1024 个 UTF-16 单元，普通 `Command` 成功不能证明降权调用成功。后续登记清理脚本比官方 Python 调用长。
@@ -325,32 +338,33 @@ Note: `2026-10-05-windows-desktop-user-long-command.md`
 
 ---
 
-## P18 规则远程缓存水位（已退休）
-
-Note: `2026-10-05-bundled-runtime-rules.md`
-
-用户取消远程规则下发；客户端不再加载规则下载缓存，旧水位算法及回归仅留历史归档。不能恢复下载入口或将静态清单迁移误称为通用规则重构全部完成。
-
 ## P19 相同路径去重必须合并全部约束
 
 Note: `2026-10-05-duplicate-rule-constraints.md`
+Paths: `internal/core/cleaner_targets.go`, `internal/core/plan_rule.go`, `internal/core/scan_providers.go`
 
 - **根因**：只取第一条会丢保留项或隐藏处置冲突；UI 合并不能保护 core 的其他调用者。
 - **防护**：先在 core 合并，再执行；推荐取交集，保留项和归属证据取并集。处置、身份或快照冲突阻止目标，不能按加载顺序决定。Unix 仍用 dev/ino 复核，不加 mtime/len 相等约束。
 - **测试**：`duplicate_scan_policies_cannot_silently_select_a_deletion_method`、`core_duplicate_merge_preserves_every_rule_in_both_orders`。
 - **动态来源**：提供者必须显式提交类型化范围/资源参数和具名配置策略，不得恢复类别或 URI 操作推断。策略观察冻结，缺失和处置冲突阻止。Note: `2026-10-05-runtime-provider-policies.md`。
 
+---
+
 ## P20 已尝试生态命令后，超时不能回退裸删
 
 Note: `2026-10-05-owner-command-timeout.md`
+Paths: `internal/core/owner.go`, `internal/core/plan_flow.go`
 
 - **根因**：Go/pnpm 变更命令的 `?` 将超时传成 None，cleaner 把它当成 owner 不适用，继续删未知状态的 store。
 - **防护**：None 只用于执行前缺工具或范围失配；已尝试清理必须返回 Some(false) 阻止回退。完成按原生资源状态核验，读失败不能当不存在。
 - **测试**：`attempted_owner_timeout_never_grants_filesystem_fallback`、`owner_completion_checks_resource_state_after_zero_exit`、`remove_verifies_exact_reference_and_rejects_unknown_inventory`。
 
+---
+
 ## P21 外置运行环境与恢复记录不能作为同一步树删除
 
 Note: `2026-10-05-install-record-last.md`、`2026-10-05-capability-plan-lifecycles.md`
+Paths: `internal/core/source_install_flow.go`, `internal/core/plan_flow.go`
 
 稳定期不能把刻意留到最后的恢复记录要求为已消失。精确豁免与最终完整核验的决策及真实扫描库存红跑绑定见 Note: `2026-10-05-settle-window-inside-lifecycle.md`。
 
@@ -364,6 +378,7 @@ Note: `2026-10-05-install-record-last.md`、`2026-10-05-capability-plan-lifecycl
 ## P22 Worktree 不能整删容器，登记只能精确清理
 
 Note: `2026-10-05-exact-worktree-registration.md`、`2026-10-05-protected-worktree-discovery.md`
+Paths: `internal/core/worktrees.go`, `internal/core/rule_directories.go`, `internal/core/safety.go`
 
 - **发现与删除一致**：会话资源被 core safety 保护时，开发分类生成也必须调用同一安全判定排除；不能为了让目标“能清”放宽保护或表级不变量。隔离测试 `owned_agent_session_worktrees_are_filtered_by_core_safety` 验证先可发现、出现归属证据后排除，并保留 checkout 和 Git admin；原有 `every_target_has_cleanable_contents` 继续约束整表。
 
@@ -379,6 +394,7 @@ Note: `2026-10-05-exact-worktree-registration.md`、`2026-10-05-protected-worktr
 ## P23 后台 Git 弹控制台，拒删原因不能藏在长路径后
 
 Note: `2026-10-05-hidden-background-worktree-reasons.md`
+Paths: `internal/platform/process_tree_windows.go`, `internal/core/worktrees.go`, `internal/app/junk.go`
 
 - **症状**：Windows 清理每个 worktree 时弹黑窗口；含未提交源码的 5 个 worktree 显示“仍有残留”，长路径把真正原因挤出可见范围。
 - **根因**：通用超时命令入口没有 `CREATE_NO_WINDOW`；worktree 检查只返回 bool，脏文件、锁定和未知登记全部变成“占用状态未知”；原因排在完整路径后。
@@ -391,6 +407,7 @@ Note: `2026-10-05-hidden-background-worktree-reasons.md`
 ## P24 已合并的 worktree 仍可能被应用会话引用
 
 Note: `2026-10-05-managed-worktree-reference-retirement.md`
+Paths: `internal/core/safety.go`, `internal/core/worktrees.go`
 
 - **症状**：14 个干净 Maka worktree 清理后，Host 启动报 `Live subagent worktree is unavailable`，模型连接刷新失败。
 - **根因**：Git 干净和分支已合并不代表应用工作区绑定已退休。Maka 启动从会话元数据恢复不可变 `subagentWorkspace`；只删目录与 Git 登记会留下活引用。
@@ -398,9 +415,12 @@ Note: `2026-10-05-managed-worktree-reference-retirement.md`
 - **禁止回退**：不能把“已合并”“执行结束”或“已归档”当成解绑；不能直接改运行中的 SQLite 字段；不能只检查命令退出码；原生失败或超时不得回退裸删；不能写死 `copilot-api` 或用户目录作为归属判据。
 - **测试**：`managed_clean_checkout_cannot_be_deleted_without_reference_retirement`（干净 Git、迁移 workspace、单文件和 `.git` 消失仍受保护）；原有精确登记和脏目录测试继续有效。
 
+---
+
 ## P25 安装产物同秒同长度替换能绕过 Windows 弱身份
 
 Note: `2026-10-05-installation-stable-object-identity.md`、`2026-10-05-frozen-official-uninstall-command.md`、`2026-10-05-frozen-scan-plan-references.md`
+Paths: `internal/core/plan_installation.go`, `internal/core/identity_windows.go`, `internal/platform/object_identity_windows.go`, `internal/core/source_install_flow.go`
 
 - **根因**：通用 TargetIdentity 在 Windows 只比较秒级 mtime 与长度；旧文件改名后，同长度的新文件可在同一秒通过复核。执行时重建产物列表还可能扩大扫描授权。
 - **防护**：安装实例冻结产物范围及确认缺失状态；现状只能收缩范围，不能增加新目标。Windows 安装产物额外核验卷序列号与文件 ID，读取失败或链接/reparse 祖先不能确认身份。Unix 保持 dev/ino。通用 TargetIdentity 其他 Windows 调用点仍须后续迁移，不能称全部身份防护已完成。
@@ -414,40 +434,48 @@ Note: `2026-10-05-installation-stable-object-identity.md`、`2026-10-05-frozen-o
 
 ## 旧编号迁移区（原 AGENTS.md 摘要表，内容为一行版，待按需要补全症状/防护/测试）
 
+---
+
 ## P26 File Provider 的 `SF_DATALESS` 目录 `stat` 正常但 `readdir` 永久卡死
 
 Note: `2026-10-28-macos-index-incomplete-coverage.md`
+Paths: `internal/platform/disk_walk_darwin.go`, `internal/platform/disk_walk_policy.go`, `internal/platform/disk_walk.go`
 
 要靠 `getattrlistbulk` 的 `ATTR_CMN_FLAGS` 识别跳过，不能按路径名猜。
+
+---
 
 ## P27 索引不含被跳过的子树
 
 Note: `2026-10-28-macos-index-incomplete-coverage.md`
+Paths: `internal/core/disk_tree.go`, `internal/core/disk_index_macos.go`, `internal/core/disk_index_cache_coverage.go`
 
 dataless / hang 集的缺项不能当成文件不存在——别把 SizeTree 的缺项当成文件不存在。
+
+---
 
 ## P28 Unix 身份复核只认 dev+ino
 
 Note: `2026-10-05-windows-stable-identity.md`
+Paths: `internal/core/identity.go`
 
 别把 mtime/len 加回去（会永久拒删活跃文件）。与 P19 的「Unix 仍用 dev/ino 复核」同一条约束。
+
+---
 
 ## P29 `lsof +D` 复检目录批用独立的长超时
 
 Note: `2026-10-28-lsof-directory-timeout.md`
+Paths: `internal/platform/inuse_darwin.go`
 
 不能和文件批共用 3 秒超时。
 
-## P30 GPUI 死锁补丁与 `runtime_shaders` 不能删
-
-Note: `2026-10-15-shared-gpui-kit.md`
-
-补丁现由兄弟仓库 `../gpui-app-kit/vendor/gpui` 单点维护，两个应用的根 Cargo manifest 必须 patch 到同一来源。
-不能只在依赖库 manifest 中声明 patch，也不能退回没有激活死锁修复的 registry 版本。`runtime_shaders` 免 Metal Toolchain，仍须保留。
+---
 
 ## P31 孤儿残留（已卸载软件）只认 Bundle ID 名
 
 Note: `2026-10-05-orphan-residual-bundle-id-rule.md`
+Paths: `internal/app/residuals.go`
 
 家族判据和「测不出」都不能放宽。Spotlight 不包含所有内嵌应用或开发浏览器，
 扫描和清理前都要补查系统登记的真实包身份；旧登记路径不存在不是确定证据。
@@ -455,37 +483,51 @@ Note: `2026-10-05-orphan-residual-bundle-id-rule.md`
 精确应用身份可以确定，但容器、应用组和用户数据仍需手动确认；共享 SDK 名称不能
 被断言为已卸载应用。回归与逐条证据见同一 Note。
 
+---
+
 ## P32 应用缓存靠内容签名认
 
 Note: `2026-10-05-app-cache-content-signatures.md`
+Paths: `internal/core/chromium.go`, `internal/core/scan_providers.go`, `rules/chromium.toml`
 
 应用名只决定归类；Profile 本体、旧版本当前版、空目录都有硬规矩。
+
+---
 
 ## P33 活库闸门要留「崩溃残留」可证伪通道
 
 Note: `2026-10-05-live-database-crash-leftover-channel.md`
+Paths: `internal/core/database_guard.go`
 
 伴随文件存在 ≠ 有活连接。
+
+---
 
 ## P34 首次窗口绘制前不能同步生成清理目标
 
 Note: `2026-10-28-first-frame-scan-boundary.md`
+Paths: `internal/app/root.go`
 
 窗口级回调不能调用需要当前视图的 `request_animation_frame()`。
 
+---
 
 ## P35 Windows Temp 的 contents 不能按树删除范围复核
 
 Note: `2026-10-05-protected-temp-contents-scope.md`
+Paths: `internal/core/safety.go`, `internal/core/rule_paths.go`, `internal/core/rule_bundle.go`
 
 - **根因**：目录本身受保护被误作内容范围禁止；旧提供者能列出 Temp，但计划/cleaner 拒绝，规则迁移还会丢失目标。
 - **防护**：扫描、计划与内容删除复用 core safety 的 is_contents_protected。Windows Temp 根保留、子项继续逐个防护；树删除、系统子树、驱动器根、白名单和会话保护仍拒绝。不得用虚拟子路径探测或跳过 safety 替代范围判定。
 - **根归属**：user_temp 仅来自可信前台用户；未知就跳过，不能回退进程账户。点目标仅支持 user_temp contents 无变量，其他骨架根与盘符逃逸拒绝。
 - **测试**：`contents_scope_preserves_self_banned_roots_and_keeps_subtree_protection`、`contents_scope_still_protects_whitelist_and_managed_worktrees`、`system_rules_keep_temp_scope_and_unknown_user_root_never_falls_back`。
 
+---
+
 ## P36 规则 TOML 里被注释吞掉的表头会报成无关表的重复键
 
 Note: `2026-10-05-declarative-path-templates.md`
+Paths: `rules/fixtures/manifest-layout-extra.toml`
 
 - **症状**：改完 `rules/*.toml` 后 build script 直接 panic，报的是完全没动过的表，例如
   `parse rule TOML: duplicate key 'path' in table 'catalogs.vscode_family'`；照这个位置去找，代码里根本没有重复键。
@@ -495,9 +537,12 @@ Note: `2026-10-05-declarative-path-templates.md`
   整包校验会把这类错误变成显式失败。模板与选择器边界另有回归覆盖：`path_templates_stay_declarative_and_bounded`。
 - **禁止回退**：不要为了让 check 通过去改无关表；不要放宽 `directories` / `version_layouts` 校验。
 
+---
+
 ## P37 残留清理删每个条目前必须复核扫描期身份
 
 Note: `2026-10-05-windows-residual-identity-gate.md`
+Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/core/apps_residual_clean_macos.go`, `internal/core/plan.go`
 
 - **症状**：残留清理里，扫描后被换掉的目标（同名不同物）被当成原残留删掉。用户看到的是「清理完成」，实际把窗口期内活应用重建的配置/登录态送进了回收站。
 - **根因**：macOS `clean_residuals` 在 `dispose` 前有 `item.identity.recheck(path)` 闸门，Windows `clean_residuals` 从 pending-reboot 检查直接走到 `dispose`。两边都「看起来完整」，编译和测试都过，不对称因此长期没暴露。批次级 `validate_discovered_residual_clean` 只在清理前整批跑一次、且是 Windows 发现式专属，替代不了逐项、删除前的复核。
@@ -505,9 +550,12 @@ Note: `2026-10-05-windows-residual-identity-gate.md`
 - **测试**：`residual_cleanup_rejects_path_replaced_after_scan`（Windows 与 macOS 各一份）。红跑证据 `docs/agent-notes-evidence/2026-10-05-windows-residual-identity-red.log`（撤闸门 → 失败），恢复后 `...-green.log`。
 - **禁止回退**：不要为了「能删掉」去掉身份复核或改成只在文件缺失时跳过；不要把批次级快照检查当作逐项复核的替代。
 
+---
+
 ## P38 开发资产的清单只能来自生态自己，按目录列出来的条目只能展示
 
 Note: `2026-10-06-dev-asset-inventory-authority.md`
+Paths: `internal/core/dev_env_remove.go`, `internal/core/dev_env_inventory.go`, `internal/core/dev_env_discovery.go`
 
 - **症状**：开发环境页把 `node_modules` 的每个直接子目录都列成一个「用户装的全局包」。
   本机实测 bun 的清单声明 3 个全局包，目录里躺着 132 个目录——另外 129 个是那 3 个的
@@ -546,9 +594,12 @@ Note: `2026-10-06-dev-asset-inventory-authority.md`
   `pyvenv.cfg` 登记」与「按目录猜安装」混为一谈——前者是读生态的账本，后者才是
   这条禁止的。
 
+---
+
 ## P39 目录 mtime 不是「最后使用时间」，atime 未经证实
 
 Note: `2026-10-06-dev-asset-inventory-authority.md`
+Paths: `internal/core/dev_env.go`, `internal/core/dev_env_discovery.go`, `internal/ui/dev_env_page_i18n.go`
 
 - **症状**：一个天天在用的 conda 环境，界面显示「3 个月前」；用户据此认为它闲置并
   删掉。反过来，一个装完就没碰过的环境因为刚装过依赖而显示「今天」。既有的
@@ -568,9 +619,12 @@ Note: `2026-10-06-dev-asset-inventory-authority.md`
 - **禁止回退**：不要用 `atime` 判定闲置；不要把目录 mtime 写成「最后使用」；不要给
   `minimum_age` 之类的阈值配上自动勾选；不要删掉 `TimestampSource` 只留一个裸时间戳。
 
+---
+
 ## P40 Windows 工具链命令要先做 PATHEXT 解析，`Command::new("npm")` 找不到 `.cmd` 垫片
 
 Note: `2026-10-06-windows-tool-shim-launch.md`
+Paths: `internal/platform/command_windows.go`, `internal/core/proc.go`
 
 - **症状**：`npm` 明明在 PATH 上，开发环境页的 npm 通道却是空的；`uv`、`node` 这类有真
   `.exe` 的命令一切正常，所以看起来像「有些生态认得出来、有些认不出」。同一个缺陷让
@@ -597,9 +651,12 @@ Note: `2026-10-06-windows-tool-shim-launch.md`
   放行；新增工具链生态时必须走 `run_tool_with_timeout`（传 runner 时直接用函数本身，
   不要包一层闭包——本轮就出现过探针包了旧 runner 从而看到假象）。
 
+---
+
 ## P41 Python 有两个包目录，界面必须分开报，数量才对得上 `pip list`
 
 Note: `2026-10-07-python-two-package-directories.md`
+Paths: `internal/core/dev_env_python.go`
 
 - **症状**：开发环境页的 Python 那组显示「1 个包」，同一台机器上 `pip list` 报 145 个；
   用户看到的是「明明装了东西，界面说没有」。
@@ -627,9 +684,12 @@ Note: `2026-10-07-python-two-package-directories.md`
   `2026-10-07-pip-package-and-venv-removal.md`）。不要让安装级行或「整目录删除
   site-packages」回来。
 
+---
+
 ## P42 开发环境的体积测算每个文件要两次元数据调用，别把它改回单线程
 
 Note: `2026-10-07-dev-asset-measurement-parallelism.md`
+Paths: `internal/core/dev_env_storage.go`, `internal/platform/dev_env_storage_windows.go`
 
 - **症状**：开发环境页一次扫描要十几秒到半分钟，界面只有一个转圈，用户以为卡死。
 - **根因**：唯一走遍每个文件的一步是体积测算，而它每个文件至少两次元数据级系统
@@ -648,18 +708,24 @@ Note: `2026-10-07-dev-asset-measurement-parallelism.md`
   的 store 与安装之间都是硬链接，近似值会系统性高估可释放量）。改动前后都跑一次
   `live_probe_lists_the_assets_on_this_machine` 的计时输出对比。
 
+---
+
 ## P43 Windows 非空目录不能触发整树 ACL 恢复与重复删除
 
 Note: `2026-10-07-windows-delete-retry-stall.md`
+Paths: `internal/core/cleaner_files.go`, `internal/platform/fileops_windows.go`, `internal/core/cleaner_targets.go`
 
 - **症状**：永久删除接近完成后长时间停顿，已有占用失败；停止后还会重扫剩余目标。
 - **根因**：锁住叶子使祖先目录非空，每层无条件修复整树 ACL 并重试子树，失败与遍历次数随深度倍增；权限工具无超时。
 - **防护**：叶子与目录出口仅在 AccessDenied 时修复当前节点或未受保护的父节点，工具等待有界；取消后不再启动剩余目标称重。决策与测试绑定见 Note。
 - **禁止回退**：不能以 error 145/32 触发权限恢复，不能恢复递归 `/r`、`/t`、继承授权或祖先重试整棵失败子树，不能以脱离后台线程冒充中止 ACL 修改。
 
+---
+
 ## P44 未登记应用清理后的列表完成判定不能只认残留来源标签
 
 Note: `2026-10-07-discovered-cleanup-list-completion.md`
+Paths: `internal/app/residuals.go`, `internal/app/apps.go`, `internal/core/apps_residuals.go`
 
 - **症状**：Magpie 文件清理记录没有失败，程序文件与快捷方式确实消失，软件列表仍显示旧条目。Go 移植（2026-10-24）漏了残留清理后的完成判定调用点，Windows 右键「移除」后同样留着旧行，直到 2026-11-28 补回。
 - **根因**：旧列表完成判定只认 `InstallDir` / `UninstallEntry` 标签；范围去重或重新扫描缺失文件后，标签不能代表原先发现的程序是否仍在。Go 版把 `DiscoveredProgramFilesAbsent` 等函数抄了过来，`requestResidualClean` 却没有调用。
@@ -667,9 +733,12 @@ Note: `2026-10-07-discovered-cleanup-list-completion.md`
 - **测试**：`TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone`（三个反例：伴随文件仍在、所选项删失败、只清缓存）；红绿证据见 Note。
 - **禁止回退**：不能把清理返回成功直接当成应用消失，不能凭残留来源标签替代程序路径核验，不能扩大到 exe 的父目录树删除，不能放宽身份或路径保护；不能把这三个函数当死代码删掉。
 
+---
+
 ## P45 venv 整树删除必须逐节点保护并绑定扫描期目录身份
 
 Note: `2026-10-07-pip-package-and-venv-removal.md`
+Paths: `internal/core/dev_env_remove.go`, `internal/core/cleaner_files.go`
 
 - **症状**：父目录不受保护，但白名单子目录被删；根 Junction 的目标文件被删；同名 cfg 的重建环境被旧扫描结果删掉。
 - **根因**：局部递归只检查根保护，read_dir 穿透根重定向，cfg 存在不能证明对象没被替换。
@@ -677,9 +746,12 @@ Note: `2026-10-07-pip-package-and-venv-removal.md`
 - **测试**：review_venv_preserves_protected_children、review_venv_replaced_after_scan_is_refused、review_venv_junction_root_and_ancestor_are_refused，红绿证据见 Note。
 - **禁止回退**：不能写第二条不查 safety 的递归删除，不能用 cfg/mtime 代替稳定对象身份，不能先 canonicalize 待删链接再授权目标树。
 
+---
+
 ## P46 命令超时必须终止进程树，输出管道也受同一截止时间约束
 
 Note: `2026-10-07-command-process-tree-deadline.md`
+Paths: `internal/platform/command.go`, `internal/platform/process_tree_windows.go`, `internal/platform/process_tree_posix.go`
 
 - **症状**：cmd 被杀后真实工具仍继续卸载；读取线程 join 等后代管道，超时实际无限等待。
 - **根因**：仅 kill 直接子进程，父退出后无期限 read_to_end。
@@ -687,36 +759,48 @@ Note: `2026-10-07-command-process-tree-deadline.md`
 - **测试**：review_timeout_kills_shim_descendants_and_closes_pipes、review_exited_parent_does_not_bypass_the_pipe_deadline，含实际后代启动与延迟写入回执。
 - **禁止回退**：不能退回只杀 cmd、普通启动后再挂 Job、无限 join 或脱离修改线程冒充取消。
 
+---
+
 ## P47 日期记录不能拿 CI 所在时区的今天判断未来
 
 Note: `2026-10-07-note-date-timezone.md`
+Paths: `tools/regression-notes/tests/test_date_timezone.py`, `tools/regression-notes/verify-notes.py`
 
 - **症状**：台北当天写的 note，本地验证通过，UTC runner 报 filename date cannot be in the future。
 - **根因**：文件名和 Archived 只有日期，没有时区；runner 的 date.today() 比作者落后一天。
 - **防护**：两个未来日期检查共用 UTC+14 的当前民用日期；日期无效、归档早于记录和全球仍未到达的日期继续拒绝。回归测试冻结 UTC 时间覆盖这些边界。
 - **禁止回退**：不能改回本地 date.today()，不能无条件允许明天、删掉未来检查，或把合法 note 改成昨天来绕过 CI。
 
+---
+
 ## P48 Windows Deny Delete 也可能阻断目录枚举
 
 Note: `2026-10-07-deny-acl-directory-enumeration.md`
+Paths: `internal/core/cleaner_files.go`, `internal/platform/fileops_windows.go`
 
 - **症状**：直接拆 ACL 能删目录，但 cleaner 清理仍失败，子文件完整保留。
 - **根因**：目录 metadata 成功而 read_dir 返回 error 5，原枚举失败出口先于删除阶段的 ACL 恢复。
 - **防护**：安全与链接检查后，枚举只在 AccessDenied 时修复当前节点并重试一次；其他错误不改权限，失败继续拒绝。非提权回归以自有夹具锁定枚举分支，提权 CI 锁端到端删除。
 - **禁止回退**：不能把枚举失败当空目录，不能恢复整树 ACL 或祖先重扫，不能跳过子项保护，也不能靠忽略提权测试维持 CI 绿。
 
+---
+
 ## P49 输入法安装目录与显示名不能代替官方卸载和数据身份
 
 Note: `2026-10-09-qingjian-input-method-uninstall.md`
+Paths: `internal/platform/apps_inventory_macos.go`, `internal/core/apps_script_uninstall.go`, `rules/residual-macos.toml`, `rules/residual-windows.toml`
 
 - **症状**：青简在 macOS 软件列表缺失；Windows 官方卸载后 Qingjian 数据与日志不出现在残留列表。
 - **根因**：输入法住在两处 Input Methods；官方卸载是脚本。Windows 显示名「青简」与英文数据目录不同，且触发短名称限制。
 - **防护**：发现与安装存活复核都包含输入法根；官方脚本仅限已审查摘要和明确身份/位置，校验两份安装、冻结脚本字节、保留用户 HOME、不传 purge，并复核本体消失。Windows 别名需完整卸载登记身份，数据不默认勾选。
 - **禁止回退**：不能仅凭 uninstall.sh 文件名执行；不能失败后退回删本体；不能降低全局短名称门槛或把安装目录名当数据归属。提权不能使用 root HOME，退出 0 不能代替卸载完成。
 
+---
+
 ## P50 内部 GUI 卸载不能当成删本体，官方卸载的数据删除先于残留选择
 
 Note: `2026-10-09-reviewed-script-uninstall.md`
+Paths: `internal/core/apps_uninstall_policy.go`, `internal/core/apps_script_uninstall.go`, `rules/residual-macos.toml`, `rules/residual-windows.toml`
 
 - **症状**：水杉设置应用或输入法本体被单独删除，系统输入源留下，或设置应用再次安装输入法；Windows 数据在残留确认前已被官方卸载器删除。
 - **根因**：内部 GUI 动作不是外部命令；程序退出、本体删除和卸载全部关联产物并不等价。残留勾选只控制我们自己的清理。
@@ -724,53 +808,57 @@ Note: `2026-10-09-reviewed-script-uninstall.md`
 - **身份模型**：macOS 枚举的普通 bundle 使用 `Hkcu`，不能误当成 `Unregistered`。回归必须先断言真实解析身份命中引导；只断言卸载返回错误，会被沙箱拒删掩盖。
 - **禁止回退**：不能自动启动可能重装输入法的设置应用，不能用厂商或 Bundle ID 前缀跨 edition 匹配，不能把没有数据警告当成官方卸载器保证保留数据。
 
+---
 
 ## P51 进程搜索浮层的可见性不能由查询是否为空决定
 
 Note: `2026-10-11-status-search-popover-lifecycle.md`
+Paths: `internal/ui/status_page_search.go`
 
 - **症状**：输入 `mem` / `ms` 后搜索建议突然消失；点击外部非焦点控件后帮助仍停留。
 - **根因**：查询类型混入可见性判定；非焦点控件的鼠标点击不会自动让输入框失焦。
 - **防护与测试**：焦点和显式关闭控制生命周期，输入仅筛选建议；决策、deferred 点击边界与回归测试见 Note。
 - **禁止回退**：不能恢复“普通非空查询自动关闭”；不能把 deferred 浮层内的建议点击当作外部点击；不能把任何冒号都当端口查询（用户查询也有冒号）。
 
+---
 
 ## P52 搜索候选的键盘选择必须跟渲染列表一致
 
 Note: `2026-10-11-status-popover-keyboard-navigation.md`
+Paths: `internal/ui/status_page_search.go`
 
 - **症状**：popover 中的候选只能点击，方向键不能切换，Enter 不能选择。
 - **防护与测试**：共享候选来源，以稳定行身份保存选中项，上下循环并滚动端口列表；回归绑定与红绿证据见 Note。
 - **禁止回退**：不能另建一份键盘候选目录；不能在筛选后保留越界索引；不能抢走 IME 组合输入的方向键和 Enter，也不能把焦点移出搜索框来选择建议。
 
+---
+
 ## P53 浮层必须隔离后层鼠标命中，不能只停止事件冒泡
 
 Note: `2026-10-11-popover-mouse-isolation.md`
+Paths: `internal/ui/status_page_search.go`
 
 - **症状**：鼠标停在 popover 内时，后层表格仍触发 hover。
 - **防护与测试**：通用 surface 使用 GPUI `occlude()`，统一鼠标与滚轮边界；实际命中测试和红绿证据见 Note。
 - **禁止回退**：不能用 `stop_propagation()` 代替命中隔离；不能阻断浮层自身滚动或吞掉外部目的控件点击。
 
+---
+
 ## P54 搜索条件补全不能替用户填写阈值
 
 Note: `2026-10-11-search-threshold-completion.md`
+Paths: `internal/ui/status_page_search.go`, `internal/core/status.go`
 
 - **症状**：输入 mem 时接受候选直接变成 mem > 1 GB；紧凑比较符缺少建议，内存默认单位不明确。
 - **防护与测试**：补全字段和比较符，数值由用户填写；说明默认 MB，解析与回归见 Note。
 - **禁止回退**：不能把固定示例当作补全值，不能覆盖已填写的数值，不能移除无单位 MB 或把阈值解析复制到 UI。
 
-## P55 本机工具链落后于 CI 的 stable 时，clippy / fmt 会「本地绿、CI 红」
-
-Note: `2026-10-28-ci-stable-toolchain.md`
-
-- **症状**：`cargo clippy --all-targets -- -D warnings` 与 `cargo fmt --check` 在本机全绿，推送后 CI 立刻挂在 Clippy / Check formatting。
-- **根因**：CI 用 `dtolnay/rust-toolchain@stable`，随上游前进；本机 rustup 可能停在旧版本。新 clippy 会新增 lint（0.0.10 这轮是 1.99 的 `question_mark`），旧 rustfmt 的换行决策也可能不同。
-- **防护**：提交前确认 CI 当前 stable 版本，用相同版本的 rustfmt 与 clippy 复核；CI 报错里的行号与 lint 名提供具体诊断。
-- **禁止回退**：不能因为「本地过了」就断定 CI 会过；不能用 `#[allow]` 消掉新 lint，要按 lint 建议改写（这轮把比较符前缀拆成 `split_cmp_op`，行为不变）。
+---
 
 ## P56 macOS 端口/线程枚举必须走 libproc，空表 stub 让 `:port` 搜索静默失效
 
 Note: `2026-10-12-macos-process-ports-map.md`
+Paths: `internal/platform/process_status_darwin.go`
 
 - **症状**：状态监控页进程搜索输入 `:3000` 在 macOS 上永远检索不到占用端口的进程，线程数列恒为 1；Windows 同一语法正常。没有任何报错，看起来像「没有进程占用」。
 - **根因**：`process_ports_map` / `process_threads_map` 的平台契约是「返回 HashMap」，旧 macOS 实现是返回空表的占位 stub——类型满足契约，UI 层无从分辨「没权限/没数据」和「根本没实现」。
@@ -783,9 +871,12 @@ Note: `2026-10-12-macos-process-ports-map.md`
   - `insi_lport` 是网络序 int，截 16 位后必须 `u16::from_be`，直接 `as u16` 会得到字节序反掉的端口。
   - 非本用户进程 `proc_pidfdinfo` 返回 EPERM 是常态（同 lsof 无特权口径），跳过即可，不要当成「枚举失败」整体返回空。
 
+---
+
 ## P57 「强制退出」不能复用发 SIGTERM 的通道，SIGTERM 可被目标忽略
 
 Note: `2026-10-12-macos-force-terminate-sigkill.md`
+Paths: `internal/platform/process_status_darwin.go`, `internal/platform/process_status_windows.go`, `internal/app/status.go`
 
 - **症状**：进程详情里「退出」和「强制退出」对同一个 python 服务都点了没反应，两个按钮表现完全一致。
 - **根因**：`force_kill_process` 与 `kill_process` 共用 `terminate_process`，macOS 侧只发 `SIGTERM`。SIGTERM 是协作信号，目标注册 handler 或直接 `trap '' TERM` 就免疫；「强制退出」语义上必须是 SIGKILL，但契约里根本没有强杀入口，UI 层无从选择。
@@ -798,65 +889,36 @@ Note: `2026-10-12-macos-force-terminate-sigkill.md`
   - 新增平台实现时 Windows 侧委托 `terminate_process` 是允许的（无信号语义差异），macOS/Unix 侧必须发 `SIGKILL`。
   - 强杀前的 uniqueid 双复核不能省（macOS 无 pidfd，TOCTOU 只能靠它收窄）。
 
-## P58 本地化守卫不能按某一种写法匹配，基线为 0 不代表没有内联文案
-
-Note: `2026-10-12-ui-inline-cjk-guard.md`
-
-- **症状**：守卫一直报 `remaining baseline: 0`，英文界面却在开发环境批量移除、相似照片、磁盘面包屑、残留弹窗等处显示中文。
-- **根因**：旧守卫只匹配 `Language::Zh => "`。`if lang == Language::Zh`、元组 `match`、`(View, Language::Zh) =>`、带花括号的 `bilingual` 分支，以及完全没有英文分支的硬编码全部漏网，一共 89 处。
-- **防护**：
-  - [`check-ui-localization.py`](../scripts/check-ui-localization.py) 统计 i18n 之外 UI 代码里含中文或全角标点的字符串字面量；注释、测试模块、日志 / 断言宏和 `.expect` 的参数不算。
-  - 测试：`scripts/test_ui_localization.py`（每种已知写法各一例）、`english_copy_has_no_cjk_and_keeps_every_count`。
-- **改 UI 文案或这个守卫时**：
-  - 不要把「剔除诊断调用」扩到状态栏、弹窗用的 `bilingual` / `Text::new`，它们是界面文案。
-  - 不要为了让守卫变绿往基线里记例外；基线必须保持为空。
-  - `core` / `platform` 的错误 payload 保持语言中立，中文外壳放在 `tr_scan_error` 一类的 `tr_*` 里。
-
-## P59 搜索框的退格 / 删除只能由 `search_box` 组件实现，不能交回调用方
-
-Note: `2026-10-12-search-box-backspace.md`
-
-- **症状**：开发环境搜索框按 Backspace 删不掉文字（光标在末尾时无反应，在中间时删掉右边的字）。
-- **根因**：`search_box` 曾让每个调用方传 `on_backspace`，四个搜索框四种写法；开发环境页把退格接到了实现 Delete 键的 `text_input_delete`（它的布尔参数选的是哪个输入框，不是删除方向）。
-- **防护**：
-  - [`search_box`](../src/ui/components/search_input.rs) 不再接受退格回调，Backspace / Delete 在组件内统一走 `delete_backward` / `delete_forward` → `binding.changed`。
-  - 测试：`backspace_removes_before_caret_and_delete_after`（末尾、中间、多字节字符）。
-- **改搜索框或新增输入框时**：
-  - 不要重新加 `on_backspace` / `on_delete` 之类的编辑回调；页面差异放进 binding 的 `on_change`。
-  - 接编辑回调时按函数实现判断删除方向，不要按函数名或布尔参数猜。
+---
 
 ## P60 Spotlight 的单个缺失 ID 先精确补查，未知身份仍整轮拒绝
 
 Note: `2026-10-14-spotlight-bundle-id-fallback.md`
+Paths: `internal/platform/apps_inventory_macos.go`
 
 - **症状**：索引正常但一个真实应用的 mdls ID 为 (null)，整轮孤儿残留扫描不可用。
 - **根因**：将索引字段缺失直接当成应用身份无法读取，漏掉其可读 Info.plist。
 - **防护与测试**：按路径配对缺项并有界读取对应 plist；恢复和未知拒绝测试见 Note。
 - **禁止回退**：不能跳过未知应用返回部分 ID，不能放宽 P31；返回个数不匹配或补查失败仍拒绝。
 
-## P61 搜索选区不能排序后丢掉锚点与光标方向
-
-Note: `2026-10-14-directed-search-selection.md`
-
-- **症状**：Shift 反向方向键扩大选区，不能缩回；反向鼠标选区后键盘行为不正确。
-- **根因**：仅保留排序范围，失去固定锚点与活动光标的区别。
-- **防护与测试**：sel 保存 anchor..caret；绘制/切片单独规范化，原生 UTF-16 接口保留 reversed；真实键鼠事件及组合输入测试见 Note。
-- **禁止回退**：不能对状态 sel 排序；不能用有向 sel 直接切片；不能只改键盘而漏掉鼠标和输入法方向。
-
+---
 
 ## P62 增量索引不能每改一个文件就清空整张目录查找缓存
 
 Note: `2026-10-15-index-batch-directory-cache.md`
+Paths: `internal/core/disk_tree.go`
 
 - **症状**：启动或扫描长时间转圈；现场 2 万余文件变更的就地处理耗时 117 秒，后续千余目录重扫仅 1.19 秒。
 - **根因**：每次更新、移除或追加节点都清空全局子名缓存，下一条路径查找反复重建宽目录索引；已有文件还被无谓地替换成新节点。
 - **防护与测试**：文件元数据原槽更新；墓碑命中复核并按名字修复；追加只维护父目录。缓存复用、同名别名、递归替换回归与批量计时证据由 Note 单点维护。
 - **禁止回退**：不能在逐文件热路径恢复全表失效，也不能用删除有效性检查换性能；不能只把全表失效缩成“每次清父目录”后就声称同目录批量变更已解决。计时门槛不能替代确定性的缓存复用和正确性断言。
 
+---
 
 ## P63 托盘浮窗不能在自己的事件回调里再次更新自身窗口
 
 Note: `2026-10-15-tray-popover-render-lifecycle.md`
+Paths: `internal/app/tray.go`, `internal/ui/tray_popover.go`
 
 - **症状**：关闭按钮无效；主窗口被旧浮窗遮挡；底部按钮被固定高度裁掉。
 - **根因**：GPUI 分发中当前窗口暂时不在窗口表，再次 WindowHandle.update 返回 window not found；holder 已取走却没关窗。内容区没有高度和滚动约束。
@@ -864,135 +926,180 @@ Note: `2026-10-15-tray-popover-render-lifecycle.md`
 - **禁止回退**：不能在事件内部再次更新当前窗口，不能忽略关闭失败后丢掉 handle；不能拿延时替代后台执行，不能只增加高度掩盖内容溢出。启动 / Dock reopen 的裸 App 没有自动效果周期，程序化切窗要通过前台任务进入 update，不能只排 defer 等待下一次窗口事件。
 - **主窗口生命周期**：Cmd-W / Alt-F4 只关闭窗口，Quit 才退出；macOS 主窗口关闭后 Accessory、重开前 Regular。Windows GPUI 的最后一个受管窗口关闭会退出消息循环，托盘成功注册后必须保留隐藏控制窗口，不能误认为自建托盘 HWND 就能阻止退出。
 
+---
+
 ## P64 空间透镜必须轻量轮询，APFS 根快照不能重复显示容器容量
 
 Note: `2026-10-15-tray-live-overview.md`
+Paths: `internal/core/tray_status.go`, `internal/platform/volume_group.go`, `internal/app/tray.go`
 
 - **症状**：浮窗读数一直不变、首批数据迟到；Recovery 与 Macintosh HD 显示同一份容量；打开主界面与扫描入口行为重叠。
 - **根因**：一次性全量状态采样串行等待目录统计；根快照设备只剥一层后缀；窗口构建和引导关闭隐式启动扫描。
 - **防护与测试**：轻量持久采样器、独立账户读取、窗口存活检查、显式扫描入口、设备身份归组；定时与关闭、引导关闭、无进程表、APFS 快照的测试和红绿证据见 Note。
 - **禁止回退**：不能每拍重建差值采样器；不能在托盘读数中恢复全系统进程/端口或主目录遍历；不能仅在贴回结果时检查实体；不能按容量相等去重；不能把打开窗口重新接成自动扫描。
 
+---
+
 ## P65 孤儿扫描覆盖不等于卸载前覆盖，brew cleanup 不会注销应用安装记录
 
 Note: `2026-10-16-webkit-homebrew-uninstall.md`
+Paths: `internal/core/apps_cask_uninstall.go`, `internal/core/cask.go`, `internal/core/apps_residual_scan_macos.go`, `rules/residual-macos.toml`
 
 - **症状**：Ghostty 卸载后仍留下 `~/Library/WebKit/com.mitchellh.ghostty`；直接删除应用本体也留下 Homebrew cask 记录。
 - **根因**：WebKit 只在孤儿扫描表，按应用扫描使用另一张表；通用 Homebrew cleanup 只清缓存和旧版本，不能代替 cask uninstall。
 - **防护与测试**：按应用的 WebKit 精确 Bundle ID 匹配、Homebrew receipt 记录的 app target 归属、失败禁止裸删回退，以及本体和登记双重完成核验，见 Note。
 - **禁止回退**：不能用应用名猜 cask、用家族前缀扩大 WebKit 所有权、直接删 Caskroom、加 `--zap` 提前清用户数据，或在命令失败/未知时退回废纸篓；一个 cask 包含多个独立 App 时不能从单选卸载连带移除。
 
+---
+
 ## P66 全局工具和应用内置依赖不能因目录名像构建产物就整目录清理
 
 Note: `2026-10-20-build-installation-boundary.md`
+Paths: `internal/core/safety.go`, `internal/core/devscan.go`
 
 - **症状**：nvm 的全局 node_modules（含 npm 与 CLI）进入构建垃圾列表；正在运行的 OpenCode 使其暂时被占用保护拦下。
 - **根因**：只按 node_modules 名字识别，没有区分项目依赖与安装资产；停止占用者后原本不该删除的安装目录就可能被整删。
 - **防护与测试**：安装归属由 core safety 判断，三条发现通道共用候选验证；项目清单、环境凭据及 CACHEDIR.TAG 不覆盖安装归属。回归与红绿证据见 Note。
 - **禁止回退**：不能只增加 package.json 旁证后就放行全局包，不能递归把未验证依赖树里的子目录当项目，不能用结束进程绕过分类问题；全局工具仍走开发环境的生态卸载通道。
 
+---
+
 ## P67 Windows 主窗口在第一帧呈现前不能显示
 
 Note: `2026-10-24-startup-white-window.md`
+Paths: `internal/app/run.go`, `internal/app/startup_windows.go`, `internal/ui/theme.go`
 
 - **症状**：启动后先闪一个带标题栏的白窗口，客户区全白，然后主界面才画出来。
 - **根因**：`NewWindow` 在第一帧呈现前就 `ShowWindow`。`MyGoWindow` 客户区没有背景刷，表面子窗口盖住客户区且擦除时不填色，DWM 先合成白底。只设 `BackgroundColor` 填不到这块白。
 - **防护**：Windows 上先隐藏窗口，用 `DWMWA_CLOAK` 罩住后再显示，让表面能画；`OnReadyToShow`（第一帧已呈现）里 `DwmFlush` 后取消罩。两秒没有第一帧仍显示，避免永远看不见。回归与红绿证据见 Note。
 - **禁止回退**：不能去掉启动时的 `Hidden` 或 cloak-before-show；不能把 GUI 子系统的提权显示改成 `SW_HIDE`（那会把真窗口一起藏住）；不能只靠背景色认为白闪没了；隐藏着等 `OnReadyToShow` 而不先显示被罩住的窗口，内容窗口可能永远不画。
 
+---
+
 ## P68 控制台子系统提权不能弹出标题为 exe 路径的终端窗口
 
 Note: `2026-10-24-elevation-console-window.md`
+Paths: `internal/platform/security.go`, `internal/platform/security_windows.go`
 
 - **症状**：`go run` 或以管理员重启时，先闪一个小窗口，标题是 `go-build` 临时 exe 的完整路径，然后主窗口才出现。
 - **根因**：程序是控制台子系统。`ShellExecute` 提权的显示值是正常显示，Windows 终端会在进程代码运行前打开这个窗口。
 - **防护**：只有控制台子系统（值为 3）提权时用隐藏显示。GUI 子系统保持正常显示。回归见 Note。
 - **禁止回退**：不能把控制台提权改回显示值 1；不能让 GUI 子系统也用隐藏显示。
 
+---
+
 ## P69 索引发现不能对每个目录打开 CACHEDIR.TAG
 
 Note: `2026-10-24-indexed-cachedir-name.md`
+Paths: `internal/core/devscan.go`
 
 - **症状**：提权后的垃圾扫描，MFT 解析只要几秒，发现式扫描却要两分钟。Rust 同样两卷大约 5 秒。
 - **根因**：索引通道对每个目录都 `CreateFile` 一次 `CACHEDIR.TAG`。C: 约 53 万个目录、D: 约 22 万个，失败的打开加在一起就是这两分钟。
 - **防护**：树上没有这个文件名就不打开。遍历通道没有树，仍然读盘验签名。回归见 Note。
 - **禁止回退**：不能为了“树上可能过期”而在索引通道对每个目录打开 `CACHEDIR.TAG`；不能因为文件名在就跳过签名校验。
 
+---
+
 ## P70 遍历发现不能对每个目录先做祖先链约束再打开 CACHEDIR.TAG
 
 Note: `2026-10-24-walk-discovery-probes.md`
+Paths: `internal/core/devscan.go`, `internal/core/rule_facts.go`
 
 - **症状**：未提权的垃圾扫描，同一批代码根 Rust 11–14 秒，Go 51–66 秒，结果完全一样（641 条）。
 - **根因**：没命中的目录都先对不存在的 `CACHEDIR.TAG` 做 `ConfinedRuleFile`（整条祖先链 Lstat + EvalSymlinks），失败后才打开；每进一层目录还不带缓存地重新约束一次自己；收集和称重全部串行。
 - **防护**：先打开，打开成功才约束，并要求句柄与约束后的路径是同一个文件；单根内祖先证据缓存，命中在称重前不带缓存再约束一次；根之间并行，命中共享一份扇出预算称重。回归与红绿证据见 Note。
 - **禁止回退**：不能为了“更安全”把顺序改回先约束后打开；不能去掉命中前的无缓存约束；不能让每个并行称重各自开 GOMAXPROCS 个目录协程。
 
+---
+
 ## P71 MFT 记录数不能用固定上限判损坏
 
 Note: `2026-10-24-mft-record-cap.md`
+Paths: `internal/platform/mft.go`, `internal/platform/mft_scan.go`
 
 - **症状**：记录数超过 1600 万的大 NTFS 卷整卷扫描失败，报 `invalid NTFS MFT metadata`。Rust 正常。
 - **根因**：为防损坏的有效长度触发超大预分配，Go 用固定 16M 条判损坏；Rust 读到有效长度和 run 实际字节数中较小的那个为止。
 - **防护**：记录数取 `min(有效长度, run 字节数) / 记录大小`，只保留 uint32 上限；`Entries` 按块增长，损坏的 run 在第一块读失败时就停，不会先按声称大小分配。回归见 Note。
 - **禁止回退**：不能重新加任何固定记录数上限；不能改回按记录数一次性预分配全部 `Entries`。
 
+---
+
 ## P72 增量索引落盘不能再整树校验、整 base 解码
 
 Note: `2026-10-24-override-only-persist.md`
+Paths: `internal/core/disk_index_cache_overrides.go`
 
 - **症状**：macOS 索引每次 FSEvents 刷新落盘，200 万节点要 2.85 秒、分配 1.29 GB；Rust 只看 overrides。
 - **根因**：映射树的改动只在 `overrides` 和追加节点里，但增量落盘仍然重新 load、再整份读入解码 base、两遍全树 `validateDiskTree`、全树计数；映射树每次 `slot()` 都要解码一个名字。
 - **防护**：`persistOverrides` 在全树校验之前运行，只校验和编码改动部分，计数从校验过的 base 头部增量调整；前提（同一 base、覆盖信息有效、delta 不更新、身份未变、父节点向前）任一不确定就走完整路径。两条路径共用 `writeDiskIndexDelta`，测试锁定字节一致。回归见 Note。
 - **禁止回退**：不能把 `validateDiskTree` 挪回快路径之前；不能为了“更稳”在快路径里重新读入或解码整个 base；不能让快路径在前提不确定时自行判定失败而不交给完整路径。
 
+---
+
 ## P73 发布资产名、包内结构与 Windows 资源不能随构建方式改动
 
 Note: `2026-10-28-release-assets-resources.md`
+Paths: `.github/workflows/release.yml`, `cmd/quick-cleaner/rsrc_windows_amd64.syso`, `internal/app/root.go`, `mygo.json`, `tools/winres/main.go`
 
 - **症状**：一旦改名或改包内结构，已安装用户的更新器找不到资产或载荷，静默停在旧版本；exe 少了资源，资源管理器、任务栏和窗口都退回默认图标，版本信息也是空的。
 - **根因**：Rust 与 Go 两套更新器都按固定资产名（`quick-cleaner-windows-x86_64.zip`、`quick-cleaner-macos-{universal,aarch64,x86_64}.zip` 及 `.sha256`）和 zip 内的 `quick-cleaner.exe` / `QuickCleaner.app` 认领更新。Go 没有 build.rs，图标、版本信息和清单全靠 `cmd/quick-cleaner/rsrc_windows_amd64.syso`；MyGo 的窗口类加载 ID 为 1 的图标资源。
 - **防护**：2026-11-28 起发布由 `go tool mygo build` 构建，应用用 MyGo 内置更新器（`update-<target>.json` + tar.gz）；`.github/workflows/release.yml` 把同一份签名产物再按旧名打包成上面四个 zip 与 `.sha256`（zip 根目录是 `quick-cleaner.exe` / `QuickCleaner.app`），给仍用旧更新器的存量用户当桥接。MyGo 构建 Windows 时使用仓库已有的 `.syso`；`tools/winres` 按 `internal/app` 的 `Version` 生成资源，CI 与 release 都跑 `go run ./tools/winres -check`，release 还校验 tag、`Version` 与 `mygo.json` 的 version 三者一致（`TestMygoConfigVersionMatchesProductVersion`）。测试见 `tools/winres/main_test.go`。
 - **禁止回退**：不能删掉旧名 zip 与 `.sha256`、改它们的名字或 zip 内结构；不能改 bundle id 或可执行文件名（`mygo.json` 的 `name` 决定可执行文件名，必须是 `quick-cleaner`）；不能删除或不再生成 `.syso`（否则 MyGo 会换上自带清单，缺 `asInvoker` 与 `longPathAware`）；改版本号后不能跳过 `go run ./tools/winres`，也不能只改 `Version` 不改 `mygo.json`；不能更换 `updates.publicKey`（已安装版本会拒绝所有新更新）。
 
+---
+
 ## P74 托盘存在时，退出不能被“关闭即隐藏到托盘”吞掉
 
 Note: `2026-10-24-tray-quit.md`
+Paths: `internal/app/run.go`
 
 - **症状**：托盘菜单的“退出”、托盘面板里的退出按钮和 macOS 的 Cmd+Q 全都没反应，进程一直在。
 - **根因**：MyGo 的 `App.Quit` 先发 `OnBeforeQuit`，再逐个关闭窗口，任一 `OnClose` 拦截就放弃整个退出；主窗口的 `OnClose` 在托盘存在时总是拦截并隐藏。
 - **防护**：`onBeforeQuit` 放行后设 `quitting`，`onMainClose` 只在未退出时隐藏到托盘；有确认框、修改操作或正在安装更新时两处都拒绝并取消（共用 `quitBlocked`）。回归见 Note。
 - **禁止回退**：不能去掉 `!r.quitting` 判断；不能改用 `App.Exit` 绕过退出事件；不能只在托盘回调里设标记（Cmd+Q 与 `RoleQuit` 直接调 `App.Quit`）。
 
+---
+
 ## P75 加载动画不能在构建视图时读时钟
 
 Note: `2026-10-25-loading-animation-frames.md`
+Paths: `internal/ui/indicators.go`
 
 - **症状**：扫描时顶部进度条一顿一顿，MFT 解析期间整段停住约 1.3 秒；鼠标一动它才动。
 - **根因**：在构建视图时用 `c.Now()` 算位置不会向 MyGo 请求下一帧，只有鼠标、状态采样或后台结果触发重绘时才挪一下；主线程其实是空闲的。
 - **防护**：`internal/ui/indicators.go` 的 `scanBar` / `loadingSpinner` 在 `Draw` 里读 `Painter.Now()` 并调用 `Painter.AnimationFrame()`，只重绘、不重建页面；测试用 `ui.Tester` 断言持续请求帧且画面在变。回归见 Note。
 - **禁止回退**：不能在构建函数里用 `c.Now()` 驱动持续动画；不能为了动起来改成每帧 `c.AnimationFrame()` 重建整页；概览环形扫描的圆点也走 `orbitDot`（见 `2026-10-25-overview-orbit-paint-only.md`），同样不能改回 `c.After`；新增加载指示器复用这些函数，不要再用内置 12 辐条 `ui.Spinner`。
 
+---
+
 ## P76 状态采样只在状态页可见时运行
 
 Note: `2026-10-25-status-sampling-visible-page.md`
+Paths: `internal/app/status.go`
 
 - **症状**：程序常驻托盘或停在别的页面时，仍每 2 秒枚举全部进程、读取硬件并让窗口重绘；点“暂停”也只是不显示。
 - **根因**：Go 移植把 Rust“离开状态页即退出”的采样任务改成了常驻循环。
 - **防护**：`syncStatusSampling` 按“状态页 + 窗口可见 + 未暂停”维护 `statusWanted`，`runStatusLoop` 不需要时跳过计时，变为需要时立即采样，手动刷新始终采样。回归见 Note。
 - **禁止回退**：不能让采样循环无条件按计时执行；不能用“暂停”只丢弃结果代替停止采样；新增使用采样结果的页面要同时更新 `syncStatusSampling` 的条件。
 
+---
+
 ## P77 主线程合并扫描结果时不能访问文件系统
 
 Note: `2026-10-25-discovered-merge-off-main.md`
+Paths: `internal/app/junk.go`, `internal/core/scanner.go`
 
 - **症状**：扫描结束那一刻界面卡顿约 260ms。
 - **根因**：`MergeDiscovered` 在主线程上对 1300 多个发现路径逐个 `os.Stat`，并在内层循环反复规范化路径。
 - **防护**：worker 先调 `DropVanishedDiscovered`；`MergeDiscovered` 只做内存里的白名单与重叠判断。回归见 Note。
 - **禁止回退**：不能把 `os.Stat` 等文件系统调用放回主线程的合并或任何 `publish` 回调里。
 
+---
+
 ## P78 Windows 单实例必须在提权前检测，且跨完整性级别可见
 
 Note: `2026-10-25-single-instance.md`
+Paths: `cmd/quick-cleaner/main.go`, `internal/platform/single_instance_windows.go`
 
 - **症状**：重复打开会多开；或者每次重复打开都先弹 UAC；或者普通权限的启动看不到管理员实例，又开出一个。
 - **根因**：管理员进程创建的内核对象默认带 High 完整性标签，普通进程无法打开或写入；MyGo 的单实例套接字放在临时目录，提权到另一个管理员账户时目录也不同；检测放在提权之后就会先弹 UAC。
@@ -1000,357 +1107,470 @@ Note: `2026-10-25-single-instance.md`
 - **更新重启**：`App.Relaunch` 在旧进程退出前就启动新进程，`run.go` 在 `OnQuit` 里调 `platform.ReleaseInstance()` 先交出互斥量和唤醒事件（`TestReleasedInstanceLetsTheRelaunchTakeOver`）；不能去掉，否则更新后新进程只唤醒正在退出的旧进程，应用不再回来。
 - **禁止回退**：不能在 Windows 上改用 MyGo 的套接字锁；不能去掉 SDDL 里的 `S:(ML;;NW;;;ME)`；不能把检测挪到提权之后；不能让互斥量句柄可继承；不能改成 `Global\\`。
 
+---
+
 ## P79 路径断言不能比较 8.3 短名与长名
 
 Note: `2026-10-25-shortcut-83-name.md`
+Paths: `internal/platform/apps_shortcut_windows.go`
 
 - **症状**：`TestAppShortcutNativeReadOnly` 在启用 8.3 短名的卷上必红，失败信息里 `ok=true` 但路径被判不等；同一份代码在 windows-latest 上却是绿的，于是本地红灯容易被当成环境噪声忽略。
 - **根因**：`t.TempDir()` 返回 `MEIMIN~1` 形式的短名（本机 `D:\code\QUICK-~1\...`），而 `IShellLink::GetPath` 与 `CanonicalAppPath`（`GetFinalPathNameByHandle`）返回长名，`strings.EqualFold` 比较两者永远不等。
 - **防护**：测试改用 `sameAppPath`，两侧都过 `CanonicalAppPath` 后再比，取不到 canonical 形式时退回字面比较；`8.3 short path` 子用例用 `windows.GetShortPathName` 显式构造短名场景。回归见 Note。
 - **禁止回退**：不能把 `sameAppPath` 改回直接 `strings.EqualFold` 比较原路径；不能因为 CI 不红就删掉 `8.3 short path` 子用例；不能改 `CanonicalAppPath` 去返回短名形式（会把卷设置泄漏进应用清单匹配）。
 
+---
+
 ## P80 卸载进行中必须整页替换应用视图
 
 Note: `2026-10-25-uninstall-page-replaces-apps-view.md`
+Paths: `cmd/ui-gallery`, `internal/ui/apps_page.go`
 
 - **症状**：卸载应用时进度页像是浮在列表上，底下卡片、标签页与统计从它后面透出来，和 Rust 的卸载过程页完全不是一个东西。
 - **根因**：Go 端把 `uninstallProgress` 插在应用页面列里、其余内容照常渲染；Rust 是整页替换（`View::Apps if self.residual.uninstall.is_some() => render_uninstall_progress(self)`），且卸载页自带 CARD 背景与 40px 内边距。
 - **防护**：`AppsPage.RenderContent` 在 `Uninstalling` 时只渲染卸载页并早退；布局对齐 Rust（560px 居中列、64px 应用徽章、6px 进度条、36px 阶段行、keep-open 脚注）。回归见 Note。
 - **禁止回退**：不能把卸载页改回与列表同页渲染（会重新出现透底和卸载中仍可点的列表按钮）；不能去掉整页 CARD 背景或 40px 内边距；不能把进度条改回 8px。
 
+---
+
 ## P81 应用名带版本号时，残留模糊匹配仍要认出短目录名
 
 Note: `2026-10-25-residual-versioned-display-name.md`
+Paths: `internal/core/apps_residual_windows.go`
 
 - **症状**：卸载后残留页显示「0 项关联残留」，但 `%APPDATA%\<产品名>` 明明还在；换成不带版本号的同类应用就能扫到。
 - **根因**：`Name` 取 Windows 的 `DisplayName`，常把版本写进名字（`MiniMax Code 3.0.74` → `minimaxcode3074`，15 字符）；候选目录 `MiniMax`（7 字符）走「应用名包含候选」的反向包含规则，要求 `7*2 >= 15`，不成立即被拒。Rust 的 `norm`/`name_matches` 同源，所以两边都有这个盲区。
 - **防护**：`windowsResidualShortName` 剥掉尾部纯数字版本段（含 `v` 前缀）后再匹配，精确目录也再试一次短名 token；剥完不足 3 字符或本身就是通用名（`App 2` → `App`）则保留原名。回归见 Note。
 - **禁止回退**：不能为了命中短名就把反向包含的比例（`size*2 >= 名字长度`）整体放宽；不能改成按发布者目录匹配（`Google`/`Tencent` 会跨产品误报）；不能只改 Rust 或只改 Go 让两个版本分叉。
 
+---
+
 ## P82 应用菜单只留 macOS，页面控件按 Rust 参照决定有没有
 
 Note: `2026-10-27-sidebar-matches-rust-reference.md`
+Paths: `internal/app/dialogs.go`, `internal/app/root.go`, `internal/ui/dashboard.go`
 
 - **症状**：Windows 原生标题栏下面又出现一条写着「QuickCleaner」的菜单栏；修完菜单后侧栏底栏又多出一个「自动检查更新」复选框，把 190px 宽的设置区挤到「English」胶囊贴边框、版本号被顶到边缘。
 - **根因**：`installMenu` 在所有平台都装了 macOS 风格的应用菜单（`Label: "QuickCleaner"`），MyGo 在 Windows/Linux 把它画进客户区。修这一点时**误判**了「菜单是该设置的唯一入口」——Rust 参照的 `auto_check_updates` 只有持久化与调度读取，全仓库没有任何 UI 写入点，侧栏底栏本来就只有三行（已释放空间、语言胶囊、版本）。于是补出来的控件本身就不该存在。
 - **防护**：`installMenu` 只在 `darwin` 执行，`AutoHideMenuBar` 撤掉；侧栏底栏与 `src/ui/shell/sidebar.rs` 逐行对齐，删掉 `Dashboard.AutoCheck`、`DashboardActions.SetAutoCheck` 与对应文案。`AutoCheckUpdates` 的持久化、`UpdateController` 的调度判断照旧保留，自动检查仍按设置生效。回归见 Note。
 - **禁止回退**：不能把应用菜单重新装回 Windows/Linux（会再出现重复标题栏）；**不能再用「某个设置会失去入口」当理由补 Rust 里不存在的页面控件**——先去参照树里确认有没有 UI 写入点；不能让同一设置同时存在于菜单和页面；`删除到回收站` 的唯一入口是磁盘透视页的 `disk-recycle` 复选框。
 
+---
+
 ## P83 清理之后的列表要按失败清单剪枝，不能整页重扫
 
 Note: `2026-10-25-declutter-prune-and-residual-confirm.md`
+Paths: `internal/app/root.go`
 
 - **症状**：冗余整理清理失败后，刚提示失败的那些条目又作为「新结果」整批出现在列表里，看起来像同一次清理把清理项显示了两遍。
 - **根因**：收尾回调是 `Scanned = false; scanDeclutter()`，清理结束就整页重扫；重扫只认磁盘现状，分不出「刚才失败」和「本来就在」。
 - **防护**：`pruneDeclutter` 只摘掉真正移走的行，判定要求三条同时成立——已勾选、报告没失败、路径确实不在了；分组页签在剩不到 2 项时整组移除。回归见 Note。
 - **禁止回退**：不能在清理后改回整页重扫；不能只按 `CleanReport.Failed` 摘除而不核验路径（报告说成功但文件还在时会把仍在盘上的条目从界面抹掉）；不能把未勾选的行一起删掉。
 
+---
+
 ## P84 残留清理不需要二次确认，但安全核验不能跟着删
 
 Note: `2026-10-25-declutter-prune-and-residual-confirm.md`
+Paths: `internal/app/root.go`
 
 - **症状**：勾选残留项、点清理，还要再点一次确认框里的「确认永久删除」；Rust 版本没有这一步。
 - **根因**：Go 端在 `requestResidualClean` 里加了 `r.ask("清理选中的残留？")`，而 Rust 的 `clean_selected_residuals` 直接执行——勾选并按下按钮就是显式同意。
 - **防护**：去掉确认框，直接进入清理；归属、占用、撤离证据的核验与「未知归属整批拒绝」保持原样。回归见 Note。
 - **禁止回退**：不能把确认框加回来（与参照不一致且被用户明确否掉）；不能因为去掉确认框就跳过 `residualAuthority`/`orphanAbsent` 的核验或允许部分删除；未知归属时仍必须整批拒绝并如实报告未清理。
 
+---
+
 ## P85 清理残留后不能自动重开残留面板
 
 Note: `2026-10-25-residual-clean-keeps-review-closed.md`
+Paths: `internal/app/root.go`
 
 - **症状**：清理残留后，面板又弹一次——全清掉时显示「0 项关联残留」，有失败项时重开的还是那批删不掉的条目，看起来像「点一次弹一次」。
 - **根因**：`requestResidualClean` 的收尾无条件调用 `showResiduals(result, app)` 重开面板；Rust 在同样位置写的是 `this.residual.result = None`，注释说明「删不掉的多半会一直删不掉」。
 - **防护**：收尾改为关闭面板（`ResidualsOpen=false`、`Residuals=nil`、尺寸与 `Occupancy` 清空），只把幸存条目留在 `r.residual.Items`；计数交给 `finishCleanup` 的提示与历史记录。回归见 Note。
 - **禁止回退**：不能在清理后重新打开残留面板；不能只在有剩余项时才重开（同样是点一次弹一次）；不能把剩余项合并进下次扫描结果；卸载流程里「卸载后立刻看残留」的那次展示不属于本约束。
 
+---
+
 ## P86 官方卸载器失败时不能把原始退出码当文案
 
 Note: `2026-10-25-uninstall-failure-notice.md`
+Paths: `internal/app/uninstall_notice.go`, `internal/core/apps_uninstall_registered.go`
 
 - **症状**：卸载失败只显示一行英文 `Capability step failed: uninstaller exited abnormally: exit code: 0x8a150057`，中文界面对着一句英文和十六进制码，既不知道有没有删东西，也不知道下一步做什么。
 - **根因**：`apps.go` 用 `core.SameText(err.Error())` 直接把错误原文当展示文案；真实原因（winget 便携包哈希与 ARP 登记不一致，`0x8A150057`）只在 winget 日志里。
 - **防护**：`core` 把已知失败类型化成 `UninstallerExitError`/`ErrUninstallNotSettled`/`StillRegisteredError`；**可恢复的 winget 拒绝（`0x8A150057` 便携包哈希漂移）自动追加 `--force` 重试一次**，形态与既有 `0x8A15007D` 桌面用户重试一致；`uninstallFailureNotice` 产出双语提示，说明未删除任何文件、保留退出码，`Forced` 为真时如实说「已自动加 --force 重试」；未分类错误仍用原文。回归见 Note。
 - **禁止回退**：不能把 `err.Error()` 直接塞进 Notice（会再次出现整句英文）；不能为了本地化丢掉退出码（报障需要它）；不能在卸载失败后改用删除文件兜底（会绕过官方卸载器的校验）；不能给未分类错误编翻译；**不能把用户指到「设置 → 应用」**——winget 包的 ARP `UninstallString` 就是同一条 `winget uninstall` 命令，照做只会同样失败；**不能把 `--force` 重试退回成提示用户自己跑**——那是程序能做的恢复动作；已带 `--force` 的命令不能重复追加。
 
+---
+
 ## P87 厂商启动器不在登记安装目录下，不能再列成未登记应用
 
 Note: `2026-10-25-vendor-launcher-dedup.md`
+Paths: `internal/core/apps_discovery.go`
 
 - **症状**：Qoder、Qoder CN 各出现两次：一条是登记的 `Qoder 0.4.11`，另一条是约 115 KB 的「未登记 · 无官方卸载入口」。
 - **根因**：快捷方式指向 `%LOCALAPPDATA%\Qoder\Qoder Launcher\Qoder Launcher.exe`，不在登记安装目录 `%LOCALAPPDATA%\Programs\Qoder` 之下，子树覆盖判断漏掉了它。
 - **防护**：`discoverAppCandidates` 只在两条同时成立时不列这个快捷方式候选：快捷方式名等于去掉版本号的登记名；目标的某一级祖先目录与安装目录同名。只隐藏条目，不授予删除权。回归见 Note。
 - **禁止回退**：不能只凭快捷方式名或只凭目录名认领（同名便携版会消失）；不能用前缀或包含匹配（`Qoder` 会认领 `Qoder CN`）；不能借此把启动器目录当成登记应用的卸载范围（P14）。
 
+---
+
 ## P88 面板专属的说明不能塞进共享的 Notice 字段
 
 Note: `2026-10-25-residual-notice-leak.md`
+Paths: `internal/app/root.go`, `internal/ui/apps_page.go`
 
 - **症状**：关掉残留面板后，应用页正文顶部一直挂着一条橙色横幅「仅清理单独确认的残留；删除前重新验证应用不存在、目标身份及占用。」，下面跟着统计卡片，看起来像页面级的警告。
 - **根因**：`showResiduals` 把面板说明写进 `r.apps.Notice`，而 `Notice` 同时在面板内和页面正文两处渲染；关闭面板只置 `ResidualsOpen = false`，全仓库唯一的清空点在应用列表重扫完成时，于是说明留在正文。文案本身也混用了 `目标身份`/`占用` 这类内部术语。
 - **防护**：拆出 `AppsPage.ResidualNotice` 只供面板渲染，`Notice` 继续承担真实错误提示；新增 `closeResiduals()` 统一关闭面板并清说明，`CloseResiduals` 动作与清理收尾都走它。回归见 Note。
 - **禁止回退**：不能把面板说明写回 `Notice`（会重新泄漏到正文）；不能在关闭时直接清空 `Notice`（会连真正的失败提示一起抹掉）；不能让面板状态有多个关闭入口，绕过 `closeResiduals`；文案不能再出现「目标身份」「占用」这类用户读不懂的词。
 
+---
 
 ## P89 Caskroom 里的旧式 cask 不能拦住所有应用的卸载
 
 Note: `2026-10-27-cask-legacy-receipt.md`
+Paths: `internal/core/apps_cask_uninstall.go`
 
 - **症状**：卸载一个跟 Homebrew 毫无关系的应用，页面报「官方卸载未正常完成：Homebrew evidence missing: /opt/homebrew/Caskroom/<旧记录>/.metadata/INSTALL_RECEIPT.json」。
 - **根因**：归属盘点要遍历整个 `Caskroom` 找「谁拥有所选应用」，任何一条记录的收据缺失都被当成错误上抛，于是任意一条异常记录都会拦住全部卸载。现场的旧式 cask由 Homebrew 早期版本安装，只有清单、没有 `INSTALL_RECEIPT.json`。
 - **防护**：收据缺失按空收据继续盘点——记录仍然入表、仍然凭清单里的 `app` artifact 认领归属，但拿不到 `source` 证据时 `Supported` 恒为 false，永不授权卸载；收据存在却读不出（损坏、非法 UTF-8、被指向外部）仍然整条报错。处理器路径的封闭性判断两侧都用真实路径：先按原样做一次（拒绝 prefix 以下任何一跳链接），解成真实路径后再用规范化过的 prefix 复核一次，挡住 `/var → /private/var` 这类别名导致的「真实目标 vs 别名根」误判。回归见 Note。
 - **禁止回退**：不能跳过没有收据的 cask 目录（会让真正属于它的应用失去归属拦截）；不能把整个盘点错误降级成 warning 继续跑（等于放过被改坏的记录）；不能因为「旧记录无授权」就把 `Supported` 或 `Scope.Apps` 的判据放宽；不能直接删 Caskroom（P65）；不能用应用名或 Bundle ID 猜 token（P65）；不能只把处理器路径规范化而把根留在别名形态上。
 
+---
+
 ## P90 挂载卷（DMG）里的副本不是安装，常驻说明不是警告
 
 Note: `2026-10-27-dmg-volume-and-residual-banner.md`
+Paths: `internal/platform/apps_inventory_macos.go`, `internal/platform/apps_bundle.go`, `internal/ui/apps_page.go`
 
 - **症状**：卸载应用后点「彻底清除所选」，面板原样不动，只剩一行「残留清理授权无法验证」；三个置信度「确定」的项目上方同时压着两条橙色横幅。
 - **根因**：①`BundleIsStillInstalled` 把 LaunchServices 登记也当成「仍安装」的肯定证据，而从 DMG 拖进应用程序后安装盘常常一直挂着，`/Volumes/Example/Example.app` 被登记成安装，于是刚删掉主程序的应用永远清不掉残留（Rust 参照只用 `mdfind` + 索引哨兵，不吃挂载卷副本）。②`ResidualNotice` 是每个面板都有的固定说明，却用橙色警示样式画在标题下方，看起来像待处理事项。
 - **防护**：判据收敛成「这个路径能不能装应用」——`macInstalledLocation` 排除 `~/Library/Caches` 下的 bundle 副本，卷身份比较目标与 `/`、`/System/Volumes/Data` 的设备号，系统数据卷以外的副本不计入；`mdfind` 与 LaunchServices 两条分支都要过同一套过滤。卷身份或用例测不出时保持原判断（fail closed）。常驻说明降为列表下方的灰字脚注，橙色只留给真实警示（`Notice`、占用、系统扩展）。回归见 Note。
 - **禁止回退**：不能用 `/Volumes/` 前缀排除代替卷身份判断（会漏外接盘/网络卷、误伤非标准卷的安装）；不能只在一处入口做排除（`mdfind`、`macRegisteredLive`、`macWorkspacePaths` 各走各的，漏一处就复发——缓存备份曾从登记分支漏回来）；不能在卷身份 `known=false` 时当作「不在本机」（那是放行删除的方向）；不能为此删掉 LaunchServices 登记这道证据；不能把常驻说明搬回标题下方的警示位。
 
+---
+
 ## P91 残留清理开始时必须立即收起弹窗，且单项复核不能跑全量 lsregister
 
 Note: `2026-10-27-residual-clean-speed-and-dialog-obscure.md`
+Paths: `internal/app/residuals.go`, `internal/app/root.go`, `internal/platform/apps_inventory_darwin.go`, `internal/platform/apps_inventory_macos.go`
 
 - **症状**：点击残留清理后，残留弹窗迟迟不关且按钮置灰，进度条被遮挡在弹窗背后底层显示 `0 个文件 / 0 B`；清理几 MB 的残留前置等待卡顿长达近 10 秒。
 - **根因**：①`requestResidualClean` 仅在清理完成的回调中才关闭弹窗，执行期间弹窗遮挡主窗口底栏进度条；且 `core.NewCleanProgress` 传入 `(0, 0)` 导致总量缺失。②`BundleIsStillInstalled` 对单一 ID 的卸载复核错误调用了全系统的 `macRegistrationIDs`（`lsregister -dump` 40 万行），导致删除前卡顿 6~9 秒。
 - **防护**：清理启动时立即调用 `closeResiduals()` 收起弹窗，备份现场以便未通过授权时完整恢复；正确统计选中项传入 `NewCleanProgress(len, bytes)`；单项 Bundle ID 卸载复核直接采用原生针对性 API `macWorkspacePaths` 结合卷过滤，剥离全系统 40 万行的全量转储调用。回归见 Note。
 - **禁止回退**：不能等到后台清理结束才关弹窗（会导致进度条在后台被遮挡）；不能在失败时丢弃面板状态与说明（用户需要看失败原因）；不能向进度条传入 0 统计；不能恢复 `BundleIsStillInstalled` 中的全量 `macRegistrationIDs` 调用。
 
+---
+
 ## P92 智能清理导航必须自动触发首扫并提供未扫兜底，页面占位必须保留粒子动画
 
 Note: `2026-10-27-junk-empty-scan-and-apps-spinner.md`
+Paths: `internal/app/root.go`, `internal/ui/junk.go`, `internal/ui/indicators.go`, `internal/ui/apps_page.go`
 
 - **症状**：初次进入「智能清理」页面时中间无内容呈空白，底栏留着 0B 的清理胶囊；「软件卸载」检索中占位呈静态灰字，无任何转动动效。
 - **根因**：①`Navigate(view.Junk)` 遗漏了未扫描自动触发 `scanJunk()`，且 `JunkPage` 缺乏 `!Scanned && !Scanning` 的空状态分支，直接落入 `else` 渲染空容器。②`apps_page.go` 移植时占位仅写了两行纯文本，遗漏了 Rust 的 `LoadingState`（64px 8 瓣轨道旋转圆点 + 呼吸光晕 + 动态省略号）。
 - **防护**：`Navigate(view.Junk)` 未扫描时自动启动扫描；`JunkPage` 增加 `unscannedPrompt` 引导视图与「开始全面扫描」按钮，未扫描时收起底部清理胶囊；在 `indicators.go` 中实现 64px `orbitSpinner` 与 `loadingState`，为「软件卸载」与「智能清理」提供与 Rust 一致的平滑帧绘制粒子动画。回归见 Note。
 - **禁止回退**：不能在 `Navigate(view.Junk)` 时漏掉自动扫描；不能让未扫描的 `JunkPage` 渲染空白；不能在页面扫描占位中使用静态纯文本替代粒子动效。
 
+---
+
 ## P93 Unix 索引里的反斜杠是文件名字符，不能套 Windows 分隔符规则
 
 Note: `2026-10-28-index-native-filenames.md`
+Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_cache_overrides.go`
 
 - **症状**：智能清理反复报 `invalid disk index: unsafe name component`，数百万节点索引无法复用，缓存扫描和构建产物发现退回逐目录遍历。
 - **根因**：合法 macOS 文件名里含反斜杠；全树校验和增量快路径都无条件拒绝 `/` 与 `\`，把 Windows 路径分隔符规则套到了 Unix。
 - **防护**：base/delta 与增量快路径共用 `validDiskIndexName`，遵守本机分隔符；回归覆盖合法名称保存、旧索引加载、路径查找、增量更新与危险名称拒绝。决策及红绿证据见 Note。
 - **禁止回退**：不能在 Unix 上无条件拒绝反斜杠；不能在 Windows 上一并放开；不能只修一条校验路径；不能借修复允许空名、`.`、`..`、斜杠或 NUL；真实损坏须重建，不能跳过坏节点后宣称覆盖完整。
 
+---
+
 ## P94 根挂载点 `/` 不能归一化成空字符串后被共享索引丢弃
 
 Note: `2026-10-28-junk-root-index.md`
+Paths: `internal/core/junk_index.go`
 
 - **症状**：整盘索引成功加载，智能清理仍隐式走 live 遍历，缓存目标继续花数秒逐文件统计。
 - **根因**：`Norm` 去掉尾部分隔符，`normMount("/")` 成了空串；规划器丢根树，query 与卷归属也匹配不到根卷。
 - **防护**：根卷保留 `/`，规划、卷归属与 query 共用根卷包含绝对路径的语义，更具体挂载点继续优先。回归用磁盘上不存在的索引哨兵数据证明真的走索引，见 Note。
 - **禁止回退**：不能只检查 `owner.Load` 成功就宣称扫描复用索引；不能只修规划器而漏 query；不能为了保住根卷改全局 `Norm`；不能把根索引存在当成跳过未知覆盖与实时目标身份检查的理由。
 
+---
+
 ## P95 笔记锚点检查只认 Rust/Python，新增语言会全量误报
 
 Note: `2026-10-28-go-anchor-check.md`
+Paths: `scripts/check-anchors-vs-tests.py`
 
 - **症状**：Go 迁移后 `Bound anchors are real tests` 作业恒红，报告 94 个锚点「不是任何已列出二进制里的测试」，而这些测试在引用文件里真实存在。
 - **根因**：`scripts/check-anchors-vs-tests.py` 只对 `.py` 锚点做文件内 `def` 校验，其余一律和 `cargo test --list` 清单比对；CI 也只产 Rust 清单。Python 锚点曾因同一缺口全红过一次，Go 锚点又重演。
 - **防护**：`.go` 锚点按 `^func <name>(` 在引用文件内校验，与 `.py` 的 `def` 同级；Rust 继续走清单并集。回归见 Note。
 - **禁止回退**：不能把新语言锚点直接塞进 Rust 清单比对；不能因为「Go 测试在 go.yml 里会跑」就删掉 verify-anchors 的绑定检查；新增语言必须先登记声明形式并补一条 red/green。
 
+---
+
 ## P96 页面根列用 Fill() 会越过顶栏压到底部状态栏
 
 Note: `2026-10-28-junk-clean-bar-overlap.md`
+Paths: `internal/ui/junk.go`
 
 - **症状**：窗口高度较矮（约 810 DIP 以下）时，智能清理底部的「已选择清理」胶囊条压到全局状态栏上，按钮底边被窗口裁掉；窗口拉高后自行消失，容易误判为截图裁剪。
 - **根因**：`JunkPage.RenderContent` 的根列用 `Fill()`（高度 100%），它位于 44px 顶栏之后，却按整列高度取尺寸，比剩余空间多出顶栏高度；内容区没有裁剪，多出的部分直接覆盖到底部状态栏。
 - **防护**：页面根列改用 `Grow(1).FillWidth().MinHeight(0)`，与其他页面一致，只占顶栏之后的空间；`TestJunkCleanBarStaysAboveTheStatusBar` 在 900/800/700/600 高度下锁住胶囊条底边不越过状态栏。回归见 Note。
 - **禁止回退**：不能把根列改回 `Fill()`；不能只在窗口高度上做特殊判断（换顶栏高度或 DPI 后又会复发）；不能删除短窗口高度的断言。
 
+---
+
 ## P97 加载指示器不响应减少动画设置，必须始终动
 
 Note: `2026-10-29-indicators-ignore-reduce-motion.md`
+Paths: `internal/ui/indicators.go`
 
 - **症状**：Windows 下扫描没有任何动画，界面像卡死。「调整为最佳性能」、RDP、辅助功能「动画效果」关掉时必现；Rust 版不读该设置、一直动，所以被当成版本回退。先修成 500ms 低频步进，用户在 RDP 下实测仍然觉得不流畅。
 - **根因**：`ReduceMotion` 时各指示器画一张静态图并**不再调用** `Painter.AnimationFrame()`，静默扫描阶段连一帧重绘请求都没有。「减少动画」被实现成了「零重绘」。
 - **防护**：`internal/ui/indicators.go` 的 `indicatorNow` 统一发帧策略——不读 `Preferences().ReduceMotion`，一律 `Painter.AnimationFrame()` + 当前绘制时钟，与 Rust 参照一致；`TestIndicatorsAnimateUnderReducedMotion` 断言四个指示器在该设置下仍持续请求帧且画面变化。回归见 Note。
 - **禁止回退**：不能给加载指示器加回 ReduceMotion / `still` 分支（静止或步进都算回退）；新增加载指示器必须走 `indicatorNow`；MyGo 自带控件的偏好行为不动，那是框架层的事。
 
+---
+
 ## P98 磁盘透镜删除后在内存索引里摘除，不能全量重扫
 
 Note: `2026-10-29-disk-delete-prunes-index.md`
+Paths: `internal/app/disk.go`, `internal/core/disk_tree.go`
 
 - **症状**：磁盘透镜删任意文件后整卷重新加载数秒，浏览位置弹回根目录。
 - **根因**：删除收尾写成 `disk.Loaded=false + scanDisk()`，重解析 $MFT 并重置 `currentNode`；Rust 参照是内存摘除。
 - **防护**：`pruneDiskPaths` 对已从盘上消失的目标 `RemoveSubtreeInplace`，祖先尺寸与 `searchTrees`（同一棵树）自动一致，`currentNode` 退到最深存活祖先；`TestDiskDeletePrunesTreeAndKeepsPosition` 锁定。回归见 Note。
 - **禁止回退**：不能把删除收尾改回整卷重扫；不能摘除仍在盘上的目标（删除失败/被保护跳过的节点必须留下）；改树前必须先取消在飞的文件搜索 goroutine。
 
+---
+
 ## P99 拖拽授权面板的箭头动画不能漏迁，也不能每次显示都重启
 
 Note: `2026-10-29-fda-arrow-bounce.md`
+Paths: `internal/platform/permission_drop_darwin.go`
 
 - **症状**：Go 版完全磁盘访问拖拽提示的箭头静止，没有 Rust 版的弹跳引导。
 - **根因**：只迁移了箭头视图和引用，没有迁移 Core Animation；若在每次轮询显示时无条件添加动画，也会不断重置进度而近乎静止。
 - **防护**：箭头启用 layer，创建与显示时检查 `bounce`；存在则保留，丢失才补挂。参数、幂等与补挂回归见 Note。
 - **禁止回退**：不能用静态箭头替代；不能每次显示覆盖已有动画；不能只在创建时挂载而遗漏再次显示时的恢复。
 
+---
+
 ## P100 敏感文件权限不能只依赖创建模式
 
 Note: `2026-10-29-private-persistence-permissions.md`
+Paths: `internal/core/log.go`
 
 - **症状**：历史、设置和轮转日志为 0644，索引临时文件也可能暴露路径。
 - **根因**：创建模式受 umask 影响，写已有文件不会修改权限，rename 轮转保留旧权限。
 - **防护**：写入前收紧已有文件权限，日志启动时处理旧文件；索引临时文件创建与写入前限制为 0600。回归见 Note。
 - **禁止回退**：不能仅改新建文件模式或仅保护当前日志；不能在收紧失败后继续写敏感内容。
 
+---
+
 ## P101 发现扫描不能逐项复制规则或为标志查询分配完整名字
 
 Note: `2026-10-29-discovery-scan-allocations.md`
+Paths: `internal/core/devscan.go`, `internal/core/rule_directories.go`, `internal/core/disk_tree.go`
 
 - **症状**：整盘索引已在内存，重复扫描仍慢；8352 个命中的发现扫描累计分配约 4.61 GiB。
 - **根因**：每个命中 JSON 深拷贝整份规则包；映射节点的标志与标签查询又反复复制和解码名字。
 - **防护**：每轮共用一份冻结规则，各目标身份与计划仍独立；已校验映射直接读取标志与比较标签名，覆盖和新增节点优先。红绿与语义回归见 Note。
 - **禁止回退**：不能把 `NewRuleRef` 放回逐项命中循环；不能改为共享调用方的可变规则；不能用跳过索引完整校验、标签签名或实时路径证据来换速度。
 
+---
+
 ## P102 增量子树权限失败不能升级成整盘重建
 
 Note: `2026-10-29-index-local-permission-coverage.md`
+Paths: `internal/core/disk_index_macos.go`, `tools/indexbench`
 
 - **症状**：缓存读入只需约 2 秒，重复扫描却每轮等待近 100 秒。
 - **根因**：一个子目录的 EPERM/EACCES 使整次增量失败，交互 owner 随即全盘重建。
 - **防护**：权限失败保留旧子树并标记未知覆盖，其他子树继续更新；成功重扫才恢复覆盖。回归见 Note。
 - **禁止回退**：不能将不可读子树视为空或完整覆盖；不能为避免重建而吞掉其他结构错误或取消。
 
+---
+
 ## P103 索引压实后不能继续在旧映射上累积 delta
 
 Note: `2026-10-29-index-compaction-rebind.md`
+Paths: `internal/core/disk_index_macos.go`, `internal/core/disk_index_persistence.go`
 
 - **症状**：每次水位更新都耗费十几秒重新压实，而非写入很小的增量。
 - **根因**：压实发布了重新编号的新 base，owner 仍持有旧 base 的映射和 slot。
 - **防护**：单写者后台保存完成后完整重载已发布缓存，仅为仍匹配快照与事件水位的 owner 采用新映射，下一轮相对新 base 写入 delta。回归见 Note。
 - **禁止回退**：不能只改 checksum 或放宽 base 绑定检查；不能把旧节点编号直接写入新 base。
 
+---
 
 ## P104 映射树的少量增量不能重建全卷子节点表
 
 Note: `2026-10-29-mapped-snapshot-edges.md`
+Paths: `internal/core/disk_tree.go`
 
 - **症状**：数百万节点的安静刷新仍分配数 GiB，克隆和数组重建各耗时约一秒。
 - **根因**：Clone 与刷新结尾各遍历整卷、解码名字并重建所有边，计数也解码无关名字。
 - **防护**：共享不可变 base 边、复制修改列表与 slot 覆盖；子节点读者统一使用快照视图，计数只读标志；祖先 scratch 为追加节点预留增长容量，不能逐项重分配全卷数组。回归见 Note。
 - **禁止回退**：不能共享可写覆盖列表，不能遗漏 delta 校验或发现通道的边读取。
 
+---
+
 ## P105 部分覆盖不能触发已覆盖代码目录重复遍历
 
 Note: `2026-10-29-partial-index-discovery.md`
+Paths: `internal/core/devscan.go`, `internal/core/junk_index.go`, `tools/indexbench`
 
 - **症状**：单树发现约 1.2 秒，GUI 完整发现却约 17 秒。
 - **根因**：home 下任意 blocked 子树让完整发现规划在索引后再扫描所有 CodeRoots。
 - **防护**：实时回退跳过已做索引发现且完整覆盖的分支，未知与缺项继续实时探测；每轮预处理未知路径，避免逐目录重做所有 gap 的归一和路径比较；CLI 用 product-discovery 覆盖完整规划。回归见 Note。
 - **禁止回退**：不能为加速关闭未知目录回退，不能把单函数基准时间报告为 GUI 总耗时。
 
+---
 
 ## P106 macOS 采集的未来时间戳不能阻止整个检查点保存
 
 Note: `2026-10-30-index-native-time-bounds.md`
+Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_macos.go`
 
 - **症状**：原生文件 mtime 大于 uint32 后，后台保存报 entry exceeds v7 representation，重启重复回放旧水位。
 - **根因**：内存扫描与增量采集保留 64 位时间，但 v7 只存 32 位；spill 已饱和，内存通道遗漏。
 - **防护**：macOS 采集时间采用与 spill 一致的饱和政策，正常值不变；范围错误报告节点和字段，通用写入继续严格验证。回归见 Note。
 - **禁止回退**：不能直接强转回绕到旧时间，不能删格式检查或跳过目标来推进水位；没有现场节点证据不能把所有范围错误都归因为时间。
 
+---
+
 ## P107 增量覆盖清理不能逐文件扫描所有未知缺口
 
 Note: `2026-10-30-index-batch-coverage-clearing.md`
+Paths: `internal/core/disk_index_macos.go`
 
 - **症状**：子树扫描只有百毫秒，应用 2 万条事件却超过十秒。
 - **根因**：每个文件比较全部重扫根，每次删除又逐项清理全部 blocked 路径，反复 filepath.Rel。
 - **防护**：查询规范化路径集合，批量收集清除范围，仅一次过滤旧缺口；新子树的未知覆盖独立追加。回归见 Note。
 - **禁止回退**：不能用裸前缀匹配路径，不能将本轮新缺口或权限失败根一起清掉。
 
+---
 
 ## P108 映射加载不能先复制整树再丢弃副本
 
 Note: `2026-10-30-mapped-index-load.md`
+Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_tree.go`
 
 - **症状**：已有 mmap 的冷加载仍分配 GiB 级 heap，压实重载重复同样成本。
 - **根因**：先完整构造 records、slots、名称和子节点矩阵；小 delta 又重复验证整个基底。
 - **防护**：共用头部与 checksum 验证，直接检查映射记录/CSR，以已校验基底加全量变更验证 delta；子节点视图按小端读取，乱序合法行保留旧 slot 查询顺序。回归见 Note。
 - **禁止回退**：不能跳过名称、父关系、CSR、覆盖、统计或水位检查；不能按机器端序 unsafe 解释数据，不能让新快照修改映射。
 
+---
+
 ## P109 已有序索引压实不能重建矩阵再排序
 
 Note: `2026-10-30-ordered-index-encoding.md`
+Paths: `internal/core/disk_index_cache_format.go`
 
 - **症状**：后台压实仍为数百万节点建立邻接矩阵和 DFS 顺序，再排序回原顺序。
 - **根因**：通用拓扑重排被用于已满足 parent-first 的映射快照，重复分配和解码名字。
 - **防护**：检测有序后直接 remap、按引用重新 intern 名称，在输出 CSR 中累计计数并复用游标；forward-parent 输入仍拓扑重排。回归见 Note。
 - **禁止回退**：不能对 forward-parent 树套用有序写入，不能保留全部旧名字池而不回收死节点名字，不能改持久化 ABI 来掩盖不一致。
 
+---
+
 ## P110 首次 spill 构建不能重复编码发布或接受截断尾名称
 
 Note: `2026-10-30-spill-index-publication.md`
+Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_macos.go`, `internal/core/disk_index_mapped_unix.go`
 
 - **症状**：首次构建落盘重复多次，逐文件祖先聚合、逐记录 syscall 和 heap 物化放大耗时；截断尾名称还能替换旧检查点。
 - **根因**：spill 构建后重编码，owner 又执行 Save；读到完整 header 后将缺失名称的 EOF 当正常结束。
 - **防护**：缓冲两遍读取、倒序聚合；完整验证后按旧水位和 coverage-first 协议发布构建文件，重新加载正式只读映射；名称缺失返回 UnexpectedEOF。回归见 Note。
 - **禁止回退**：不能返回 writer-owned 映射、跳过验证或水位检查；不能为已发布 spill 再保存同一全量树；不能给借用映射 wrapper 自动 unmap。
 
+---
+
 ## P111 原生枚举不能逐目录分配大缓冲或超时提前复用
 
 Note: `2026-10-30-native-walk-buffer-reuse.md`
+Paths: `internal/platform/disk_walk_darwin.go`
 
 - **症状**：百万目录原生扫描累计分配约 249 GiB，GC 与 CPU 开销高。
 - **根因**：每次目录枚举 make 256 KiB；超时采集的底层调用还可能继续运行。
 - **防护**：数组指针池，原生 worker 独占到函数真正结束；返回名称必须与 slab 独立。回归见 Note。
 - **禁止回退**：不能在外层超时/取消时归还仍在使用的缓冲区，不能让返回文件名引用池内存；不能省略 no-follow、dataless 或线程内 errno 保护。
 
+---
+
 ## P112 映射自动回收不能早于裸 CSR 视图的最后一次读取
 
 Note: `2026-10-30-mapped-index-lifetime.md`
+Paths: `internal/core/disk_index_cache.go`, `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_mapped_unix.go`, `internal/core/disk_tree.go`
 
 - **症状**：反复加载遗留旧 mmap；直接加 cleanup 又可能让保留子节点视图的读者访问已解除的映射。
 - **根因**：裸 bytes 不保活持有 mmap 的 owner，GC 可以在最后一次 receiver 使用后运行。
 - **防护**：正式映射登记资源 cleanup，子节点视图持有 owner；数值/名称/头部读取及解析全过程 KeepAlive；外传 header 复制，借用 spill 映射仍由 builder 管理。回归见 Note。
 - **禁止回退**：不能只加 cleanup、切换索引立即 close 旧映射、使 cleanup 参数反向持有 owner，或给借用 spill wrapper 登记回收。
 
+---
+
 ## P113 FSEvents 正向编号差大不能直接证明需要全盘重建
 
 Note: `2026-10-30-event-id-gap-replay.md`
+Paths: `internal/core/disk_index_macos.go`, `internal/platform/fsevents.go`, `internal/platform/fsevents_darwin.go`
 
 - **症状**：已经有缓存，稍后重扫首轮仍等待约一分钟；日志仅因 event-id gap 大于 400 万就 full-scan。
 - **根因**：把全局编号差当作当前根目录的事件数量和历史丢失证据，绕过原生有界回放。
 - **防护**：正向差值交给 Changes；保留 5 秒预算、真实丢失/回绕/根变化检查，只前进到实际交付水位。current 读取失败或回退仍请求重建。回归见 Note。
 - **禁止回退**：不能恢复固定正向编号差触发重建、跳过事件推进到 current、忽略 RequiresFullScan/根重扫；后台仍不能重建整盘。
 
+---
+
 ## P114 固定目标共享规则不能混淆 origin、scope 或目标计划
 
 Note: `2026-10-30-fixed-target-planning.md`
+Paths: `internal/core/categories.go`, `internal/core/plan_rule.go`, `internal/core/rule_bundle.go`, `internal/core/scan_providers.go`
 
 - **症状**：722 个固定目标规划约 0.89 秒、分配 280 MiB；规则复制消除后仍因逐目标对 Norm 分配约 119 MiB。
 - **根因**：每个 provider 引用深拷贝规则，规范化循环反复计算相同路径。
 - **防护**：一轮共享冻结 bundle，返回普通 snapshot 与原始 origin，各 rule/scope 独立观察与计划；去重时保存规范路径供覆盖比较复用。回归见 Note。
 - **禁止回退**：不能共享可变源 Bundle、共享不同 scope 的 RuleRef、改变同源 origin/DeepEqual 去重；不能移除 preserve/冲突检查，实际目标路径不能被缓存键替换。
 
+---
+
 ## P115 原生枚举首批结果可以转交，底层 slab 和 fd 不能提前转交
 
 Note: `2026-10-30-native-enumeration-batches.md`
+Paths: `internal/platform/disk_walk.go`, `internal/platform/disk_walk_darwin.go`, `internal/platform/disk_walk_parser.go`
 
 - **症状**：原生批次逐条扩容后又复制首批，100 文件目录约分配 33 KiB；每个目录无条件包装 os.File。
 - **根因**：忽略已验证的批次数量与独占结果所有权，把 fd 路径也走包装器。
 - **防护**：第一条有效记录后一次预留，首批直接转交已拥有名称的结果；fallback 才包装，defer 只关闭 wrapper 或 raw fd 其中一个。回归见 Note。
 - **禁止回退**：不能让名称引用复用 slab；不能超时提前关闭尚在 syscall 的 fd；不能双重 close 或跳过 no-follow、dataless、部分覆盖与线程内 errno 检查。
 
+---
+
 ## P116 一个不可编码节点不能长期卡住索引检查点
 
 Note: `2026-10-30-persist-quarantine.md`
+Paths: `internal/core/disk_index_persistence.go`
 
 - **症状**：后台保存连续报 entry exceeds v7 representation，事件水位停在旧值，之后每次启动回放更长历史，最终根目录重扫退化为约 72 秒整盘重建。
 - **根因**：写入校验严格拒绝整棵树，失败后没有任何修复或重试，水位无法前进。
 - **防护**：保存因校验失败时在私有克隆上隔离坏节点（时间与计数饱和，名称不可编码的新增节点剪掉并把父目录标为未覆盖）后重试一次；已发布快照不改。回归见 Note。
 - **禁止回退**：不能放宽 v7 写入校验或静默截断名称；不能直接修改已发布给读者的树；剪掉的节点不能不标覆盖缺口，否则发现阶段会把缺失当成不存在。
 
+---
+
 ## P117 目录占用探测超预算只能记未知，Restart Manager 只做只读归属
 
 
 
 Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`、`2026-11-01-junk-streamlined-clean-ux.md`
+Paths: `internal/platform/inuse_windows.go`, `internal/platform/occupancy_windows.go`, `internal/platform/occupancy.go`, `internal/app/junk.go`
 
 
 
@@ -1364,13 +1584,14 @@ Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`、`2026-11-01-junk-streamli
 
 - **测试**：`TestWindowsDirectoryProbeCoversLargeUnlockedTrees`、`TestWindowsProbeDoesNotMistakeHardlinksForExternalLocks`、`TestOccupancyOwnersReportsTheLockingProcess`、`TestJunkDetailsSeparateSkippedInUseFromRealFailures`、`TestJunkPageExclusionsFailuresAndLocalization`、`TestCacheReleaseFailureTreatsSystemOwnersAsSkipped`。
 
-
+---
 
 ## P118 目标的多数失败原因不能代替叶子分类计数
 
 
 
 Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
+Paths: `internal/core/cleaner_targets.go`, `internal/core/cleaner.go`, `internal/app/junk.go`, `internal/cli/junk_execute.go`
 
 
 
@@ -1384,13 +1605,14 @@ Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
 
 - **测试**：`TestTargetFailInfoPreservesMixedFailures`、`TestJunkMixedLeafFailuresKeepErrorAndExactHistory`，红绿证据见 Note。
 
-
+---
 
 ## P119 占用只是提示，不能改变推荐、勾选或可清理量
 
 
 
 Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
+Paths: `internal/core/inuse.go`, `internal/platform/inuse_windows.go`, `rules/windows.toml`
 
 
 
@@ -1404,13 +1626,14 @@ Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
 
 - **测试**：`TestApplyBusyKeepsRecommendationAndSelection`、`TestJunkBusyItemsStayRecommendedAndSelectable`、`TestJunkLateOccupancyKeepsBadgeOnlyAndRealErrors`、`TestJunkSelectionRequiresFreshExactEligibleTarget`、`TestWindowsScanDoesNotProbeTargetFiles`、`TestWindowsThumbnailRulesSelectOnlyCacheDatabaseFiles`，红绿证据见 Note。
 
-
+---
 
 ## P120 Windows 缓存清理按文件独占删除，不能退回按目标整体放弃
 
 
 
 Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
+Paths: `internal/platform/remove_windows.go`, `internal/core/cleaner_targets.go`, `internal/core/cleaner.go`, `internal/core/cleaner_files.go`
 
 
 
@@ -1424,13 +1647,14 @@ Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
 
 - **测试**：`TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`、`TestContentsCleanupSkipsOnlyLockedLeaves`、`TestFailParentPrefersRealErrorsOverSkips`、`TestTreeTargetsKeepWholeTargetOccupancyGate`、`TestJunkLockAfterScanIsSkippedWithoutFailure`，红绿证据见 Note。
 
-
+---
 
 ## P121 智能清理无占用零弹窗开清，有运行应用占用时按应用集中询问一次
 
 
 
 Note: `2026-11-01-junk-close-owner-apps.md`、`2026-11-01-junk-streamlined-clean-ux.md`
+Paths: `internal/core/app_owner.go`, `internal/platform/occupancy_windows.go`, `internal/app/junk.go`, `rules/browsers.toml`
 
 
 
@@ -1444,13 +1668,14 @@ Note: `2026-11-01-junk-close-owner-apps.md`、`2026-11-01-junk-streamlined-clean
 
 - **测试**：`TestOwnerProcessListsMustMatchBrowserRows`、`TestFindRunningAppsMergesDeclaredBrowsersAndLockedDesktopApps`、`TestFindLockedCacheOwnersAttributesSiblingAppAndExcludesCleanerTree`、`TestJunkCleanWithoutRunningOwnersCleansWithoutDialog`、`TestJunkCleanSkipsUncheckedRunningOwnerApps`、`TestJunkCleanSkipAndCleanButtonLeavesBusyCachesUnselected`、`TestJunkCleanQuitsCheckedOwnerAppsFirst`、`TestConfirmationListsRunningAppsAsToggles`、`TestExecuteJunkLeavesRunningOwnerCachesOutUnlessAskedToClose`。
 
-
+---
 
 ## P122 Windows 已退出的祖先 PID 不能让正常应用永远无法关闭
 
 
 
 Note: `2026-11-01-junk-close-owner-apps.md`
+Paths: `internal/platform/cache_ancestry_windows.go`, `internal/platform/cache_release.go`
 
 
 
@@ -1464,13 +1689,14 @@ Note: `2026-11-01-junk-close-owner-apps.md`
 
 - **测试**：`TestCacheOwnerAncestryAcceptsExitedParentsButRefusesCleanerTree`、`TestCleanupClosesWindowlessNativeProcess`。
 
-
+---
 
 ## P123 并行独占删除必须排除自身硬链接句柄，且整轮共享并发上限
 
 
 
 Note: `2026-11-01-bounded-parallel-cleaner.md`
+Paths: `internal/core/cleaner.go`, `internal/core/cleaner_files.go`, `internal/platform/remove_windows.go`
 
 
 
@@ -1484,13 +1710,14 @@ Note: `2026-11-01-bounded-parallel-cleaner.md`
 
 - **测试**：`TestCleanerParallelBudgetCoversNestedWorkAndDrains`、`TestRemoveFileExclusiveWaitsForOwnHardlinkProbe`、`TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`、`TestCleanerRetainsNestedLiveSQLiteFamily`。
 
-
+---
 
 ## P124 部分清理目标必须按 FailInfo 区分真实错误保留与活跃锁尾巴收起
 
 
 
 Note: `2026-11-01-review-fixes.md`、`2026-11-01-junk-streamlined-clean-ux.md`
+Paths: `internal/app/junk.go`, `internal/cli/cli.go`
 
 
 
@@ -1504,13 +1731,14 @@ Note: `2026-11-01-review-fixes.md`、`2026-11-01-junk-streamlined-clean-ux.md`
 
 - **测试**：`TestJunkPartialLeafFailureCollapsesInUseTailAndKeepsRealError`，红绿证据见 Note。
 
-
+---
 
 ## P125 Windows 活跃缓存清理中目录 mtime 跳变、并发自删与映射映像不能误报失败
 
 
 
 Note: `2026-11-01-windows-active-cache-churn-false-failures.md`
+Paths: `internal/core/identity_windows.go`, `internal/platform/remove_windows.go`
 
 
 
@@ -1524,9 +1752,12 @@ Note: `2026-11-01-windows-active-cache-churn-false-failures.md`
 
 - **测试**：`TestIdentityWindowsDirectoryChurnKeepsStableIdentity`、`TestCleanTargetsSurvivesDirectoryChurnAndVanishedFiles`、`TestRemoveFileExclusiveClassifiesMappedImageAsSharingViolation`，自然红绿证据见 Note。
 
+---
+
 ## P126 不支持的清理平台必须返回用法错误 2，不能退化成运行时错误 1
 
 Note: `2026-11-01-headless-core-cli.md`
+Paths: `internal/cli/junk.go`
 
 - **症状**：Linux CI 上 `junk clean --execute` 返回 1，测试期望 2；脚本无法区分“参数或平台不支持”与“运行时失败”。
 - **根因**：平台判断分支直接返回 `ExitError`，与 CLI 退出码契约不一致。
@@ -1534,9 +1765,12 @@ Note: `2026-11-01-headless-core-cli.md`
 - **禁止回退**：不能把该分支改回 `ExitError` 或 `ExitOK`；不能静默跳过执行。
 - **测试**：`TestUnsupportedCleanupExecutionIsUsageError`，红绿证据见 Note。
 
+---
+
 ## P127 磁盘透镜的大目录必须虚拟化，全选必须批量更新选择
 
 Note: `2026-11-01-disk-lens-virtual-list.md`
+Paths: `internal/core/disk_selection.go`, `internal/ui/disk_page.go`
 
 - **症状**：进入含 2643 项的缓存目录后，滚动明显掉帧；点表头全选要卡几秒才显示选中。
 - **根因**：`ui.Scroll` 每帧构建全部 `s.Rows` 的复选框/按钮/tooltip；`DiskSelectionState.Set` 每选一行都扫描全部已选项清理父子覆盖，全选是 O(n²)。
@@ -1544,9 +1778,12 @@ Note: `2026-11-01-disk-lens-virtual-list.md`
 - **禁止回退**：不能把磁盘行列表退回 `ui.Scroll` 全量遍历；不能让 `SetViewSelected` 退回逐行 `Set`；不能为性能改变“最近显式选择优先”的父子覆盖语义——`SetMany` 收尾不能把“有已选祖先”的选择项一律删掉，排除项之下的重新勾选必须保留。
 - **测试**：`TestDiskPageVirtualizesLargeFolderRows`、`TestDiskSelectionSetManyMatchesIndividualSets`、`TestDiskSelectionSetManyKeepsReinclusionUnderExclusion`，红绿证据见 Note。
 
+---
+
 ## P128 其余大列表同样必须虚拟化，清理后的逐项检查与合并重叠判定不能留在主线程
 
 Note: `2026-11-01-ui-list-virtualization.md`
+Paths: `internal/app/root.go`, `internal/core/scanner.go`, `internal/ui/declutter_page.go`, `internal/ui/dev_env_page.go`
 
 - **症状**：Declutter、Dev Env 包列表、应用残留和 Leftover 面板结果集上千时滚动掉帧；清理完成后的列表修剪与磁盘透镜确认框会卡住；大扫描收尾的合并阶段也会停一下。
 - **根因**：这些页面用 `ui.Scroll` 每帧构建全部行；`pruneDeclutter` 在主线程逐项 `os.Stat`；`RequestDeleteSelected` 在主线程递归解析排除项；`MergeDiscovered` 用「发现项 × 固定项」的 `atOrUnder` 双层循环。
@@ -1554,9 +1791,12 @@ Note: `2026-11-01-ui-list-virtualization.md`
 - **禁止回退**：不能把这些大列表退回 `ui.Scroll` 全量构建；不能把 `os.Stat` 或目录递归放回主线程（与 P77 一致）；不能把 `MergeDiscovered` 的重叠判定改回双层 `atOrUnder` 扫描；不能放宽「勾选 + 未失败 + 确实不在」三条摘除条件。
 - **测试**：`TestDeclutterListsVirtualizeLargeResultSets`、`TestDevEnvPackageListVirtualizesLargeInventory`、`TestPruneDeclutterKeepsFailedRows`、`TestSelectedDiskDeleteResolvesTargetsOnWorkerBeforeConfirming`、`TestMergeDiscoveredOverlapCoversBothDirectionsAtPathBoundaries`，红绿证据见 Note。
 
+---
+
 ## P129 磁盘透镜批量删除：已消失的行跳过，未知身份仍整批拒绝
 
 Note: `2026-11-01-disk-delete-vanished-rows.md`
+Paths: `internal/app/root.go`
 
 - **症状**：在 Temp 目录全选后删除，提示「无法冻结目标身份；未删除。」，一项都没删。
 - **根因**：索引落后于磁盘，高频变动目录里总有扫描后已被删除的行；`requestDiskDelete` 只要有一项拿不到身份就整批返回。逐项冻结身份和删除后的逐项 stat 剪枝都在主线程上执行；确认框的释放大小还把已消失项算了进去。
@@ -1564,9 +1804,12 @@ Note: `2026-11-01-disk-delete-vanished-rows.md`
 - **禁止回退**：不能把「拿不到身份」一律当成可跳过（与 P37 一致：未知身份 fail closed）；不能为了能删掉而去掉身份或改成无身份删除；不能把逐项身份冻结或剪枝 stat 放回主线程；确认框大小不能改回选中总量。
 - **测试**：`TestSelectedDiskDeleteSkipsRowsAlreadyGoneFromDisk`、`TestCaptureDiskTargetsSeparatesGoneFromUnfreezable`、`TestDiskDeletePrunesTreeAndKeepsPosition`，红绿证据见 Note。
 
+---
+
 ## P130 整理页分组：展开状态不能置 nil，重复文件不能整组删除，取消不能显示 context canceled
 
 Note: `2026-11-01-declutter-group-safety-and-cancel.md`
+Paths: `internal/app/declutter.go`, `internal/app/root.go`
 
 - **症状**：相似照片清理后点「展开」整页崩溃；重复文件可以把所有副本一起移入废纸篓；取消扫描后状态栏显示英文 `context canceled`。
 - **根因**：剪枝把 `ExpandedPhotoGroups` 置 nil，`TogglePhotoGroup` 写 nil map；清理入口不检查分组是否全选；`failure` 原样输出 `err.Error()`。
@@ -1574,9 +1817,12 @@ Note: `2026-11-01-declutter-group-safety-and-cancel.md`
 - **禁止回退**：不能把 `ExpandedPhotoGroups` 再置为 nil；不能去掉重复文件整组拒绝或改成只警告；不能让取消重新显示原始错误串。
 - **测试**：`TestPhotoGroupExpandWorksAfterPruneAndRescan`、`TestDuplicateCleanRefusesGroupWithEveryCopySelected`、`TestPhotoCleanWarnsWhenWholeGroupSelected`、`TestCancelledReadOnlyJobShowsLocalizedStatus`，红绿证据见 Note。
 
+---
+
 ## P131 磁盘透镜的勾选动作只刷新选择状态，不能重建全部行
 
 Note: `2026-11-01-disk-selection-refresh.md`
+Paths: `internal/app/root.go`, `internal/core/disk_selection.go`, `internal/core/safety.go`
 
 - **症状**：7400 项的目录里每点一次复选框约 55 ms，全选约 60 ms，连续点击发黏。
 - **根因**：勾选后调用 `rebuildDisk`，对每一行重跑保护、白名单、覆盖检查和祖先遍历，而勾选不会改变这些结果。
@@ -1584,9 +1830,12 @@ Note: `2026-11-01-disk-selection-refresh.md`
 - **禁止回退**：不能让选择动作重新调用 `rebuildDisk`；不能让 `ChildSelected` 跳过排除项检查（必须与 `IsSelected` 逐节点一致）。
 - **测试**：`TestDiskSelectionActionsRefreshRowsWithoutRebuilding`、`TestDiskSelectionChildSelectedMatchesAncestorWalk`，红绿证据见 Note。
 
+---
+
 ## P132 冗余整理必须固定移入废纸篓
 
 Note: `2026-11-01-declutter-trash-and-verified-duplicates.md`
+Paths: `internal/core/declutter.go`
 
 - **症状**：冗余整理确认框和结果都说「移入废纸篓，可恢复」，文件却被永久删除。
 - **根因**：`requestArbitraryClean` 对所有调用方读取全局 `DeleteToRecycleBin`，默认关闭；Rust 参照对整理固定用 `RecycleBin`。
@@ -1594,9 +1843,12 @@ Note: `2026-11-01-declutter-trash-and-verified-duplicates.md`
 - **禁止回退**：不能让冗余整理重新跟随全局设置；测试不能为了「看到释放字节」改成真实执行。
 - **测试**：`TestDeclutterCleanAlwaysUsesTrashWhileDiskLensFollowsSetting`，红绿证据见 Note。
 
+---
+
 ## P133 大于 2 MiB 的重复文件必须全文校验后才能分组预选
 
 Note: `2026-11-01-declutter-trash-and-verified-duplicates.md`
+Paths: `internal/core/declutter.go`
 
 - **症状**：两个只差一个字节的 4 MiB 文件被当作重复，其中一个默认勾选待清理。
 - **根因**：参照哈希在 2 MiB 以上只采样五个 16 KiB 区域。
@@ -1604,9 +1856,12 @@ Note: `2026-11-01-declutter-trash-and-verified-duplicates.md`
 - **禁止回退**：不能去掉全文校验，或把「读不完整」的文件放进重复组；未拆分的组 ID 必须保持参照格式。
 - **测试**：`TestDuplicateScanVerifiesFullContentAboveTwoMiB`、`TestDuplicateScanTwoMiBBoundaryMatchesRust`，红绿证据见 Note。
 
+---
+
 ## P134 剪枝改树前必须等搜索读者退出；可用空间只能从系统读取
 
 Note: `2026-11-01-disk-prune-search-reader-and-space.md`
+Paths: `internal/app/disk.go`
 
 - **症状**：race 检测报告剪枝与文件搜索并发读写同一棵树；移入回收站后可用空间凭空增加。
 - **根因**：剪枝只发取消信号就原地改树，搜索不受 `busy()` 限制；剪枝把消失节点的大小加到可用空间。
@@ -1614,9 +1869,12 @@ Note: `2026-11-01-disk-prune-search-reader-and-space.md`
 - **禁止回退**：不能在 UI 线程等待搜索；不能跳过等待或暂停直接改树；不能让新搜索直接覆盖 `searchDone` 而不串联上一轮；不能再按摘除体积推算可用空间；不能绕过 `pruneDiskPaths` 直接调用 `applyDiskPrune`。
 - **测试**：`TestDiskPruneWaitsForSearchReaderAndHoldsNewSearches`、`TestDiskPruneWaitsForEveryEarlierSearchReader`、`TestDiskPruneTakesFreeSpaceFromSystemNotFromPrunedSizes`，红绿证据见 Note。
 
+---
+
 ## P135 开发环境移除后总量与父环境必须跟着变，并在后台重新测量
 
 Note: `2026-11-01-dev-removal-totals.md`
+Paths: `internal/app/apps.go`
 
 - **症状**：移除开发环境或包后，逻辑容量、可释放容量、父环境大小与包数仍显示旧值。
 - **根因**：移除后刻意不重扫，`dropRemovedDevAssets` 只删行。
@@ -1624,9 +1882,12 @@ Note: `2026-11-01-dev-removal-totals.md`
 - **禁止回退**：不能只删行不改统计；不能把立即记账当成精确值而去掉后台测量；后台测量不能变成 busy 任务或覆盖更新的扫描结果。
 - **测试**：`TestDevRemovalKeepsTotalsAndParentInStep`，红绿证据见 Note。
 
+---
+
 ## P136 磁盘透镜全盘大文件不能展示系统保护项；walk 不能跨进 APFS 辅助卷
 
 Note: `2026-11-05-disk-lens-system-volumes.md`
+Paths: `internal/app/root.go`, `internal/core/disk_tree.go`, `internal/core/safety.go`, `internal/platform/disk_walk.go`
 
 - **症状**：全盘大文件榜被 Preboot、swap、sleepimage 占满，全是「系统保护项目」；`/Volumes/Recovery/...` 甚至带删除按钮。
 - **根因**：根卷 walk 只跳过 `/System/Volumes/Data` 和伪根，Preboot/VM 和 `/Volumes` 下的其它挂载被收进 Macintosh HD 树。大文件榜没有 macOS 对等的 `hiddenNTFSMetadata`，保护判断只关删除。`/Volumes/Recovery` 不在 `macPrefixes` 里。
@@ -1634,9 +1895,12 @@ Note: `2026-11-05-disk-lens-system-volumes.md`
 - **禁止回退**：不能为了「空间诚实」把保护文件重新放进全盘大文件；不能在堆外过滤 top-N；不能把 `IsProtected`（含 worktree `Lstat`）放回大文件热路径；不能按 `/Volumes/` 前缀无条件忽略（会打掉外接盘索引）；不能从索引里砍掉整个 `/System` 或 `/private/var/vm` 来代替大文件过滤。
 - **测试**：`TestDiskWalkMirrorPruningAndDatalessCoverage`、`TestDiskWalkHelperVolumesAndMountsSkipped`、`TestLargestFilesSkipsProtectedWithoutStarvingTheList`、`TestLargestFilesHidesWhitelistSubtreeNotLocalSystemName`、`TestLargestFilesHidesMacPrefixSubtrees`、`TestMacSafetyPolicy`、`TestRebuildDiskLargestFilesOmitsProtected`，红绿证据见 Note。
 
+---
+
 ## P137 Windows 大文件榜不能把安装/ servicing 目录当普通可删大文件
 
 Note: `2026-11-28-windows-ui-polish.md`
+Paths: `internal/core/safety.go`, `internal/core/disk_tree.go`, `internal/app/disk.go`
 
 - **症状**：Windows「全盘大文件」把 `Program Files` 下的应用资源、`Windows\Installer` 补丁缓存、`Windows\SoftwareDistribution` 更新缓存列成普通大文件，并给出同样的 Delete 按钮；窄窗口还会把密集布局挤坏。
 - **根因**：中央保护位只保护若干精确系统根和 `Windows` 的关键子树，安装/ servicing 目录的子文件没有单独的「系统管理位置」分类；大文件榜的 Windows 隐藏目录也只覆盖部分 `Windows` 子树。
@@ -1644,9 +1908,12 @@ Note: `2026-11-28-windows-ui-polish.md`
 - **禁止回退**：不要把 `Program Files` 子文件重新交给 Disk Lens 裸删；不要为了开放卸载/包管理通道而改 `IsProtected` 总开关；不要在视图里复制第二份系统路径黑名单；不要把最小窗口尺寸撤掉而不先完成响应式重构。
 - **测试**：`TestWindowsSafetyPolicy`、`TestLargestFilesHidesWindowsManagedSubtrees`，红绿证据见 Note。
 
+---
+
 ## P138 Windows 系统日志和崩溃转储是诊断证据，不能默认永久删除
 
 Note: `2026-11-28-smart-clean-default-diagnostics.md`
+Paths: `internal/core/scan_providers.go`, `internal/ui/junk.go`, `internal/ui/junk_i18n.go`, `rules/engine.toml`, `rules/windows.toml`
 
 - **症状**：`C:\Windows\Logs` 与 `%LOCALAPPDATA%\CrashDumps` 在智能清理推荐项里默认勾选，确认后被永久删除。
 - **根因**：Windows 规则把两类诊断证据标成 `recommended = true`；`D3DSCache` 又错归 Logs，掩盖了“缓存”和“诊断证据”的边界。
@@ -1654,9 +1921,12 @@ Note: `2026-11-28-smart-clean-default-diagnostics.md`
 - **禁止回退**：不能只改类别策略而保留逐 target 的 `recommended = true`（默认勾选单位是 target）；不能隐藏这些目标（用户仍可手动选择）；不能把崩溃转储、`.etl`/CBS/DISM 诊断现场当成可重建缓存；不能把着色器缓存重新归到日志类别。
 - **测试**：`TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache`、`TestJunkPageExclusionsFailuresAndLocalization`，红绿证据见 Note。
 
+---
+
 ## P139 微信、QQ 只能清缓存叶子，聊天数据不能进智能清理，Mac 容器要先有完全磁盘访问
 
 Note: `2026-11-28-chat-app-cache-leaves.md`
+Paths: `rules/windows.toml`, `rules/macos.toml`, `internal/core/rule_paths.go`
 
 - **症状**（预防）：网上大量教程把 `xwechat_files\<wxid>\msg`、`WeChat Files\...\FileStorage\Image|Video|File`、`Tencent Files\...\FileRecv`、`nt_data` 说成「可清理」，照搬会永久删掉用户收到的图片和文件，旧的再也下载不回来；删 `db_storage` / `Msg` / `nt_db` 就是删聊天记录。
 - **根因**：聊天应用把可重建缓存和用户数据放在同一棵目录下，目录名（`cache`、`Image`）不能说明能不能重建。
@@ -1668,6 +1938,7 @@ Note: `2026-11-28-chat-app-cache-leaves.md`
 ## P140 Windows 厂商配置项反查不能因单条值命中就整键删除共享注册表键
 
 Note: `2026-11-28-windows-shared-vendor-regkey.md`
+Paths: `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_policy.go`
 
 - **症状**：卸载「腾讯移动应用引擎」后，`HKCU\Software\AMD\HKIDs` 被标为「确定 · 厂商配置项」并默认勾选待整键删除；该键实际是 AMD 显卡驱动记录本机二十余个系统与第三方进程的共享表。
 - **根因**：`scanWindowsResidualRegistry` 在 `SOFTWARE` 前两级子键做值文本反查时，只要任意一条值包含安装路径就整键标 `ResidualVendorRegKey`（`Certain`），既不排除系统/跨应用硬件共享命名空间，也不检验键内是否包含其他外部程序路径或同厂商兄弟子键；`mentions` 亦缺少路径边界校验。
