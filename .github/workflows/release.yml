@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "v*"
-      - "[0-9]+.*"
   workflow_dispatch:
 
 concurrency:
@@ -14,12 +13,17 @@ concurrency:
 permissions:
   contents: write
 
-# 发布包由 Go 产品构建。资产名与包内结构与 Rust 时期完全相同：
-# 已安装的 Rust 与 Go 版本的更新器都按这些名字、zip 里的 quick-cleaner.exe /
-# QuickCleaner.app 认领更新，改名会让存量用户收不到更新。
+# 发布包由 `go tool mygo build`（配置见 mygo.json）构建，应用通过 MyGo 内置
+# 更新器升级：每个目标一份签名的 update-<target>.json 与
+# quick-cleaner-<ver>-<target>.tar.gz。MYGO_UPDATER_PRIVATE_KEY 必须与
+# mygo.json 的 updates.publicKey 成对，否则构建失败。
 #
-# 签名按 secrets 是否存在自动启用，缺省时与 Rust 时期行为一致
-# （Windows 不签名，macOS ad-hoc）：
+# 同一份签名产物还按旧名重新打包（P73）：v0.0.24 及更早的 Rust / Go 更新器
+# 只认 quick-cleaner-windows-x86_64.zip、quick-cleaner-macos-*.zip 与
+# .sha256，以及 zip 里的 quick-cleaner.exe / QuickCleaner.app。删掉这些资产，
+# 存量用户就再也到不了用 MyGo 更新的版本。
+#
+# 签名按 secrets 是否存在自动启用：
 #   WINDOWS_SIGN_PFX_BASE64, WINDOWS_SIGN_PASSWORD
 #   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, MACOS_SIGN_IDENTITY
 #   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   （公证；需要上面的 Developer ID）
@@ -39,20 +43,38 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME#v}"
           version=$(sed -nE 's/^const Version = "([0-9.]+)".*/\1/p' internal/app/root.go)
-          if [ "$tag" != "$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match internal/app Version $version"
+          config=$(jq -r .version mygo.json)
+          if [ "$tag" != "$version" ] || [ "$tag" != "$config" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, internal/app Version $version and mygo.json version $config must agree"
             exit 1
           fi
       - name: Windows resources are current
         run: go run ./tools/winres -check
 
-  build-windows:
-    name: Build & Release (Windows x86_64)
+  draft-release:
+    name: Create draft release
     needs: verify
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+
+  build-windows:
+    name: Build (Windows x86_64)
+    needs: [verify, draft-release]
+    if: always() && needs.verify.result == 'success' && needs.draft-release.result != 'failure'
     runs-on: windows-latest
     env:
       WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
-      WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+      MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
@@ -65,35 +87,62 @@ jobs:
           go vet ./...
           go test ./...
 
-      - name: Import signing certificate
-        if: env.WINDOWS_SIGN_PFX_BASE64 != '' && env.WINDOWS_SIGN_PASSWORD != ''
+      - name: Use the signing certificate
+        if: env.WINDOWS_SIGN_PFX_BASE64 != '' && env.MYGO_WINDOWS_CERTIFICATE_PASSWORD != ''
         shell: pwsh
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP "quick-cleaner-sign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
-          "WINDOWS_SIGN_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $c = Get-Content mygo.json -Raw | ConvertFrom-Json
+          $c.windows | Add-Member -NotePropertyName certificate -NotePropertyValue $pfx
+          $c | ConvertTo-Json -Depth 10 | Set-Content mygo.json -Encoding utf8NoBOM
 
-      - name: Package Windows distribution
+      - name: Build
         shell: pwsh
-        run: ./scripts/package-windows.ps1 -OutputDir dist
+        run: |
+          $upload = @()
+          if ($env:GITHUB_REF -like "refs/tags/*") { $upload = @("-upload") }
+          go tool mygo build -platform windows/amd64 -skip-installer @upload
+          if ($LASTEXITCODE -ne 0) { throw "mygo build failed" }
+
+      - name: Legacy update asset
+        shell: pwsh
+        run: |
+          $name = "quick-cleaner-windows-x86_64"
+          $stage = "dist/legacy/$name"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item dist/windows-amd64/quick-cleaner.exe $stage/
+          foreach ($doc in "README.md", "README_zh.md", "LICENSE") {
+              if (Test-Path $doc) { Copy-Item $doc "$stage/" }
+          }
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/legacy/$name.zip"
+          $hash = (Get-FileHash -Path "dist/legacy/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          # 不带 BOM：旧更新器逐字解析 "<hex>  <name>"。
+          [IO.File]::WriteAllText((Resolve-Path dist/legacy).Path + "\$name.zip.sha256", "$hash  $name.zip`n", (New-Object Text.UTF8Encoding $false))
+          Remove-Item -Recurse -Force $stage
+          if ($env:GITHUB_REF -like "refs/tags/*") {
+              gh release upload $env:GITHUB_REF_NAME "dist/legacy/$name.zip" "dist/legacy/$name.zip.sha256" --clobber
+              if ($LASTEXITCODE -ne 0) { throw "upload failed" }
+          }
 
       - name: Remove signing certificate
         if: always()
         shell: pwsh
         run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "quick-cleaner-sign.pfx")
 
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64
           path: |
-            dist/quick-cleaner-windows-x86_64.zip
-            dist/quick-cleaner-windows-x86_64.zip.sha256
+            dist/windows-amd64/*.tar.gz
+            dist/windows-amd64/*.json
+            dist/legacy/*
           retention-days: 7
 
   build-macos:
-    name: Build & Release (macOS Universal, aarch64, x86_64)
-    needs: verify
+    name: Build (macOS Universal, arm64, amd64)
+    needs: [verify, draft-release]
+    if: always() && needs.verify.result == 'success' && needs.draft-release.result != 'failure'
     runs-on: macos-latest
     env:
       MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -102,6 +151,8 @@ jobs:
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
@@ -114,7 +165,7 @@ jobs:
           go vet ./...
           go test ./...
 
-      - name: Import Developer ID certificate
+      - name: Import Developer ID certificate and notary credentials
         if: env.MACOS_CERT_P12_BASE64 != '' && env.MACOS_CERT_PASSWORD != '' && env.MACOS_SIGN_IDENTITY_SECRET != ''
         run: |
           keychain="$RUNNER_TEMP/quick-cleaner-sign.keychain-db"
@@ -128,69 +179,58 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/cert.p12"
           echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY_SECRET" >> "$GITHUB_ENV"
-
-      - name: Package macOS distributions
-        run: |
-          chmod +x scripts/package-macos.sh scripts/sign-and-notarize.sh
-          mkdir -p dist
-          notarize=false
-          if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
-            notarize=true
+          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
+            xcrun notarytool store-credentials notary --keychain "$keychain" \
+              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            jq --arg k "$keychain" '.macos.notarize = {keychainProfile: "notary", keychain: $k}' mygo.json > "$RUNNER_TEMP/mygo.json"
+            mv "$RUNNER_TEMP/mygo.json" mygo.json
           fi
+
+      - name: Build
+        run: |
+          args=(-platform darwin/universal,darwin/arm64,darwin/amd64 -skip-dmg -sign "${MACOS_SIGN_IDENTITY:--}")
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then args+=(-upload); fi
+          go tool mygo build "${args[@]}"
+
+      - name: Legacy update assets
+        run: |
+          mkdir -p dist/legacy
           # universal 为推荐包（同时支持 Apple Silicon 与 Intel）
           for variant in universal:universal aarch64:arm64 x86_64:amd64; do
             name="${variant%%:*}"
-            arch="${variant#*:}"
-            ./scripts/package-macos.sh "dist/$name" "$arch"
-            if [ "$notarize" = true ]; then
-              ./scripts/sign-and-notarize.sh "dist/$name/QuickCleaner.app" "$MACOS_SIGN_IDENTITY" "$APPLE_ID" "$APPLE_TEAM_ID" "$APPLE_APP_PASSWORD"
-            fi
-            (cd "dist/$name" && zip -r -y "../quick-cleaner-macos-$name.zip" QuickCleaner.app)
-            shasum -a 256 "dist/quick-cleaner-macos-$name.zip" | awk -v n="quick-cleaner-macos-$name.zip" '{print $1"  "n}' > "dist/quick-cleaner-macos-$name.zip.sha256"
-            rm -rf "dist/$name"
+            target="darwin-${variant#*:}"
+            stage="$(mktemp -d)"
+            # 改 bundle 目录名不影响签名与公证票据；旧更新器只认 QuickCleaner.app。
+            ditto "dist/$target/quick-cleaner.app" "$stage/QuickCleaner.app"
+            (cd "$stage" && zip -qr -y "$GITHUB_WORKSPACE/dist/legacy/quick-cleaner-macos-$name.zip" QuickCleaner.app)
+            rm -rf "$stage"
+            (cd dist/legacy && shasum -a 256 "quick-cleaner-macos-$name.zip" > "quick-cleaner-macos-$name.zip.sha256")
           done
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            gh release upload "$GITHUB_REF_NAME" dist/legacy/* --clobber
+          fi
 
       - name: Remove signing keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/quick-cleaner-sign.keychain-db" 2>/dev/null || true
 
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: macos-binaries
+          name: macos
           path: |
-            dist/quick-cleaner-macos-*.zip
-            dist/quick-cleaner-macos-*.zip.sha256
+            dist/darwin-*/*.tar.gz
+            dist/darwin-*/*.json
+            dist/legacy/*
           retention-days: 7
 
   publish-release:
     name: Publish GitHub Release
     needs: [build-windows, build-macos]
-    runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
-
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-
-      - name: Flatten artifact directories
-        run: |
-          find dist -name "*.zip" -exec mv {} dist/ \;
-          find dist -name "*.sha256" -exec mv {} dist/ \;
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/quick-cleaner-windows-x86_64.zip
-            dist/quick-cleaner-windows-x86_64.zip.sha256
-            dist/quick-cleaner-macos-universal.zip
-            dist/quick-cleaner-macos-universal.zip.sha256
-            dist/quick-cleaner-macos-aarch64.zip
-            dist/quick-cleaner-macos-aarch64.zip.sha256
-            dist/quick-cleaner-macos-x86_64.zip
-            dist/quick-cleaner-macos-x86_64.zip.sha256
-          generate_release_notes: true
-          draft: false
-          prerelease: false
+      # 发布之后 releases/latest/download/update-*.json 才指向这一版，
+      # 所以只在所有平台都上传完之后发布。
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

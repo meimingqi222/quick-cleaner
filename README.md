@@ -89,9 +89,8 @@ cd quick-cleaner
 
 go test ./...
 go run ./cmd/quick-cleaner --no-elevate      # not a dry run: actions still modify files
-go run ./tools/winres                        # after changing internal/app Version
-pwsh ./scripts/package-windows.ps1           # dist/quick-cleaner-windows-x86_64.zip
-./scripts/package-macos.sh dist universal    # dist/QuickCleaner.app (on macOS)
+go run ./tools/winres                        # after changing internal/app Version (keep mygo.json version equal)
+go tool mygo build -platform darwin/universal,windows/amd64 -skip-installer   # dist/<target>/ (macOS app needs a Mac)
 ```
 
 ---

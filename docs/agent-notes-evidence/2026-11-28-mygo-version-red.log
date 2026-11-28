@@ -1,0 +1,5 @@
+--- FAIL: TestMygoConfigVersionMatchesProductVersion (0.00s)
+    update_click_test.go:91: mygo.json version "0.0.25" != internal/app Version "0.0.24"
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.724s
+FAIL

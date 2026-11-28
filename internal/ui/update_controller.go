@@ -2,14 +2,10 @@ package ui
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
-	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 type UpdatePreferences struct {
@@ -25,32 +21,30 @@ type UpdateSnapshot struct {
 	ManualCheckError                  string
 }
 
-type updateHost interface {
-	Packaged() bool
-	Cleanup()
-	Cache() (string, bool)
-	Extract(string, string) (string, error)
-	Install(string) error
+// UpdateService is the app's updater, mygo.Updater in the product. Check
+// returns nil when the app is up to date.
+type UpdateService interface {
+	Enabled() bool
+	Check(ctx context.Context) (*AvailableUpdate, error)
 }
 
-type nativeUpdateHost struct{}
-
-func (nativeUpdateHost) Packaged() bool        { return platform.IsPackagedInstall() }
-func (nativeUpdateHost) Cleanup()              { platform.CleanupPreviousUpdateLeftovers() }
-func (nativeUpdateHost) Cache() (string, bool) { return platform.UpdateCacheDir() }
-func (nativeUpdateHost) Extract(zip, cache string) (string, error) {
-	return core.ExtractUpdateZip(zip, cache)
+// AvailableUpdate is a newer release. Install downloads it, checks its
+// signature and replaces the app on disk; the new version runs after the
+// app relaunches.
+type AvailableUpdate struct {
+	Version, Notes, ReleaseURL string
+	Install                    func(ctx context.Context, progress func(done, total int64)) error
 }
-func (nativeUpdateHost) Install(payload string) error { return platform.ApplyUpdateAndRestart(payload) }
 
 // UpdateController owns update work, not windows. The product observes Changes,
-// reads Snapshot on its UI thread, and quits only after ReadyToQuit. Discovery
-// downloads in the background but never installs without an explicit action.
+// reads Snapshot on its UI thread, and relaunches only after ReadyToQuit.
+// Discovery never downloads: Install replaces the app's files, so it starts
+// only from an explicit Download.
 type UpdateController struct {
 	mu              sync.Mutex
 	state           UpdateSnapshot
-	client          *core.UpdateHTTPClient
-	host            updateHost
+	service         UpdateService
+	pending         *AvailableUpdate
 	persist         func(UpdatePreferences)
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -60,15 +54,11 @@ type UpdateController struct {
 
 // persist runs serialized with state changes and must not call back into the
 // controller. It updates only update preferences, not unrelated product settings.
-func NewUpdateController(version string, prefs UpdatePreferences, persist func(UpdatePreferences)) *UpdateController {
-	return newUpdateController(version, prefs, persist, core.NewUpdateHTTPClient(version), nativeUpdateHost{})
-}
-
-func newUpdateController(version string, prefs UpdatePreferences, persist func(UpdatePreferences), client *core.UpdateHTTPClient, host updateHost) *UpdateController {
+func NewUpdateController(version string, prefs UpdatePreferences, persist func(UpdatePreferences), service UpdateService) *UpdateController {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &UpdateController{
-		state:  UpdateSnapshot{Status: core.UpdateStatus{Kind: core.UpdateIdle, CurrentVersion: version}, Preferences: cloneUpdatePreferences(prefs)},
-		client: client, host: host, persist: persist, ctx: ctx, cancel: cancel, changes: make(chan struct{}, 1),
+		state:   UpdateSnapshot{Status: core.UpdateStatus{Kind: core.UpdateIdle, CurrentVersion: version}, Preferences: cloneUpdatePreferences(prefs)},
+		service: service, persist: persist, ctx: ctx, cancel: cancel, changes: make(chan struct{}, 1),
 	}
 }
 
@@ -83,6 +73,10 @@ func cloneUpdatePreferences(p UpdatePreferences) UpdatePreferences {
 	}
 	return p
 }
+
+// Enabled reports whether this build can update itself: a released build
+// installed where it can write.
+func (c *UpdateController) Enabled() bool { return c.service.Enabled() }
 
 func (c *UpdateController) Snapshot() UpdateSnapshot {
 	c.mu.Lock()
@@ -134,12 +128,7 @@ func (c *UpdateController) SetAutoCheck(enabled bool) {
 func (c *UpdateController) StartScheduler() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.host.Packaged() || c.ctx.Err() != nil {
-		return
-	}
-	// Backup cleanup still runs when automatic checks are disabled.
-	c.host.Cleanup()
-	if c.schedulerCancel != nil || !c.state.Preferences.AutoCheck {
+	if !c.service.Enabled() || c.ctx.Err() != nil || c.schedulerCancel != nil || !c.state.Preferences.AutoCheck {
 		return
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
@@ -162,24 +151,23 @@ func (c *UpdateController) StartScheduler() {
 func (c *UpdateController) Check(manual bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.ctx.Err() != nil || !c.host.Packaged() || (!manual && !c.state.Preferences.AutoCheck) || c.state.Checking {
+	if c.ctx.Err() != nil || !c.service.Enabled() || (!manual && !c.state.Preferences.AutoCheck) || c.state.Checking {
 		return
 	}
 	switch c.state.Status.Kind {
-	case core.UpdateDownloading, core.UpdateVerifying, core.UpdateDownloaded, core.UpdateInstalling:
+	case core.UpdateDownloading, core.UpdateDownloaded, core.UpdateInstalling:
 		return
 	}
 	current := c.state.Status.CurrentVersion
 	skipped := cloneUpdatePreferences(c.state.Preferences).SkippedVersion
 	c.state.Checking = true
 	c.state.Status = core.UpdateStatus{Kind: core.UpdateChecking, CurrentVersion: current}
+	c.pending = nil
 	c.notifyLocked()
 	go func() {
-		release, err := c.client.FetchLatestRelease(c.ctx, 15*time.Second)
-		var next core.UpdateStatus
-		if err == nil {
-			next, err = core.EvaluateRelease(current, &release, core.CandidateAssetNames(core.CurrentTarget()))
-		}
+		ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
+		up, err := c.service.Check(ctx)
+		cancel()
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.ctx.Err() != nil {
@@ -196,12 +184,11 @@ func (c *UpdateController) Check(manual bool) {
 			c.failLocked(core.UpdateCheck, err)
 			return
 		}
-		if next.Kind == core.UpdateAvailable && core.IsSkipped(next.LatestVersion, skipped) {
-			next = core.UpdateStatus{Kind: core.UpdateNotAvailable, CurrentVersion: current}
-		}
-		c.state.Status = next
-		if next.Kind == core.UpdateAvailable {
-			c.startDownloadLocked()
+		if up == nil || core.IsSkipped(up.Version, skipped) {
+			c.state.Status = core.UpdateStatus{Kind: core.UpdateNotAvailable, CurrentVersion: current}
+		} else {
+			c.pending = up
+			c.state.Status = core.UpdateStatus{Kind: core.UpdateAvailable, CurrentVersion: current, LatestVersion: up.Version, Notes: up.Notes, ReleaseURL: up.ReleaseURL}
 		}
 		c.notifyLocked()
 	}()
@@ -238,63 +225,40 @@ func (c *UpdateController) SkipVersion() {
 	c.state.ShowDialog = false
 	if c.state.Status.Kind == core.UpdateAvailable {
 		c.state.Status = core.UpdateStatus{Kind: core.UpdateNotAvailable, CurrentVersion: c.state.Status.CurrentVersion}
+		c.pending = nil
 	}
 	c.notifyLocked()
 }
 
+// StartDownload downloads, verifies and installs the available update. The
+// running app is untouched; the new version runs after Install relaunches.
 func (c *UpdateController) StartDownload() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.ctx.Err() == nil {
-		c.startDownloadLocked()
-	}
-}
-
-func (c *UpdateController) startDownloadLocked() {
-	if c.state.Status.Kind != core.UpdateAvailable {
+	if c.ctx.Err() != nil || c.state.Status.Kind != core.UpdateAvailable || c.pending == nil {
 		return
 	}
-	cache, ok := c.host.Cache()
-	if !ok {
-		c.failLocked(core.UpdateDownload, fmt.Errorf("update cache dir unavailable"))
-		return
-	}
-	s := c.state.Status
+	up, s := c.pending, c.state.Status
 	s.Kind = core.UpdateDownloading
+	s.Progress = core.DownloadProgress{}
 	c.state.Status = s
 	c.notifyLocked()
 	go func() {
-		zip := filepath.Join(cache, s.AssetName)
-		err := c.client.DownloadToFile(c.ctx, s.AssetURL, zip, func(transferred uint64, total *uint64) {
+		err := up.Install(c.ctx, func(done, total int64) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if c.ctx.Err() != nil {
+			if c.ctx.Err() != nil || c.state.Status.Kind != core.UpdateDownloading {
 				return
 			}
-			p := core.DownloadProgress{Transferred: transferred, Total: total}
-			if total != nil && *total > 0 {
-				p.Percent = min(float32(100), float32(transferred)/float32(*total)*100)
+			p := core.DownloadProgress{Transferred: uint64(max(done, 0))}
+			if total > 0 {
+				t := uint64(total)
+				p.Total = &t
+				p.Percent = min(float32(100), float32(done)/float32(total)*100)
 			}
 			c.state.Status.Progress = p
 			c.notifyLocked()
 		})
-		var payload string
-		if err == nil {
-			var sidecar string
-			sidecar, err = c.client.FetchText(c.ctx, s.ChecksumURL, 20*time.Second)
-			if err == nil {
-				err = os.WriteFile(filepath.Join(cache, s.AssetName+".sha256"), []byte(sidecar), 0600)
-			}
-			if err == nil {
-				err = core.VerifyChecksum(zip, sidecar)
-			}
-			if err == nil {
-				err = c.ctx.Err()
-			}
-			if err == nil {
-				payload, err = c.host.Extract(zip, cache)
-			}
-		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.ctx.Err() != nil {
@@ -304,27 +268,15 @@ func (c *UpdateController) startDownloadLocked() {
 			c.failLocked(core.UpdateDownload, err)
 			return
 		}
-		c.state.Status = core.UpdateStatus{Kind: core.UpdateDownloaded, CurrentVersion: s.CurrentVersion, LatestVersion: s.LatestVersion, Payload: payload}
+		c.pending = nil
+		c.state.Status = core.UpdateStatus{Kind: core.UpdateDownloaded, CurrentVersion: s.CurrentVersion, LatestVersion: s.LatestVersion, ReleaseURL: s.ReleaseURL}
 		c.notifyLocked()
 	}()
 }
 
-// PrepareDownloaded records a payload the way a finished download does.
-// Product clicks reach Install only after that download; tests adopt a local
-// payload so the click can be driven without the network.
-func (c *UpdateController) PrepareDownloaded(latest, payload string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ctx.Err() != nil {
-		return
-	}
-	current := c.state.Status.CurrentVersion
-	c.state.Status = core.UpdateStatus{Kind: core.UpdateDownloaded, CurrentVersion: current, LatestVersion: latest, Payload: payload}
-	c.notifyLocked()
-}
-
 // Install returns true when the existing busy-work confirmation must be shown.
 // Confirmation is per click, not retained after a failed install or a retry.
+// The update is already on disk; Install only asks the app to relaunch.
 func (c *UpdateController) Install(busy, confirmed bool) (needsConfirmation bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -336,20 +288,8 @@ func (c *UpdateController) Install(busy, confirmed bool) (needsConfirmation bool
 	}
 	s := c.state.Status
 	c.state.Status = core.UpdateStatus{Kind: core.UpdateInstalling, CurrentVersion: s.CurrentVersion, LatestVersion: s.LatestVersion}
+	c.state.ReadyToQuit = true
 	c.notifyLocked()
-	go func() {
-		err := c.host.Install(s.Payload)
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if err != nil {
-			c.failLocked(core.UpdateInstall, err)
-			return
-		}
-		// Once the detached helper exists, cancellation must not lose the quit
-		// handoff: it is waiting for this process before replacing any files.
-		c.state.ReadyToQuit = true
-		c.notifyLocked()
-	}()
 	return false
 }
 

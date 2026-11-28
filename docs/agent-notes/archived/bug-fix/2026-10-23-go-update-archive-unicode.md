@@ -1,6 +1,8 @@
 # Agent Note: Go update archive keys preserve Rust Unicode lowercasing
 
 Status: implemented
+Archived: 2026-11-28
+Superseded-by: 2026-11-28-mygo-builtin-updater.md
 
 ## Problem
 
@@ -31,7 +33,7 @@ future Rust release. No update is downloaded from or installed on a real host.
 
 ## Verification
 
-- `internal/core/updater_test.go::TestUpdaterArchiveUnicodeCollisionParity`
+- TestUpdaterArchiveUnicodeCollisionParity in internal/core/updater_test.go (deleted 2026-11-28 with the archive extractor; MyGo extracts updates now)
 
 Proved: manufactured red — after checking the expected mappings with rustc
 1.99.1's unchanged str::to_lowercase, replacing only the archive key's casing

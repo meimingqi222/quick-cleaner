@@ -81,8 +81,6 @@ func UpdateSidebarLabel(lang Language, version string, status core.UpdateStatus,
 		return updateText(lang, "有新版本", "Update available") + " " + status.LatestVersion, true
 	case core.UpdateDownloading:
 		return updateText(lang, "正在下载…", "Downloading…"), true
-	case core.UpdateVerifying:
-		return updateText(lang, "正在校验…", "Verifying…"), true
 	case core.UpdateDownloaded:
 		return updateText(lang, "重启安装", "Restart to install") + " " + status.LatestVersion, true
 	case core.UpdateInstalling:

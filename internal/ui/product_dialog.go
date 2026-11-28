@@ -273,8 +273,6 @@ func (s UpdateDialog) Render(c *ui.Context, a UpdateDialogActions) {
 		}
 	case core.UpdateDownloading:
 		title, label = t.downloading, t.downloading
-	case core.UpdateVerifying:
-		title, label = t.verifying, t.verifying
 	case core.UpdateDownloaded:
 		title, body, label, enabled, primaryAction = "v"+status.LatestVersion, t.ready, t.restart, true, a.Install
 	case core.UpdateInstalling:

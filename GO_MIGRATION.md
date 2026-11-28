@@ -130,17 +130,21 @@ are compared without regenerating expected baselines.
   ID suffix. This deliberately departs from Rust. Stable Go candidate
   order can change ambiguous/capped photo grouping relative to Rust HashMap
   iteration. Native decoder/ARM64 arithmetic parity remains unverified.
-- **Packaging:** `.github/workflows/release.yml` builds Go with
-  `scripts/package-windows.ps1` and `scripts/package-macos.sh`. The Windows
-  executable is a GUI-subsystem binary with Rust's icon, version strings and
-  manifest from `cmd/quick-cleaner/rsrc_windows_amd64.syso`; regenerate it
-  with `go run ./tools/winres` after changing `internal/app.Version` (CI runs
-  `-check`). The macOS bundle keeps Rust's identifier, executable name and
-  `assets/icon.icns`. Authenticode, Developer ID and notarization run only when
-  their secrets exist; otherwise Windows is unsigned and macOS is ad-hoc, as
-  before. The Windows package was accepted by both updaters' extraction and
-  checksum code. A notarized bundle and an end-to-end update on real
-  machines have not been run.
+- **Packaging and updates:** `.github/workflows/release.yml` builds with
+  `go tool mygo build` (config in `mygo.json`), and the app updates itself
+  through MyGo's built-in `mygo.Updater`: signed `update-<target>.json`
+  manifests and `quick-cleaner-<ver>-<target>.tar.gz` archives, verified with
+  the ed25519 key in `mygo.json` (`MYGO_UPDATER_PRIVATE_KEY` signs them in CI).
+  The release also repackages the same signed builds under the legacy asset
+  names (`quick-cleaner-windows-x86_64.zip`, `quick-cleaner-macos-*.zip` plus
+  `.sha256`, with `quick-cleaner.exe` / `QuickCleaner.app` inside) so installs
+  from v0.0.24 and earlier, whose own updaters look for those, still reach the
+  MyGo-updating version. The Windows executable keeps Rust's icon, version
+  strings and manifest from `cmd/quick-cleaner/rsrc_windows_amd64.syso`
+  (MyGo uses an existing `.syso`); regenerate it with `go run ./tools/winres`
+  after changing `internal/app.Version`. Authenticode, Developer ID and
+  notarization run only when their secrets exist. A notarized bundle and an
+  end-to-end update on real machines have not been run.
 
 Do not call the Go product natively accepted while these gates remain. Do not
 claim improved build speed over the Rust build; no controlled before/after

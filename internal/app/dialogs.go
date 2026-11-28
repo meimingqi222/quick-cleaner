@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"runtime"
 	"time"
 
@@ -102,8 +103,23 @@ func (r *Root) checkPermission() {
 	}()
 }
 
+// mygoUpdates installs the signed releases that `mygo build` publishes on
+// GitHub (mygo.json updates).
+type mygoUpdates struct{}
+
+func (mygoUpdates) Enabled() bool { return mygo.Updater.Enabled() }
+func (mygoUpdates) Check(ctx context.Context) (*view.AvailableUpdate, error) {
+	up, err := mygo.Updater.Check(ctx)
+	if err != nil || up == nil {
+		return nil, err
+	}
+	return &view.AvailableUpdate{Version: up.Version, Notes: up.Notes, ReleaseURL: releasePage + "v" + up.Version, Install: up.Install}, nil
+}
+
+const releasePage = "https://github.com/meimingqi222/quick-cleaner/releases/tag/"
+
 func (r *Root) startUpdates() {
-	r.updates = view.NewUpdateController(Version, view.UpdatePreferences{AutoCheck: r.settings.AutoCheckUpdates, SkippedVersion: r.settings.SkippedUpdateVersion, LastCheckAt: r.settings.LastUpdateCheckAt}, nil)
+	r.updates = view.NewUpdateController(Version, view.UpdatePreferences{AutoCheck: r.settings.AutoCheckUpdates, SkippedVersion: r.settings.SkippedUpdateVersion, LastCheckAt: r.settings.LastUpdateCheckAt}, nil, mygoUpdates{})
 	u := r.updates
 	ctx := r.ctx
 	go func() {
@@ -134,8 +150,9 @@ func (r *Root) startUpdates() {
 						r.message("当前已是最新版本。", "You are up to date.")
 					}
 					if snapshot.ReadyToQuit {
+						// The update is on disk; the relaunched process runs it.
 						r.Close()
-						mygo.App.Quit()
+						mygo.App.Relaunch()
 					}
 				})
 			}
@@ -162,7 +179,7 @@ func (r *Root) refreshUpdateChrome() {
 }
 
 func (r *Root) onVersionClick() {
-	switch view.VersionClickKind(r.update.Status, r.update.Checking, platform.IsPackagedInstall()) {
+	switch view.VersionClickKind(r.update.Status, r.update.Checking, r.updates != nil && r.updates.Enabled()) {
 	case view.VersionClickInstall:
 		r.requestInstallUpdate()
 	case view.VersionClickOpen:

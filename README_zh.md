@@ -86,9 +86,8 @@ cd quick-cleaner
 
 go test ./...
 go run ./cmd/quick-cleaner --no-elevate      # 不是演练模式：确认后的操作照样会改动文件
-go run ./tools/winres                        # 修改 internal/app 的 Version 后重新生成 Windows 资源
-pwsh ./scripts/package-windows.ps1           # 生成 dist/quick-cleaner-windows-x86_64.zip
-./scripts/package-macos.sh dist universal    # 生成 dist/QuickCleaner.app（需在 macOS 上）
+go run ./tools/winres                        # 修改 internal/app 的 Version 后重新生成 Windows 资源（mygo.json 的 version 同步改）
+go tool mygo build -platform darwin/universal,windows/amd64 -skip-installer   # 产物在 dist/<目标>/（macOS 应用需在 Mac 上构建）
 ```
 
 ---

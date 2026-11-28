@@ -1,0 +1,4 @@
+=== RUN   TestMygoConfigVersionMatchesProductVersion
+--- PASS: TestMygoConfigVersionMatchesProductVersion (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.331s

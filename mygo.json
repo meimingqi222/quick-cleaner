@@ -1,0 +1,24 @@
+{
+  "name": "quick-cleaner",
+  "slug": "quick-cleaner",
+  "identifier": "com.quickcleaner.app",
+  "version": "0.0.24",
+  "copyright": "Copyright © 2026 QuickCleaner",
+  "icon": "assets/icon-512.png",
+  "main": "./cmd/quick-cleaner",
+  "out": "dist",
+  "updates": { "publicKey": "voYZu4BAo83jiE1Uczig/VIrMOHWZd/Ye0tO0uwb65U=", "github": "meimingqi222/quick-cleaner" },
+  "macos": {
+    "icon": "assets/icon.icns",
+    "minimumSystemVersion": "10.15",
+    "infoPlist": {
+      "CFBundleName": "QuickCleaner",
+      "CFBundleDisplayName": "QuickCleaner",
+      "CFBundleDevelopmentRegion": "en",
+      "CFBundleLocalizations": ["en", "zh-Hans"],
+      "NSHumanReadableCopyright": "Copyright © 2026 QuickCleaner",
+      "NSRequiresAquaSystemAppearance": false
+    }
+  },
+  "windows": { "displayName": "QuickCleaner" }
+}

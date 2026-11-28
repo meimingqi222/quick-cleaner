@@ -267,11 +267,14 @@ Note: `2026-10-05-updater-arch-fallback-and-detach.md`
   - macOS helper：`setsid` + `trap '' HUP` + stdio 接到 `/dev/null`。
   - Windows helper：`CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`，
     job 不允许 breakaway 时去掉该标志再 spawn。
-  - 两个 helper 的脚本与 spawn 现由 `../gpui-app-kit/crates/update-installer`
-    单点维护，`src/platform/*/updater.rs` 只做预检和缓存路径；改 kit 时同样受本条约束。
+  - 2026-11-28 起更新由 MyGo 内置 `mygo.Updater` 安装（见
+    `2026-11-28-mygo-builtin-updater.md`）：每个构建目标内嵌自己的
+    `update-<target>.json`，universal 与单架构各订阅各的，不存在跨架构回退；
+    macOS 换 bundle 的脚本由 MyGo 在退出后执行。上面的 Rust 防护是历史记录。
 - **改更新安装交接时**：
-  - 禁止把「另一个 CPU 的 zip」放进候选列表当 fallback。
-  - 禁止再改回「裸 spawn bash/powershell、不脱离父进程」。
+  - 禁止把「另一个 CPU 的包」放进任何目标的清单或旧名 zip 当 fallback
+    （release 里 `aarch64` 只能装 `darwin-arm64` 的产物，`x86_64` 只能装 `darwin-amd64`）。
+  - 禁止再改回「裸 spawn bash/powershell、不脱离父进程」的自研 helper。
 
 ---
 
@@ -948,8 +951,8 @@ Note: `2026-10-28-release-assets-resources.md`
 
 - **症状**：一旦改名或改包内结构，已安装用户的更新器找不到资产或载荷，静默停在旧版本；exe 少了资源，资源管理器、任务栏和窗口都退回默认图标，版本信息也是空的。
 - **根因**：Rust 与 Go 两套更新器都按固定资产名（`quick-cleaner-windows-x86_64.zip`、`quick-cleaner-macos-{universal,aarch64,x86_64}.zip` 及 `.sha256`）和 zip 内的 `quick-cleaner.exe` / `QuickCleaner.app` 认领更新。Go 没有 build.rs，图标、版本信息和清单全靠 `cmd/quick-cleaner/rsrc_windows_amd64.syso`；MyGo 的窗口类加载 ID 为 1 的图标资源。
-- **防护**：`scripts/package-windows.ps1` / `scripts/package-macos.sh` 保持 Rust 时期的名字、结构、bundle id 与图标；`tools/winres` 按 `internal/app` 的 `Version` 生成与 Rust `winres` 相同的资源，CI 与 release 都跑 `go run ./tools/winres -check`，release 还校验 tag 与 `Version` 一致。测试见 `tools/winres/main_test.go`。
-- **禁止回退**：不能改资产名、zip 内结构、bundle id 或可执行文件名；不能删除或不再生成 `.syso`；改版本号后不能跳过 `go run ./tools/winres`；不能换成 mygo 自带清单（缺 `asInvoker` 与 `longPathAware`）。
+- **防护**：2026-11-28 起发布由 `go tool mygo build` 构建，应用用 MyGo 内置更新器（`update-<target>.json` + tar.gz）；`.github/workflows/release.yml` 把同一份签名产物再按旧名打包成上面四个 zip 与 `.sha256`（zip 根目录是 `quick-cleaner.exe` / `QuickCleaner.app`），给仍用旧更新器的存量用户当桥接。MyGo 构建 Windows 时使用仓库已有的 `.syso`；`tools/winres` 按 `internal/app` 的 `Version` 生成资源，CI 与 release 都跑 `go run ./tools/winres -check`，release 还校验 tag、`Version` 与 `mygo.json` 的 version 三者一致（`TestMygoConfigVersionMatchesProductVersion`）。测试见 `tools/winres/main_test.go`。
+- **禁止回退**：不能删掉旧名 zip 与 `.sha256`、改它们的名字或 zip 内结构；不能改 bundle id 或可执行文件名（`mygo.json` 的 `name` 决定可执行文件名，必须是 `quick-cleaner`）；不能删除或不再生成 `.syso`（否则 MyGo 会换上自带清单，缺 `asInvoker` 与 `longPathAware`）；改版本号后不能跳过 `go run ./tools/winres`，也不能只改 `Version` 不改 `mygo.json`；不能更换 `updates.publicKey`（已安装版本会拒绝所有新更新）。
 
 ## P74 托盘存在时，退出不能被“关闭即隐藏到托盘”吞掉
 
@@ -994,6 +997,7 @@ Note: `2026-10-25-single-instance.md`
 - **症状**：重复打开会多开；或者每次重复打开都先弹 UAC；或者普通权限的启动看不到管理员实例，又开出一个。
 - **根因**：管理员进程创建的内核对象默认带 High 完整性标签，普通进程无法打开或写入；MyGo 的单实例套接字放在临时目录，提权到另一个管理员账户时目录也不同；检测放在提权之后就会先弹 UAC。
 - **防护**：会话级 `Local\` 互斥量和唤醒事件，SDDL 授予已认证用户同步与发信号权限，并把完整性标签降为 Medium；句柄不可继承；`main` 在 `RelaunchAsAdminIfNeeded` 之前调用 `InstanceRunning`，提权后再 `AcquireInstance`，抢锁失败也只唤醒。回归见 Note。
+- **更新重启**：`App.Relaunch` 在旧进程退出前就启动新进程，`run.go` 在 `OnQuit` 里调 `platform.ReleaseInstance()` 先交出互斥量和唤醒事件（`TestReleasedInstanceLetsTheRelaunchTakeOver`）；不能去掉，否则更新后新进程只唤醒正在退出的旧进程，应用不再回来。
 - **禁止回退**：不能在 Windows 上改用 MyGo 的套接字锁；不能去掉 SDDL 里的 `S:(ML;;NW;;;ME)`；不能把检测挪到提权之后；不能让互斥量句柄可继承；不能改成 `Global\\`。
 
 ## P79 路径断言不能比较 8.3 短名与长名

@@ -58,6 +58,22 @@ func TestSecondLaunchFindsAndWakesTheInstance(t *testing.T) {
 	}
 }
 
+// App.Relaunch starts the new copy before this process exits; once the old
+// instance releases, the new launch must take over instead of waking it.
+func TestReleasedInstanceLetsTheRelaunchTakeOver(t *testing.T) {
+	isolatedInstance(t)
+	if !AcquireInstance() {
+		t.Fatal("acquire")
+	}
+	ReleaseInstance()
+	if InstanceRunning() {
+		t.Fatal("a released instance still looks like it runs")
+	}
+	if !AcquireInstance() || instance.mutex == 0 || instance.wake == 0 {
+		t.Fatal("the relaunched copy could not become the instance")
+	}
+}
+
 // A plain launch must reach an elevated instance: both objects carry a
 // Medium label, and the mutex must not be inherited by children that may
 // outlive the app (the update helper).

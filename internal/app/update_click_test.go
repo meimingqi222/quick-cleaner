@@ -1,8 +1,9 @@
 package app
 
 import (
-	"path/filepath"
-	"strings"
+	"context"
+	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -10,30 +11,31 @@ import (
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
-func stageDownloadedUpdate(t *testing.T, r *Root) {
-	t.Helper()
-	r.updates = view.NewUpdateController(Version, view.UpdatePreferences{}, nil)
-	// The file is absent, so the platform helper returns before it can spawn.
-	r.updates.PrepareDownloaded("0.0.17", filepath.Join(t.TempDir(), "missing-payload.exe"))
-	r.update = r.updates.Snapshot()
+type installedUpdate struct{}
+
+func (installedUpdate) Enabled() bool { return true }
+func (installedUpdate) Check(context.Context) (*view.AvailableUpdate, error) {
+	return &view.AvailableUpdate{Version: "9.9.9", Install: func(context.Context, func(int64, int64)) error { return nil }}, nil
 }
 
-func waitUpdateInstall(t *testing.T, r *Root) core.UpdateStatus {
+func stageDownloadedUpdate(t *testing.T, r *Root) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		status := r.updates.Snapshot().Status
-		if status.Kind == core.UpdateError && status.Operation == core.UpdateInstall {
-			if !strings.Contains(status.Message, "update payload missing") && !strings.Contains(status.Message, "unsupported platform for app update") {
-				t.Fatalf("install did not reach the platform helper: %s", status.Message)
+	r.updates = view.NewUpdateController(Version, view.UpdatePreferences{}, nil, installedUpdate{})
+	t.Cleanup(r.updates.Close)
+	await := func(kind core.UpdateStatusKind) {
+		deadline := time.Now().Add(5 * time.Second)
+		for r.updates.Snapshot().Status.Kind != kind {
+			if time.Now().After(deadline) {
+				t.Fatalf("update did not reach %v: %+v", kind, r.updates.Snapshot().Status)
 			}
-			return status
+			time.Sleep(10 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("install did not reach the platform helper: %+v", status)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	r.updates.Check(true)
+	await(core.UpdateAvailable)
+	r.updates.StartDownload()
+	await(core.UpdateDownloaded)
+	r.update = r.updates.Snapshot()
 }
 
 func TestDownloadedSidebarClickInstallsWhenIdle(t *testing.T) {
@@ -43,10 +45,9 @@ func TestDownloadedSidebarClickInstallsWhenIdle(t *testing.T) {
 	if r.confirming || r.confirmation.Open {
 		t.Fatal("idle downloaded click opened a confirmation")
 	}
-	if r.update.Status.Kind != core.UpdateInstalling && r.update.Status.Kind != core.UpdateError {
-		t.Fatalf("idle click did not install: %+v", r.update.Status)
+	if s := r.updates.Snapshot(); s.Status.Kind != core.UpdateInstalling || !s.ReadyToQuit {
+		t.Fatalf("idle click did not hand off the relaunch: %+v", s)
 	}
-	waitUpdateInstall(t, r)
 }
 
 func TestDownloadedSidebarClickConfirmsOnlyWhileATaskIsBusy(t *testing.T) {
@@ -69,8 +70,24 @@ func TestDownloadedSidebarClickConfirmsOnlyWhileATaskIsBusy(t *testing.T) {
 		t.Fatal("second busy click did not confirm")
 	}
 	r.resolveConfirmation(r.confirmation.ID, true)
-	if r.update.Status.Kind != core.UpdateInstalling && r.update.Status.Kind != core.UpdateError {
-		t.Fatalf("accepted busy click did not install: %+v", r.update.Status)
+	if s := r.updates.Snapshot(); s.Status.Kind != core.UpdateInstalling || !s.ReadyToQuit {
+		t.Fatalf("accepted busy click did not hand off the relaunch: %+v", s)
 	}
-	waitUpdateInstall(t, r)
+}
+
+// mygo build stamps update manifests with mygo.json's version while the app
+// compares against Version; a mismatch makes every release look new forever
+// or never.
+func TestMygoConfigVersionMatchesProductVersion(t *testing.T) {
+	data, err := os.ReadFile("../../mygo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct{ Version string }
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Version != Version {
+		t.Fatalf("mygo.json version %q != internal/app Version %q", cfg.Version, Version)
+	}
 }

@@ -182,6 +182,8 @@ func TestDeclutterPoliciesAreEventsAndPhotoExpansion(t *testing.T) {
 	if !tt.HasText("photo-6.jpg") || !tt.HasText("▲ Collapse") {
 		t.Fatal(tt.Texts())
 	}
+	// The expanded group pushes Collapse below the fold; scroll to it as a user would.
+	tt.Scroll(550, 400, 0, 400)
 	if err := tt.Click("▲ Collapse"); err != nil {
 		t.Fatal(err)
 	}

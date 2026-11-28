@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`scripts/package-windows.ps1` 和 `.github/workflows/release.yml` 保持 Windows 资产名，macOS 发布工作流生成 universal、aarch64 和 x86_64 资产；macOS 包装由 `scripts/package-macos.sh` 完成。`tools/winres` 从产品版本生成 Windows 资源，CI 和 release 检查资源是否同步。更新器选择名与发布名和包内载荷必须一致。
+`.github/workflows/release.yml` 保持 Windows 资产名，macOS 发布工作流生成 universal、aarch64 和 x86_64 资产。2026-11-28 起打包改由 `go tool mygo build` 完成，旧名资产由工作流从 MyGo 产物重新打包，作为旧更新器的桥接（见 `2026-11-28-mygo-builtin-updater.md`），原 `scripts/package-*.sh/ps1` 已删除。`tools/winres` 从产品版本生成 Windows 资源，CI 和 release 检查资源是否同步。更新器选择名与发布名和包内载荷必须一致。
 
 ## Alternatives considered
 

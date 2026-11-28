@@ -47,6 +47,9 @@ func Run() error {
 		window.OnRestore(visibility(false))
 		mygo.App.OnBeforeQuit(r.onBeforeQuit)
 		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { r.Close() })
+		// MyGo starts a relaunched copy right after OnQuit, while this
+		// process still holds the Windows instance mutex.
+		mygo.App.OnQuit(platform.ReleaseInstance)
 		mygo.App.OnActivate(func(bool) {
 			if !r.closed {
 				r.showMain()

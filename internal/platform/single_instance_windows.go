@@ -88,6 +88,19 @@ func AcquireInstance() bool {
 	return true
 }
 
+// ReleaseInstance gives up the instance objects as the app exits. MyGo
+// starts the relaunched copy (App.Relaunch, after an update) while this
+// process still runs; holding the mutex until exit would make that copy wake
+// us and quit, so nothing would come back.
+func ReleaseInstance() {
+	for _, h := range []*windows.Handle{&instance.mutex, &instance.wake} {
+		if *h != 0 {
+			windows.CloseHandle(*h)
+			*h = 0
+		}
+	}
+}
+
 // WakeRunningInstance asks the running instance to show its window. The
 // launch that the user just started holds the foreground right and hands it
 // over, so the woken window may come to the front. The instance may still

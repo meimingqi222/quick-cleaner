@@ -100,8 +100,6 @@ func TestProductDialogUpdateStatesAndEvents(t *testing.T) {
 					if !tt.HasText("38%") {
 						t.Fatal("progress")
 					}
-				case core.UpdateVerifying:
-					label = txt.verifying
 				case core.UpdateDownloaded:
 					label, want = txt.restart, "install"
 					if !tt.HasText(txt.ready) {
