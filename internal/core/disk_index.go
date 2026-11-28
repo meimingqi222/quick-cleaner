@@ -666,6 +666,8 @@ func parallelLstatPaths(ctx context.Context, paths []string) ([]lstatOutcome, er
 	return outcomes, nil
 }
 
+var diskIndexHardLinkCheck = platform.FileHasCrossDirHardLinksDetail
+
 func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexChanges, source DiskIndexSource) (ScanResult, error) {
 	if original.Tree == nil || changes.RequiresFullScan {
 		return ScanResult{}, ErrDiskIndexRebuildNeeded
@@ -678,6 +680,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		path := canonicalIndexPath(source, raw)
 		key := diskIndexPathKey(path)
 		if key == mountKey {
+			log.Printf("[disk index] rebuild-detail reason=must-rescan-mount")
 			return ScanResult{}, ErrDiskIndexRebuildNeeded
 		}
 		if !diskIndexPathWithin(path, mount) || ignoredIndexPath(source, path, mount) {
@@ -703,6 +706,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 				}
 				bKey := diskIndexPathKey(blocked)
 				if bKey == mountKey {
+					log.Printf("[disk index] rebuild-detail reason=blocked-mount")
 					return ScanResult{}, ErrDiskIndexRebuildNeeded
 				}
 				if _, dup := mustSeen[bKey]; dup {
@@ -719,6 +723,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		path        string
 		size, mtime uint64
 		removed     bool
+		skip        bool
 	}
 	var roots, uncertain []string
 	var files []fileChange
@@ -790,7 +795,9 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 	// NTFS directory totals can include links missing from the tree's navigable
 	// paths. Reconcile deletions and subtree replacement before editing those totals.
 	var removed []uint32
-	for _, change := range files {
+	var hardLinkIndices []int
+	for i := range files {
+		change := &files[i]
 		if rescanned.contains(change.path) {
 			continue
 		}
@@ -803,9 +810,84 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 			continue
 		}
 		if original.Tree.ntfs {
-			if crossDir, known := platform.FileHasCrossDirHardLinks(change.path); crossDir || !known {
+			// A file already present with the exact same name and allocated size
+			// cannot alter any directory total or unique size even if hard-linked.
+			if idx, ok := original.Tree.FindNodeByPath(change.path); ok &&
+				!original.Tree.IsDir(idx) &&
+				original.Tree.EntryName(idx) == filepath.Base(change.path) &&
+				original.Tree.SizeOf(idx) == change.size {
+				continue
+			}
+			hardLinkIndices = append(hardLinkIndices, i)
+		}
+	}
+	if len(hardLinkIndices) > 0 {
+		type hardLinkOutcome struct {
+			crossDir     bool
+			known        bool
+			inaccessible bool
+			err          error
+		}
+		hlOutcomes := make([]hardLinkOutcome, len(hardLinkIndices))
+		workerCount := min(8, len(hardLinkIndices))
+		if workerCount == 1 {
+			if err := ctx.Err(); err != nil {
+				return ScanResult{}, err
+			}
+			c, k, inacc, e := diskIndexHardLinkCheck(files[hardLinkIndices[0]].path)
+			hlOutcomes[0] = hardLinkOutcome{crossDir: c, known: k, inaccessible: inacc, err: e}
+		} else {
+			hlJobs := make(chan int, workerCount*2)
+			var hlWG sync.WaitGroup
+			for range workerCount {
+				hlWG.Go(func() {
+					for pos := range hlJobs {
+						if ctx.Err() != nil {
+							continue
+						}
+						c, k, inacc, e := diskIndexHardLinkCheck(files[hardLinkIndices[pos]].path)
+						hlOutcomes[pos] = hardLinkOutcome{crossDir: c, known: k, inaccessible: inacc, err: e}
+					}
+				})
+			}
+			for pos := range hardLinkIndices {
+				if ctx.Err() != nil {
+					break
+				}
+				hlJobs <- pos
+			}
+			close(hlJobs)
+			hlWG.Wait()
+			if err := ctx.Err(); err != nil {
+				return ScanResult{}, err
+			}
+		}
+		inaccessibleCount := 0
+		var sampleInaccessibleErr error
+		for pos, out := range hlOutcomes {
+			if out.crossDir {
+				log.Printf("[disk index] rebuild-detail reason=cross-dir-hardlink checked=%d", len(hardLinkIndices))
 				return ScanResult{}, ErrDiskIndexRebuildNeeded
 			}
+			if !out.known {
+				if out.inaccessible {
+					// Match Lstat permission failures: leave the existing tree
+					// entry untouched and record unknown coverage rather than
+					// forcing a whole-volume MFT rebuild for a locked system file.
+					files[hardLinkIndices[pos]].skip = true
+					uncertain = append(uncertain, files[hardLinkIndices[pos]].path)
+					inaccessibleCount++
+					if sampleInaccessibleErr == nil {
+						sampleInaccessibleErr = out.err
+					}
+					continue
+				}
+				log.Printf("[disk index] rebuild-detail reason=hardlink-unknown checked=%d error=%v", len(hardLinkIndices), out.err)
+				return ScanResult{}, ErrDiskIndexRebuildNeeded
+			}
+		}
+		if inaccessibleCount > 0 {
+			log.Printf("[disk index] hardlink check inaccessible=%d checked=%d sample_error=%v", inaccessibleCount, len(hardLinkIndices), sampleInaccessibleErr)
 		}
 	}
 	var estimated uint64
@@ -815,6 +897,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		}
 	}
 	if len(roots) > 20_000 || (estimated > 50_000 && float64(estimated)/float64(max(uint64(1), original.Tree.FileCountOf(0))) > 0.20 && !diskIndexCoversChildren(mount, roots)) {
+		log.Printf("[disk index] rebuild-detail reason=subtree-budget roots=%d estimated=%d", len(roots), estimated)
 		return ScanResult{}, ErrDiskIndexRebuildNeeded
 	}
 	type subtreeResult struct {
@@ -838,6 +921,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 					continue
 				}
 				if !info.IsDir() {
+					log.Printf("[disk index] rebuild-detail reason=root-not-dir")
 					results[i].err = ErrDiskIndexRebuildNeeded
 					continue
 				}
@@ -887,6 +971,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		}
 	}
 	if original.Tree.pruneTouchesKnownHardLinks(removed) {
+		log.Printf("[disk index] rebuild-detail reason=prune-known-hardlinks removed=%d", len(removed))
 		return ScanResult{}, ErrDiskIndexRebuildNeeded
 	}
 	if denied > 0 {
@@ -900,7 +985,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 	updated.Tree.blocked = nil
 	cleared := make(diskIndexPathSet)
 	for _, change := range files {
-		if rescanned.contains(change.path) {
+		if change.skip || rescanned.contains(change.path) {
 			continue
 		}
 		if change.removed {
@@ -910,6 +995,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 			cleared.add(change.path)
 		} else {
 			updated.Tree.UpsertFileWithMtime(change.path, change.size, change.mtime)
+			cleared.add(change.path)
 		}
 	}
 	for i, root := range roots {
@@ -918,6 +1004,7 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		}
 		subtree := results[i].scan
 		if subtree != nil && subtree.Tree == nil && subtree.Spill == nil {
+			log.Printf("[disk index] rebuild-detail reason=empty-subtree-scan")
 			return ScanResult{}, ErrDiskIndexRebuildNeeded
 		}
 		parent, ok := updated.Tree.FindNodeByPath(filepath.Dir(root))

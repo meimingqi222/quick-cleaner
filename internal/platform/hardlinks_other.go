@@ -8,3 +8,9 @@ package platform
 func FileHasCrossDirHardLinks(string) (bool, bool) {
 	return false, true
 }
+
+// FileHasCrossDirHardLinksDetail is the non-Windows counterpart to
+// FileHasCrossDirHardLinks.
+func FileHasCrossDirHardLinksDetail(string) (crossDir bool, known bool, inaccessible bool, err error) {
+	return false, true, false, nil
+}

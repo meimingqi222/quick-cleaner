@@ -227,7 +227,11 @@ func ReadUSNChanges(ctx context.Context, volume VolumeID, sinceJournalID uint64,
 	defer windows.CloseHandle(hint)
 
 	resolver := newUSNFRNResolver(hint, mount)
+	resolver.lookupDirectory = newUSNDirectoryLookup(ctx, h)
 	changes := ReduceUSNRecords(mount, cacheDir, sinceJournalID, sinceUSN, info, loopRes.records, resolver.resolve)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	changes.RawEventCount = loopRes.rawCount
 	changes.Incomplete = loopRes.incomplete
 	return changes, nil
@@ -250,49 +254,59 @@ func openUSNHintHandle(mount string) (windows.Handle, error) {
 }
 
 type usnFRNResolver struct {
-	hint  windows.Handle
-	mount string
-	memo  map[uint64]usnResolvedPath
+	mount           string
+	lookupPath      func(uint64) (string, error)
+	lookupDirectory func(uint64) (USNRecord, error)
+	memo            map[uint64]usnResolvedPath
+	directories     map[uint64]USNRecord
 }
 
 type usnResolvedPath struct {
 	path string
-	ok   bool
+	err  error
 }
 
 func newUSNFRNResolver(hint windows.Handle, mount string) *usnFRNResolver {
+	mount = usnNormalizeMount(mount)
 	return &usnFRNResolver{
-		hint:  hint,
-		mount: usnNormalizeMount(mount),
-		memo:  make(map[uint64]usnResolvedPath),
+		mount: mount,
+		lookupPath: func(frn uint64) (string, error) {
+			return resolveFRNByHandle(hint, mount, frn)
+		},
+		memo: make(map[uint64]usnResolvedPath),
 	}
 }
 
-func (r *usnFRNResolver) resolve(frn uint64) (string, bool) {
+func (r *usnFRNResolver) resolve(frn uint64) (string, error) {
 	if isUSNRootFRN(frn) {
-		return r.mount, true
+		return r.mount, nil
 	}
 	if cached, ok := r.memo[frn]; ok {
-		return cached.path, cached.ok
+		return cached.path, cached.err
 	}
-	path, ok := resolveFRNByHandle(r.hint, r.mount, frn)
-	r.memo[frn] = usnResolvedPath{path: path, ok: ok}
-	return path, ok
+	path, err := r.lookupPath(frn)
+	if r.lookupDirectory != nil && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		mftPath, mftErr := r.resolveFromMFT(frn)
+		if mftErr == nil {
+			path, err = mftPath, nil
+		} else {
+			err = fmt.Errorf("%w; FSCTL_ENUM_USN_DATA: %w", err, mftErr)
+		}
+	}
+	r.memo[frn] = usnResolvedPath{path: path, err: err}
+	return path, err
 }
 
-func resolveFRNByHandle(hint windows.Handle, mount string, frn uint64) (string, bool) {
-	if isUSNRootFRN(frn) {
-		return mount, true
-	}
+func resolveFRNByHandle(hint windows.Handle, mount string, frn uint64) (string, error) {
 	if err := usnOpenFileByID.Find(); err != nil {
-		return "", false
+		return "", fmt.Errorf("load OpenFileById: %w", err)
 	}
 	desc := usnFileIDDescriptor{
 		Size:   uint32(unsafe.Sizeof(usnFileIDDescriptor{})),
 		Type:   0, // FileIdType
 		FileID: frn,
 	}
-	raw, _, _ := usnOpenFileByID.Call(
+	raw, _, callErr := usnOpenFileByID.Call(
 		uintptr(hint),
 		uintptr(unsafe.Pointer(&desc)),
 		0,
@@ -303,7 +317,7 @@ func resolveFRNByHandle(hint windows.Handle, mount string, frn uint64) (string, 
 	runtime.KeepAlive(&desc)
 	fh := windows.Handle(raw)
 	if fh == windows.InvalidHandle || fh == 0 {
-		return "", false
+		return "", fmt.Errorf("OpenFileById: %w", callErr)
 	}
 	defer windows.CloseHandle(fh)
 
@@ -321,15 +335,15 @@ func resolveFRNByHandle(hint windows.Handle, mount string, frn uint64) (string, 
 				}
 				continue
 			}
-			return "", false
+			return "", fmt.Errorf("FileNameInfo: %w", err)
 		}
 		nameLenU := binary.LittleEndian.Uint32(buf[0:4])
 		if nameLenU%2 != 0 || uint64(nameLenU) > uint64(len(buf)-4) {
-			return "", false
+			return "", errors.New("malformed FileNameInfo response")
 		}
 		nameLen := int(nameLenU)
 		if nameLen == 0 {
-			return mount, true
+			return mount, nil
 		}
 		units := make([]uint16, nameLen/2)
 		for i := range units {
@@ -337,8 +351,8 @@ func resolveFRNByHandle(hint windows.Handle, mount string, frn uint64) (string, 
 		}
 		rel := strings.TrimPrefix(string(utf16.Decode(units)), `\`)
 		if rel == "" {
-			return mount, true
+			return mount, nil
 		}
-		return usnJoinPath(mount, rel), true
+		return usnJoinPath(mount, rel), nil
 	}
 }

@@ -1,0 +1,6 @@
+go test ./internal/platform -run ^TestUSNReduceReportsFirstUnresolvedRecord$ -count=1
+--- FAIL: TestUSNReduceReportsFirstUnresolvedRecord (0.00s)
+    usn_test.go:359: expected diagnostic for first unresolved record, got "UnresolvedFRN"
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.814s
+FAIL

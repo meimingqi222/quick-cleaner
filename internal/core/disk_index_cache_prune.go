@@ -201,6 +201,7 @@ func (c *DiskIndexCache) PruneOrphansKeeping(keep ...VolumeID) (int, error) {
 			if i == 0 {
 				removed++
 				delete(diskIndexWrites.watermarks, path)
+				delete(diskIndexWrites.volumes, path)
 			}
 		}
 	}

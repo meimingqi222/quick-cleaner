@@ -430,9 +430,9 @@ func BuildMacWalkSpillIndexWatermark(cache *DiskIndexCache, volume VolumeID, roo
 	if err := out.Close(); err != nil {
 		return nil, err
 	}
-	diskIndexWrites.Lock()
-	defer diskIndexWrites.Unlock()
-	if prev, ok := diskIndexWrites.watermarks[base]; ok && watermarkIsStale(wm, prev) {
+	unlock := lockDiskIndexVolume(base)
+	defer unlock()
+	if prev, ok := getDiskIndexWatermark(base); ok && watermarkIsStale(wm, prev) {
 		return nil, ErrDiskIndexStale
 	}
 	if previous, err := cache.load(volume); err == nil && watermarkIsStale(wm, previous.Watermark()) {
@@ -446,7 +446,7 @@ func BuildMacWalkSpillIndexWatermark(cache *DiskIndexCache, volume VolumeID, roo
 	if err := replaceDiskIndexFile(tmp, base); err != nil {
 		return nil, err
 	}
-	diskIndexWrites.watermarks[base] = wm
+	setDiskIndexWatermark(base, wm)
 	if err := syncDiskIndexDirectory(base); err != nil {
 		return nil, err
 	}

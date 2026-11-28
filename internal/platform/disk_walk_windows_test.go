@@ -238,9 +238,9 @@ func TestUSNOpenFileByIDResolvesRealTempFile(t *testing.T) {
 	defer windows.CloseHandle(hint)
 
 	resolver := newUSNFRNResolver(hint, mount)
-	resolved, ok := resolver.resolve(frn)
-	if !ok {
-		t.Fatalf("resolveFRN(%#x) failed", frn)
+	resolved, err := resolver.resolve(frn)
+	if err != nil {
+		t.Fatalf("resolveFRN(%#x): %v", frn, err)
 	}
 	// Resolve canonical long names on both sides to avoid 8.3 short-name mismatch (P79).
 	wantCanon, ok1 := CanonicalAppPath(filePath)
@@ -249,11 +249,11 @@ func TestUSNOpenFileByIDResolvesRealTempFile(t *testing.T) {
 		t.Fatalf("resolved = %q (canon %q, ok=%v), want %q (canon %q, ok=%v)", resolved, gotCanon, ok2, filePath, wantCanon, ok1)
 	}
 	// Verify memoized hit and root FRN resolution.
-	if resolved2, ok := resolver.resolve(frn); !ok || resolved2 != resolved {
-		t.Fatalf("memoized resolve = (%q, %v), want (%q, true)", resolved2, ok, resolved)
+	if resolved2, err := resolver.resolve(frn); err != nil || resolved2 != resolved {
+		t.Fatalf("memoized resolve = (%q, %v), want (%q, nil)", resolved2, err, resolved)
 	}
-	if rootPath, ok := resolver.resolve(MFTRootRecord); !ok || !strings.EqualFold(rootPath, mount) {
-		t.Fatalf("root FRN resolve = (%q, %v), want (%q, true)", rootPath, ok, mount)
+	if rootPath, err := resolver.resolve(MFTRootRecord); err != nil || !strings.EqualFold(rootPath, mount) {
+		t.Fatalf("root FRN resolve = (%q, %v), want (%q, nil)", rootPath, err, mount)
 	}
 }
 

@@ -1,0 +1,7 @@
+go test ./internal/platform -run ^TestUSNReplayResolvesInaccessibleDirectory/verified_chain$ -count=1
+--- FAIL: TestUSNReplayResolvesInaccessibleDirectory (0.00s)
+    --- FAIL: TestUSNReplayResolvesInaccessibleDirectory/verified_chain (0.00s)
+        usn_mft_windows_test.go:52: expected incremental replay through verified directory chain, got &{Paths:[] MustRescan:[] SecurityChanged:[] HardLinkChanged:false JournalID:7 NextUSN:100 RequiresFullScan:true FullScanReason:UnresolvedFRN usn=10 frn=0x1f4 parent=0xb00000002000 flags=0x2: missing parent lineage at frn=0xb00000002000: Access is denied. RawEventCount:1 Incomplete:false}
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.889s
+FAIL

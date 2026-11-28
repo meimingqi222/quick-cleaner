@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -630,5 +631,55 @@ func TestDiskIndexCacheHealsAPFSMirror(t *testing.T) {
 	l, e = c.Load(v)
 	if e != nil || !l.DeltaApplied || l.TotalSize != 100 || l.LastEventID != 8 {
 		t.Fatalf("healed state not persistent: %+v %v", l, e)
+	}
+}
+
+func TestDiskIndexCacheDifferentVolumesDoNotBlockEachOther(t *testing.T) {
+	c, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	volA := VolumeFromMountPoint(t.TempDir())
+	volB := VolumeFromMountPoint(t.TempDir())
+	treeA := NewSizeTree(volA, []TreeIndexEntry{
+		{Name: volA.Mount, Used: true, IsDir: true},
+		{Parent: 0, Name: "a.bin", Used: true, Size: 100},
+	})
+	treeB := NewSizeTree(volB, []TreeIndexEntry{
+		{Name: volB.Mount, Used: true, IsDir: true},
+		{Parent: 0, Name: "b.bin", Used: true, Size: 200},
+	})
+	if _, err := c.Save(volA, treeA, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Save(volB, treeB, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	baseA, _ := c.Paths(volA)
+	unlockA := lockDiskIndexVolume(baseA)
+	defer unlockA()
+
+	done := make(chan error, 1)
+	go func() {
+		loaded, err := c.Load(volB)
+		if err != nil {
+			done <- err
+			return
+		}
+		if loaded.TotalSize != 200 {
+			done <- fmt.Errorf("unexpected total size %d", loaded.TotalSize)
+			return
+		}
+		_, err = c.Save(volB, treeB, 2)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("volume B failed while volume A held its lock: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("volume B Load/Save blocked behind volume A cache lock")
 	}
 }

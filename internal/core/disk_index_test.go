@@ -1434,3 +1434,101 @@ func TestDiskIndexCachePruneOrphansKeepingRespectsDeltaMtimeAndActiveVolumes(t *
 		t.Fatalf("expected orphan volD to be removed, err=%v", err)
 	}
 }
+
+func TestRefreshDiskIndexNTFSHardLinkModes(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	sameSizePath := filepath.Join(root, "same.bin")
+	lockedPath := filepath.Join(root, "locked.bin")
+	crossPath := filepath.Join(root, "cross.bin")
+	if err := os.WriteFile(sameSizePath, make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockedPath, make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(crossPath, make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	infoSame, err := os.Lstat(sameSizePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoLocked, err := os.Lstat(lockedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameAlloc := platform.AllocatedFileSize(infoSame)
+	lockedAlloc := platform.AllocatedFileSize(infoLocked)
+
+	makeOriginal := func() ScanResult {
+		tree := NewSizeTree(vol, []TreeIndexEntry{
+			{Name: root, Used: true, IsDir: true},
+			{Parent: 0, Name: "same.bin", Used: true, Size: sameAlloc, Mtime: 1},
+			{Parent: 0, Name: "locked.bin", Used: true, Size: lockedAlloc, Mtime: 1},
+		})
+		tree.ntfs = true
+		scan := ScanResult{Volume: vol, Tree: tree}
+		refreshDiskScanTotals(&scan)
+		return scan
+	}
+
+	origCheck := diskIndexHardLinkCheck
+	t.Cleanup(func() { diskIndexHardLinkCheck = origCheck })
+
+	// 1. Unchanged allocated size skips hard-link check completely.
+	t.Run("same size skips hardlink check", func(t *testing.T) {
+		var calls int
+		diskIndexHardLinkCheck = func(string) (bool, bool, bool, error) {
+			calls++
+			return false, false, false, errors.New("should not be called")
+		}
+		orig := makeOriginal()
+		updated, err := refreshDiskIndex(ctx, orig, &IndexChanges{Paths: []string{sameSizePath}}, nil)
+		if err != nil {
+			t.Fatalf("refreshDiskIndex failed: %v", err)
+		}
+		if calls != 0 {
+			t.Fatalf("expected 0 hardlink checks for unchanged size, got %d", calls)
+		}
+		if len(updated.Tree.BlockedSubtrees()) != 0 {
+			t.Fatalf("unexpected blocked subtrees: %v", updated.Tree.BlockedSubtrees())
+		}
+	})
+
+	// 2. Access/sharing denied on a changed file retains previous node and marks
+	// unknown coverage instead of forcing a full MFT rebuild.
+	t.Run("inaccessible file marks uncertain without rebuild", func(t *testing.T) {
+		if err := os.WriteFile(lockedPath, make([]byte, 16384), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		diskIndexHardLinkCheck = func(string) (bool, bool, bool, error) {
+			return false, false, true, os.ErrPermission
+		}
+		orig := makeOriginal()
+		updated, err := refreshDiskIndex(ctx, orig, &IndexChanges{Paths: []string{lockedPath}}, nil)
+		if err != nil {
+			t.Fatalf("inaccessible file triggered rebuild: %v", err)
+		}
+		idx, ok := updated.Tree.FindNodeByPath(lockedPath)
+		if !ok || updated.Tree.SizeOf(idx) != lockedAlloc {
+			t.Fatalf("expected previous node size %d to be retained, ok=%v size=%d", lockedAlloc, ok, updated.Tree.SizeOf(idx))
+		}
+		blocked := updated.Tree.BlockedSubtrees()
+		if len(blocked) != 1 || diskIndexPathKey(blocked[0]) != diskIndexPathKey(lockedPath) {
+			t.Fatalf("blocked = %v, want [%s]", blocked, lockedPath)
+		}
+	})
+
+	// 3. Confirmed cross-directory hard link still forces a full rebuild.
+	t.Run("confirmed cross-dir hardlink still rebuilds", func(t *testing.T) {
+		diskIndexHardLinkCheck = func(string) (bool, bool, bool, error) {
+			return true, true, false, nil
+		}
+		orig := makeOriginal()
+		if _, err := refreshDiskIndex(ctx, orig, &IndexChanges{Paths: []string{crossPath}}, nil); !errors.Is(err, ErrDiskIndexRebuildNeeded) {
+			t.Fatalf("expected ErrDiskIndexRebuildNeeded, got %v", err)
+		}
+	})
+}

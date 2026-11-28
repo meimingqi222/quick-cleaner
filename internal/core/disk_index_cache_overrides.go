@@ -90,7 +90,7 @@ func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, wm In
 	if err := publishDiskIndexCovered(deltaPath, d, tree, checksum, wm, true); err != nil {
 		return result, false, nil
 	}
-	diskIndexWrites.watermarks[basePath] = wm
+	setDiskIndexWatermark(basePath, wm)
 	result.DiskIndexMetadata = meta
 	result.BaseChecksum, result.Delta = checksum, true
 	return result, true, nil

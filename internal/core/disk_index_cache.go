@@ -92,12 +92,48 @@ type DiskIndexSaveResult struct {
 }
 
 var diskIndexWrites = struct {
-	sync.Mutex
+	// Write lock serializes cross-volume cache maintenance (PruneOrphansKeeping)
+	// and test watermark resets; per-volume Load/persist/PublishSpill take RLock
+	// plus their per-volume mutex so background saves on one volume never block
+	// cache loads on another volume.
+	sync.RWMutex
+	mu         sync.Mutex
+	volumes    map[string]*sync.Mutex
 	watermarks map[string]IndexWatermark
 }{}
 
 func init() {
+	diskIndexWrites.volumes = make(map[string]*sync.Mutex)
 	diskIndexWrites.watermarks = make(map[string]IndexWatermark)
+}
+
+func lockDiskIndexVolume(base string) func() {
+	diskIndexWrites.RLock()
+	diskIndexWrites.mu.Lock()
+	volMu := diskIndexWrites.volumes[base]
+	if volMu == nil {
+		volMu = &sync.Mutex{}
+		diskIndexWrites.volumes[base] = volMu
+	}
+	diskIndexWrites.mu.Unlock()
+	volMu.Lock()
+	return func() {
+		volMu.Unlock()
+		diskIndexWrites.RUnlock()
+	}
+}
+
+func getDiskIndexWatermark(base string) (IndexWatermark, bool) {
+	diskIndexWrites.mu.Lock()
+	wm, ok := diskIndexWrites.watermarks[base]
+	diskIndexWrites.mu.Unlock()
+	return wm, ok
+}
+
+func setDiskIndexWatermark(base string, wm IndexWatermark) {
+	diskIndexWrites.mu.Lock()
+	diskIndexWrites.watermarks[base] = wm
+	diskIndexWrites.mu.Unlock()
 }
 
 func watermarkIsStale(next, prev IndexWatermark) bool {
@@ -105,8 +141,9 @@ func watermarkIsStale(next, prev IndexWatermark) bool {
 }
 
 func (c *DiskIndexCache) Load(volume VolumeID) (*LoadedDiskIndex, error) {
-	diskIndexWrites.Lock()
-	defer diskIndexWrites.Unlock()
+	base, _ := c.Paths(volume)
+	unlock := lockDiskIndexVolume(base)
+	defer unlock()
 	return c.load(volume)
 }
 
@@ -278,10 +315,11 @@ func (c *DiskIndexCache) PersistIncrementalWatermark(volume VolumeID, tree *Size
 }
 
 func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWatermark, incremental bool) (DiskIndexSaveResult, error) {
-	diskIndexWrites.Lock()
-	defer diskIndexWrites.Unlock()
+	base, delta := c.Paths(volume)
+	unlock := lockDiskIndexVolume(base)
+	defer unlock()
 	var result DiskIndexSaveResult
-	if tree == nil {
+	if tree == nil || tree.prunedHardLinks != nil {
 		return result, ErrDiskIndexIncomplete
 	}
 	if tree.volume.Mount != volume.Mount {
@@ -290,8 +328,7 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWaterm
 	if _, _, err := canonicalDiskIndexCoverage(volume.Mount, tree.blocked); err != nil {
 		return result, err
 	}
-	base, delta := c.Paths(volume)
-	if prev, ok := diskIndexWrites.watermarks[base]; ok && watermarkIsStale(wm, prev) {
+	if prev, ok := getDiskIndexWatermark(base); ok && watermarkIsStale(wm, prev) {
 		return result, ErrDiskIndexStale
 	}
 	// Before the whole-tree validation below: skipping it is the point.
@@ -316,7 +353,7 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWaterm
 			if original, err := decodeDiskIndex(bytes, volume); err == nil {
 				if d, count, err := encodeDiskIndexDelta(tree, original, meta); err == nil && count <= DiskIndexDeltaCompactThreshold {
 					if err := publishDiskIndexCovered(delta, d, tree, original.checksum, wm, true); err == nil {
-						diskIndexWrites.watermarks[base] = wm
+						setDiskIndexWatermark(base, wm)
 						result.BaseChecksum, result.Delta = original.checksum, true
 						return result, nil
 					}
@@ -327,8 +364,8 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWaterm
 	return c.publishBase(volume, tree, meta, incremental)
 }
 
-// The caller holds diskIndexWrites and has validated the snapshot and event
-// watermark, either as a full tree or a validated base plus checked edits.
+// The caller holds the per-volume cache lock and has validated the snapshot and
+// event watermark, either as a full tree or a validated base plus checked edits.
 func (c *DiskIndexCache) publishBase(volume VolumeID, tree *SizeTree, meta DiskIndexMetadata, compacted bool) (DiskIndexSaveResult, error) {
 	base, delta := c.Paths(volume)
 	result := DiskIndexSaveResult{DiskIndexMetadata: meta}
@@ -340,7 +377,7 @@ func (c *DiskIndexCache) publishBase(volume VolumeID, tree *SizeTree, meta DiskI
 	if err := publishDiskIndexCovered(base, b, tree, 0, wm, false); err != nil {
 		return DiskIndexSaveResult{}, err
 	}
-	diskIndexWrites.watermarks[base] = wm
+	setDiskIndexWatermark(base, wm)
 	result.BaseChecksum, result.Compacted = cacheU64(b, 72), compacted
 	// A stale delta is checksum-bound to the previous base and cannot apply even
 	// if removal fails. Report the cleanup error; the base is already published.
