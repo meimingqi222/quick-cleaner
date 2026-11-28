@@ -1678,6 +1678,7 @@ Note: `2026-11-28-windows-shared-vendor-regkey.md`
 ## P141 Windows 残留归属不能把 basename / 单词名的 substring 当证据
 
 Note: `2026-11-28-windows-residual-ownership-evidence.md`
+Paths: `internal/core/apps_residual_windows_policy.go`, `rules/residual-windows.toml`
 
 - **症状**：Factory 卸载后的「可能」残留列出 `MicrosoftEdgeUpdateTaskMachine*`、`CCleaner Update`、Opera 自动更新任务和 `Program Files (x86)\FormatFactory`。
 - **根因**：Squirrel 卸载器名 `Update.exe` 被收进应用证据后，计划任务 XML 用纯 substring 匹配；`MicrosoftEdgeUpdate.exe`、`CCUpdate.exe`、`opera_autoupdate.exe` 都包含连续的 `update.exe`。同时单词应用名 `Factory` 在归一化后是 `FormatFactory` 的子串，Program Files 根又在残留数据根内。
