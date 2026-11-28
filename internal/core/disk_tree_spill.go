@@ -88,9 +88,6 @@ func (t *SizeTree) appendSpillSubtree(ctx context.Context, parent uint32, rootNa
 			p.files++
 		}
 	}
-	if t.base == nil {
-		t.children = append(t.children, make([][]uint32, int(count)+1)...)
-	}
 	for i := first; i < len(t.entries); i++ {
 		if i%4096 == 0 {
 			if err := ctx.Err(); err != nil {

@@ -90,7 +90,10 @@ func TestFSIndexMissingAndBlockedRootsFallBack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(blocked, "cloud.txt"), []byte("cloud"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	tree := NewSizeTree(VolumeFromMountPoint(indexed), []TreeIndexEntry{{0, indexed, true, 0, true, 0}, {0, "cached.txt", false, 123, true, 42}})
+	tree := NewSizeTree(VolumeFromMountPoint(indexed), []TreeIndexEntry{
+		{Parent: 0, Name: indexed, IsDir: true, Size: 0, Used: true, Mtime: 0},
+		{Parent: 0, Name: "cached.txt", IsDir: false, Size: 123, Used: true, Mtime: 42},
+	})
 	engine := NewFSIndexEngine(tree)
 	ctx := context.Background()
 	files := engine.QueryFiles(ctx, NewQueryFilter([]string{indexed, missing}))

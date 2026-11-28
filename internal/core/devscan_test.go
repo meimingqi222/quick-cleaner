@@ -250,3 +250,64 @@ func TestWalkDiscoveryStatsEachDirectoryOnce(t *testing.T) {
 		t.Fatalf("walk discovery made %d ancestor probes for %d directories", got, dirs)
 	}
 }
+
+func TestDevScanZeroCopyMatchersEquivalence(t *testing.T) {
+	skipCases := []string{
+		"", ".hg", ".HG", ".git", ".svn", "AppData", "Windows", "ProgramData",
+		"$Recycle.Bin", "OneDriveTemp", "Program Files", "Program Files (x86)",
+		"System Volume Information", "src", "target", "node_modules",
+	}
+	for _, name := range skipCases {
+		if got, want := skippedBuildDirBytes([]byte(name)), skippedBuildDir(name); got != want {
+			t.Fatalf("skippedBuildDirBytes(%q) = %v, want %v", name, got, want)
+		}
+		if got, want := stopsWithoutBuildSiblingBytes([]byte(name)), stopsWithoutBuildSibling(name); got != want {
+			t.Fatalf("stopsWithoutBuildSiblingBytes(%q) = %v, want %v", name, got, want)
+		}
+	}
+	for _, name := range []string{"venv", "VENV", ".venv", ".VENV", "node_modules", "NODE_MODULES", "other"} {
+		if got, want := stopsWithoutBuildSiblingBytes([]byte(name)), stopsWithoutBuildSibling(name); got != want {
+			t.Fatalf("stopsWithoutBuildSiblingBytes(%q) = %v, want %v", name, got, want)
+		}
+	}
+	metaCases := []string{
+		"", ".", "$MFT", "$other", "DumpStack.log", "dumpstack.log.tmp", "$Boot",
+		"$Volume", "$Bitmap", "$Secure", "$UpCase", "$Extend", "$LogFile",
+		"$AttrDef", "$BadClus", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
+		"System Volume Information", "ordinary",
+	}
+	for _, idx := range []uint32{0, 5, 16, 100} {
+		for _, name := range metaCases {
+			if got, want := ntfsMetaDirBytes(idx, []byte(name)), ntfsMetaDir(idx, name); got != want {
+				t.Fatalf("ntfsMetaDirBytes(%d, %q) = %v, want %v", idx, name, got, want)
+			}
+		}
+	}
+	sibCases := []struct {
+		name, want string
+	}{
+		{"package.json", "package.json"},
+		{"PACKAGE.JSON", "package.json"},
+		{"Project.CSPROJ", ".csproj"},
+		{".csproj", ".csproj"},
+		{"Cargo.toml", "Cargo.toml"},
+		{"readme.md", ".csproj"},
+	}
+	for _, tc := range sibCases {
+		ext := len(tc.want) > 0 && tc.want[0] == '.'
+		if got, want := siblingNameMatchBytes([]byte(tc.name), tc.want, ext), siblingNameMatch(tc.name, tc.want, ext); got != want {
+			t.Fatalf("siblingNameMatchBytes(%q, %q) = %v, want %v", tc.name, tc.want, got, want)
+		}
+	}
+	sample := []byte("Project.CSPROJ")
+	if allocs := testing.AllocsPerRun(20, func() {
+		_ = skippedBuildDirBytes(sample)
+		_ = stopsWithoutBuildSiblingBytes(sample)
+		_ = ntfsMetaDirBytes(20, sample)
+		if !siblingNameMatchBytes(sample, ".csproj", true) {
+			t.Fatal("expected ext match")
+		}
+	}); allocs > 0 {
+		t.Fatalf("devscan byte matchers allocated %.0f times", allocs)
+	}
+}

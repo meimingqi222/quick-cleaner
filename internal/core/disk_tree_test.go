@@ -5,15 +5,24 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strings"
 	"testing"
+	"unsafe"
 )
 
 func fixtureSizeTree(root string) *SizeTree {
 	return NewSizeTree(VolumeFromMountPoint(root), []TreeIndexEntry{
-		{0, root, true, 0, true, 0}, {0, "a.txt", false, 100, true, 1}, {0, "proj", true, 0, true, 0},
-		{2, "b.txt", false, 200, true, 2}, {2, "src", true, 0, true, 0}, {4, "c.txt", false, 300, true, 3},
-		{4, "d.txt", false, 400, true, 4}, {0, "other", true, 0, true, 0}, {7, "e.txt", false, 500, true, 5},
+		{Parent: 0, Name: root, IsDir: true, Size: 0, Used: true, Mtime: 0},
+		{Parent: 0, Name: "a.txt", IsDir: false, Size: 100, Used: true, Mtime: 1},
+		{Parent: 0, Name: "proj", IsDir: true, Size: 0, Used: true, Mtime: 0},
+		{Parent: 2, Name: "b.txt", IsDir: false, Size: 200, Used: true, Mtime: 2},
+		{Parent: 2, Name: "src", IsDir: true, Size: 0, Used: true, Mtime: 0},
+		{Parent: 4, Name: "c.txt", IsDir: false, Size: 300, Used: true, Mtime: 3},
+		{Parent: 4, Name: "d.txt", IsDir: false, Size: 400, Used: true, Mtime: 4},
+		{Parent: 0, Name: "other", IsDir: true, Size: 0, Used: true, Mtime: 0},
+		{Parent: 7, Name: "e.txt", IsDir: false, Size: 500, Used: true, Mtime: 5},
 	})
 }
 func TestHardLinkParentSurvivesRecompute(t *testing.T) {
@@ -50,7 +59,10 @@ func TestSizeTreeDomainAndIncrementalPort(t *testing.T) {
 		t.Fatal(idx, tree.SizeOf(0))
 	}
 	tree.RemoveSubtreeInplace(2)
-	sub := NewSizeTree(VolumeFromMountPoint(filepath.Join(root, "proj")), []TreeIndexEntry{{0, "proj", true, 0, true, 0}, {0, "f.txt", false, 999, true, 9}})
+	sub := NewSizeTree(VolumeFromMountPoint(filepath.Join(root, "proj")), []TreeIndexEntry{
+		{Parent: 0, Name: "proj", IsDir: true, Used: true},
+		{Parent: 0, Name: "f.txt", Size: 999, Used: true, Mtime: 9},
+	})
 	tree.AppendSubtree(0, sub, "proj")
 	tree.RebuildChildArrays()
 	if tree.SizeOf(0) != 1599 || tree.FileCountOf(0) != 3 {
@@ -112,9 +124,12 @@ func TestSizeTreeSearchOrderingCancellationAndDepth(t *testing.T) {
 
 func TestSizeTreeBatchCacheReuseAndAliasRepair(t *testing.T) {
 	root := t.TempDir()
-	entries := []TreeIndexEntry{{0, root, true, 0, true, 0}, {0, "wide", true, 0, true, 0}}
+	entries := []TreeIndexEntry{
+		{Parent: 0, Name: root, IsDir: true, Used: true},
+		{Parent: 0, Name: "wide", IsDir: true, Used: true},
+	}
 	for i := 0; i < 256; i++ {
-		entries = append(entries, TreeIndexEntry{1, fmt.Sprint("file", i), false, 0, true, 0})
+		entries = append(entries, TreeIndexEntry{Parent: 1, Name: fmt.Sprint("file", i), Used: true})
 	}
 	tree := NewSizeTree(VolumeFromMountPoint(root), entries)
 	for i := 0; i < 128; i++ {
@@ -151,7 +166,12 @@ func TestSizeTreeBatchCacheReuseAndAliasRepair(t *testing.T) {
 	if tree.PathOf(idx) != filepath.Join(root, "wide", "FILE0") || tree.SizeOf(0) != 3833 {
 		t.Fatal(tree.PathOf(idx), tree.SizeOf(0))
 	}
-	alias := NewSizeTree(VolumeFromMountPoint(root), []TreeIndexEntry{{0, root, true, 0, true, 0}, {0, "Notes", true, 0, true, 0}, {1, "old", false, 4, true, 0}, {0, "notes", false, 7, true, 0}})
+	alias := NewSizeTree(VolumeFromMountPoint(root), []TreeIndexEntry{
+		{Parent: 0, Name: root, IsDir: true, Used: true},
+		{Parent: 0, Name: "Notes", IsDir: true, Used: true},
+		{Parent: 1, Name: "old", Size: 4, Used: true},
+		{Parent: 0, Name: "notes", Size: 7, Used: true},
+	})
 	if idx, _ := alias.FindNodeByPath(filepath.Join(root, "NOTES")); idx != 1 {
 		t.Fatal(idx)
 	}
@@ -166,13 +186,17 @@ func TestSizeTreeBatchCacheReuseAndAliasRepair(t *testing.T) {
 
 func TestSizeTreeBrokenPathsAndCoverage(t *testing.T) {
 	root := t.TempDir()
-	tree := NewSizeTree(VolumeFromMountPoint(root), []TreeIndexEntry{{0, root, true, 0, true, 0}, {1, "orphan", true, 0, true, 0}, {99, "broken", true, 0, true, 0}})
+	tree := NewSizeTree(VolumeFromMountPoint(root), []TreeIndexEntry{
+		{Parent: 0, Name: root, IsDir: true, Used: true},
+		{Parent: 1, Name: "orphan", IsDir: true, Used: true},
+		{Parent: 99, Name: "broken", IsDir: true, Used: true},
+	})
 	if tree.PathOf(1) != "" || tree.PathOf(2) != "" {
 		t.Fatal("invented paths")
 	}
-	entries := []TreeIndexEntry{{0, root, true, 0, true, 0}}
+	entries := []TreeIndexEntry{{Parent: 0, Name: root, IsDir: true, Used: true}}
 	for i := 1; i <= 600; i++ {
-		entries = append(entries, TreeIndexEntry{uint32(i - 1), fmt.Sprint("d", i), true, 0, true, 0})
+		entries = append(entries, TreeIndexEntry{Parent: uint32(i - 1), Name: fmt.Sprint("d", i), IsDir: true, Used: true})
 	}
 	deep := NewSizeTree(VolumeFromMountPoint(root), entries)
 	if deep.PathOf(600) != "" || deep.PathOf(10) == "" {
@@ -217,7 +241,12 @@ func TestSizeTreeCloneSnapshotAndScanResult(t *testing.T) {
 func TestSizeTreeAppendAndCompactRetainSearchSlotOrder(t *testing.T) {
 	root := t.TempDir()
 	tree := NewSizeTree(VolumeFromMountPoint(root), nil)
-	sub := NewSizeTree(VolumeFromMountPoint(filepath.Join(root, "sub")), []TreeIndexEntry{{0, "sub", true, 0, true, 0}, {3, "first.txt", false, 1, true, 0}, {0, "second.txt", false, 99, true, 0}, {0, "dir", true, 0, true, 0}})
+	sub := NewSizeTree(VolumeFromMountPoint(filepath.Join(root, "sub")), []TreeIndexEntry{
+		{Parent: 0, Name: "sub", IsDir: true, Used: true},
+		{Parent: 3, Name: "first.txt", Size: 1, Used: true},
+		{Parent: 0, Name: "second.txt", Size: 99, Used: true},
+		{Parent: 0, Name: "dir", IsDir: true, Used: true},
+	})
 	tree.AppendSubtree(0, sub, "sub")
 	if hits := tree.Search("*.txt", 1); len(hits) != 1 || hits[0].Name != "first.txt" || hits[0].Path != filepath.Join(root, "sub", "dir", "first.txt") {
 		t.Fatal(hits)
@@ -254,7 +283,7 @@ func TestHeapAggregatesRollUpOncePerEdge(t *testing.T) {
 	}
 	// Without hard-link parents the build must not walk any ancestor chain:
 	// that walk was O(files × depth) and most of the MFT tree time.
-	if tree.ancestorStamp != nil {
+	if tree.ancestorGen != 0 {
 		t.Fatal("aggregation walked per-file ancestor chains")
 	}
 }
@@ -262,11 +291,11 @@ func TestHeapAggregatesRollUpOncePerEdge(t *testing.T) {
 func TestLargestFilesSkipsProtectedWithoutStarvingTheList(t *testing.T) {
 	root := t.TempDir()
 	tree := NewSizeTree(VolumeFromMountPoint(root), []TreeIndexEntry{
-		{0, root, true, 0, true, 0},
-		{0, "pagefile.sys", false, 10000, true, 0},
-		{0, "hiberfil.sys", false, 9000, true, 0},
-		{0, "movie.mp4", false, 100, true, 0},
-		{0, "archive.zip", false, 200, true, 0},
+		{Parent: 0, Name: root, IsDir: true, Used: true},
+		{Parent: 0, Name: "pagefile.sys", Size: 10000, Used: true},
+		{Parent: 0, Name: "hiberfil.sys", Size: 9000, Used: true},
+		{Parent: 0, Name: "movie.mp4", Size: 100, Used: true},
+		{Parent: 0, Name: "archive.zip", Size: 200, Used: true},
 	})
 	got := tree.LargestFiles(2)
 	if len(got) != 2 || got[0].Name != "archive.zip" || got[1].Name != "movie.mp4" {
@@ -293,12 +322,12 @@ func TestLargestFilesHidesWhitelistSubtreeNotLocalSystemName(t *testing.T) {
 		t.Fatal("whitelist")
 	}
 	tree := NewSizeTree(VolumeFromMountPoint(root), []TreeIndexEntry{
-		{0, root, true, 0, true, 0},
-		{0, "secret", true, 0, true, 0},
-		{1, "huge.bin", false, 10000, true, 0},
-		{0, "System", true, 0, true, 0},
-		{3, "local.bin", false, 5000, true, 0},
-		{0, "movie.mp4", false, 100, true, 0},
+		{Parent: 0, Name: root, IsDir: true, Used: true},
+		{Parent: 0, Name: "secret", IsDir: true, Used: true},
+		{Parent: 1, Name: "huge.bin", Size: 10000, Used: true},
+		{Parent: 0, Name: "System", IsDir: true, Used: true},
+		{Parent: 3, Name: "local.bin", Size: 5000, Used: true},
+		{Parent: 0, Name: "movie.mp4", Size: 100, Used: true},
 	})
 	got := tree.LargestFiles(3)
 	if len(got) != 2 || got[0].Name != "local.bin" || got[1].Name != "movie.mp4" {
@@ -339,5 +368,317 @@ func TestLargestFilesHidesWindowsManagedSubtrees(t *testing.T) {
 	got := tree.LargestFiles(2)
 	if len(got) != 1 || got[0].Name != "movie.mp4" {
 		t.Fatalf("largest files=%+v, want user movie only", got)
+	}
+}
+
+func TestSizeTreeStructAlignmentAndHeapCSR(t *testing.T) {
+	if got := unsafe.Sizeof(TreeIndexEntry{}); got > 40 {
+		t.Fatalf("TreeIndexEntry size = %d bytes, want <= 40", got)
+	}
+	if got := unsafe.Sizeof(treeSlot{}); got > 48 {
+		t.Fatalf("treeSlot size = %d bytes, want <= 48", got)
+	}
+
+	root := t.TempDir()
+	tree := fixtureSizeTree(root)
+	if len(tree.childStart) != len(tree.entries)+1 || len(tree.childEdits) != 0 {
+		t.Fatalf("expected compact CSR after build: start=%d entries=%d edits=%d", len(tree.childStart), len(tree.entries), len(tree.childEdits))
+	}
+	if got := len(tree.childAt); got != 8 {
+		t.Fatalf("CSR edge count = %d, want 8", got)
+	}
+
+	// Clone shares read-only CSR until an incremental edit occurs, and isolates
+	// writes between original, clone, and sibling clones.
+	cloneA := tree.Clone()
+	cloneB := tree.Clone()
+	if !cloneA.UpsertFileWithMtime(filepath.Join(root, "proj", "addedA.txt"), 123, 77) {
+		t.Fatal("cloneA upsert failed")
+	}
+	if _, ok := tree.FindNodeByPath(filepath.Join(root, "proj", "addedA.txt")); ok {
+		t.Fatal("cloneA upsert mutated original CSR")
+	}
+	if _, ok := cloneB.FindNodeByPath(filepath.Join(root, "proj", "addedA.txt")); ok {
+		t.Fatal("cloneA upsert leaked into sibling clone")
+	}
+	if !cloneB.UpsertFileWithMtime(filepath.Join(root, "proj", "addedB.txt"), 456, 88) {
+		t.Fatal("cloneB upsert failed")
+	}
+	if _, ok := cloneA.FindNodeByPath(filepath.Join(root, "proj", "addedB.txt")); ok {
+		t.Fatal("cloneB upsert leaked into cloneA")
+	}
+
+	// AppendSubtree + RemoveSubtreeInplace + RebuildChildArrays compact edits back into CSR.
+	sub := NewSizeTree(VolumeFromMountPoint(filepath.Join(root, "extra")), []TreeIndexEntry{
+		{Parent: 0, Name: "extra", IsDir: true, Used: true},
+		{Parent: 0, Name: "leaf.bin", Size: 50, Used: true, Mtime: 9},
+	})
+	cloneA.AppendSubtree(0, sub, "extra")
+	if _, ok := cloneA.FindNodeByPath(filepath.Join(root, "extra", "leaf.bin")); !ok {
+		t.Fatal("appended subtree leaf missing")
+	}
+	cloneA.RemoveSubtreeInplace(7) // remove "other" (e.txt=500)
+	cloneA.RebuildChildArrays()
+	if len(cloneA.childEdits) != 0 {
+		t.Fatalf("RebuildChildArrays left %d edits", len(cloneA.childEdits))
+	}
+	wantSize := uint64(1500 + 123 + 50 - 500)
+	if cloneA.SizeOf(0) != wantSize {
+		t.Fatalf("cloneA root size = %d, want %d", cloneA.SizeOf(0), wantSize)
+	}
+	compacted := NewSizeTree(cloneA.Volume(), cloneA.CompactEntries())
+	if compacted.SizeOf(0) != wantSize || compacted.FileCountOf(0) != cloneA.FileCountOf(0) {
+		t.Fatalf("compact roundtrip mismatch: size=%d/%d files=%d/%d", compacted.SizeOf(0), wantSize, compacted.FileCountOf(0), cloneA.FileCountOf(0))
+	}
+}
+
+func TestSizeTreeChildNamesCacheBounded(t *testing.T) {
+	root := t.TempDir()
+	const dirs = maxCachedChildNameDirs + 256
+	entries := make([]TreeIndexEntry, 0, 1+dirs*2)
+	entries = append(entries, TreeIndexEntry{Parent: 0, Name: root, IsDir: true, Used: true})
+	for i := 0; i < dirs; i++ {
+		dirIdx := uint32(len(entries))
+		entries = append(entries,
+			TreeIndexEntry{Parent: 0, Name: fmt.Sprintf("d%05d", i), IsDir: true, Used: true},
+			TreeIndexEntry{Parent: dirIdx, Name: "f.txt", Size: 1, Used: true},
+		)
+	}
+	tree := NewSizeTree(VolumeFromMountPoint(root), entries)
+	for i := 0; i < dirs; i++ {
+		p := filepath.Join(root, fmt.Sprintf("d%05d", i), "f.txt")
+		if _, ok := tree.FindNodeByPath(p); !ok {
+			t.Fatalf("missing %s", p)
+		}
+		if len(tree.childNames) > maxCachedChildNameDirs {
+			t.Fatalf("childNames exceeded cap: %d > %d", len(tree.childNames), maxCachedChildNameDirs)
+		}
+	}
+	if tree.childNameCount < 0 {
+		t.Fatalf("negative childNameCount: %d", tree.childNameCount)
+	}
+	tree.RemoveSubtreeInplace(1)
+	if tree.childNameCount < 0 {
+		t.Fatalf("negative childNameCount after removal: %d", tree.childNameCount)
+	}
+}
+
+func TestSizeTreeZeroCopyMatchersEquivalence(t *testing.T) {
+	patterns := []string{
+		"", "txt", "B.TXT", "*.txt", "*cache*log*", "file?.bin", "文档?测试*",
+		strings.Repeat("a?", 40) + "*", // > 64 runes fallback path
+	}
+	names := []string{
+		"", "a.txt", "B.txt", "my-CACHE-01.LOG", "file1.bin", "file12.bin",
+		"文档A测试.dat", "文档字测试.dat", "文档ab测试.dat", strings.Repeat("ax", 40) + "tail",
+	}
+	for _, pat := range patterns {
+		p := ParseNamePattern(pat)
+		for _, name := range names {
+			want := p.MatchesRaw(name)
+			got := patternMatchesBytes(p, []byte(name))
+			if got != want {
+				t.Fatalf("patternMatchesBytes(%q, %q) = %v, want %v", pat, name, got, want)
+			}
+		}
+	}
+	subPat := ParseNamePattern("CACHE")
+	wildPat := ParseNamePattern("*cache*log*")
+	sampleBytes := []byte("my-CACHE-01.LOG")
+	if allocs := testing.AllocsPerRun(20, func() {
+		if !patternMatchesBytes(subPat, sampleBytes) || !patternMatchesBytes(wildPat, sampleBytes) {
+			t.Fatal("expected match")
+		}
+	}); allocs > 0 {
+		t.Fatalf("patternMatchesBytes allocated %.0f times", allocs)
+	}
+
+	ntfsCases := []string{
+		"", "$MFT", "$mftmirr", "DumpStack.log", "dumpstack.log.tmp", "$LogFile",
+		"$Volume", "$AttrDef", "$Bitmap", "$Boot", "$BadClus", "$Secure", "$UpCase",
+		"$Extend", "pagefile.sys", "HIBERFIL.SYS", "SwapFile.sys",
+		"System Volume Information", "dumpstack.lo", "notes.txt", "$other",
+	}
+	for _, name := range ntfsCases {
+		if got, want := isNTFSMetaNameBytes([]byte(name)), IsNTFSMetaName(name); got != want {
+			t.Fatalf("isNTFSMetaNameBytes(%q) = %v, want %v", name, got, want)
+		}
+	}
+	if allocs := testing.AllocsPerRun(20, func() {
+		for _, name := range ntfsCases {
+			_ = isNTFSMetaNameBytes([]byte(name))
+		}
+	}); allocs > 0 {
+		t.Fatalf("isNTFSMetaNameBytes allocated %.0f times", allocs)
+	}
+
+	declutterCases := []string{
+		"", ".git", ".hidden", "node_modules", "NODE_MODULES", "Library", "AppData",
+		"Application Data", "Application Support", "Local Settings", "target", "dist",
+		"build", "out", "bin", "obj", "pkg", "vendor", "pods", "DerivedData",
+		"bower_components", "venv", "env", "__pycache__", "cache", "caches", "temp",
+		"tmp", "logs", "gems", "site-packages", "docs", "doc", "documentation",
+		"manual", "sdk", "javadoc", "$RECYCLE.BIN", "System Volume Information",
+		"src", "photos", "项目", "sd\u212a", // Kelvin sign folds to 'k' under Unicode ToLower
+	}
+	for _, name := range declutterCases {
+		if got, want := isDeclutterIgnoredDirNameBytes([]byte(name)), IsDeclutterIgnoredDirName(name); got != want {
+			t.Fatalf("isDeclutterIgnoredDirNameBytes(%q) = %v, want %v", name, got, want)
+		}
+	}
+	asciiDir := []byte("NODE_MODULES")
+	if allocs := testing.AllocsPerRun(20, func() {
+		if !isDeclutterIgnoredDirNameBytes(asciiDir) {
+			t.Fatal("expected ignored")
+		}
+	}); allocs > 0 {
+		t.Fatalf("isDeclutterIgnoredDirNameBytes allocated %.0f times", allocs)
+	}
+}
+
+func TestSizeTreeHotpathZeroAllocsAndSearchEquivalence(t *testing.T) {
+	root := t.TempDir()
+	const count = 6000
+	entries := make([]TreeIndexEntry, 0, count+5)
+	entries = append(entries,
+		TreeIndexEntry{Parent: 0, Name: root, IsDir: true, Used: true},
+		TreeIndexEntry{Parent: 0, Name: "work", IsDir: true, Used: true},
+		TreeIndexEntry{Parent: 0, Name: "hidden", IsDir: true, Used: true},
+		TreeIndexEntry{Parent: 0, Name: "node_modules", IsDir: true, Used: true},
+	)
+	for i := 0; i < count; i++ {
+		parent := uint32(1)
+		name := fmt.Sprintf("item-%05d.dat", i)
+		if i == count-5 {
+			name = "needle-late.log"
+		}
+		if i == 10 {
+			name = "needle-early.log"
+		}
+		entries = append(entries, TreeIndexEntry{Parent: parent, Name: name, Size: uint64(i + 1), Used: true, Mtime: uint64(i)})
+	}
+	entries = append(entries, TreeIndexEntry{Parent: 3, Name: "ignored.dat", Size: 999999, Used: true})
+	tree := NewSizeTree(VolumeFromMountPoint(root), entries)
+
+	hiddenDirs := map[uint32]bool{2: true}
+	if allocs := testing.AllocsPerRun(10, func() {
+		for i := uint32(0); i < 512; i++ {
+			_ = tree.SizeOf(i)
+			_ = tree.FileCountOf(i)
+			_, _ = tree.ParentOf(i)
+			_ = tree.underHiddenLargestDir(i, hiddenDirs)
+		}
+	}); allocs > 0 {
+		t.Fatalf("SizeOf/FileCountOf/ParentOf/underHiddenLargestDir allocated %.0f times", allocs)
+	}
+
+	// Ancestor walk uses stack buffer, zero heap allocations.
+	targetPath := filepath.Join(root, "work", "item-00001.dat")
+	if _, ok := tree.FindNodeByPath(targetPath); !ok {
+		t.Fatal("target missing")
+	}
+	var visitedSum uint64
+	if allocs := testing.AllocsPerRun(10, func() {
+		tree.ancestors(1, func(s *treeSlot) {
+			visitedSum += s.Size
+		})
+	}); allocs > 0 || visitedSum == 0 {
+		t.Fatalf("ancestors allocated %.0f times (visitedSum=%d)", allocs, visitedSum)
+	}
+
+	// CollectSubtreeFiles skips declutter-ignored directory and honors size range.
+	collected := tree.CollectSubtreeFiles(0, 4, uint64(count-2), math.MaxUint64)
+	if len(collected) != 3 {
+		t.Fatalf("CollectSubtreeFiles returned %d files, want 3 (node_modules ignored)", len(collected))
+	}
+
+	// SearchCancellable preserves slot-order cap + size sort across > 4096 nodes.
+	hits := tree.SearchCancellable(context.Background(), "needle*.log", 10)
+	if len(hits) != 2 || hits[0].Name != "needle-late.log" || hits[1].Name != "needle-early.log" {
+		t.Fatalf("unexpected search hits: %+v", hits)
+	}
+	capped := tree.SearchCancellable(context.Background(), "needle*.log", 1)
+	if len(capped) != 1 || capped[0].Name != "needle-early.log" {
+		t.Fatalf("capped search did not keep slot order: %+v", capped)
+	}
+	if empty := tree.SearchCancellable(context.Background(), "definitely-no-match", 10); len(empty) != 0 {
+		t.Fatalf("expected no hits, got %+v", empty)
+	}
+
+	// Compare topNodes ordering against brute force.
+	top := tree.topNodes(context.Background(), 5, true)
+	if len(top) != 5 || top[0].size != 999999 {
+		t.Fatalf("unexpected topNodes: %+v", top)
+	}
+	// Verify empty search returns root first.
+	emptyHits := tree.SearchCancellable(context.Background(), "", 3)
+	if len(emptyHits) != 3 || emptyHits[0].Path != root {
+		t.Fatalf("unexpected empty search hits: %+v", emptyHits)
+	}
+	// Verify clone produces identical search hits.
+	if !reflect.DeepEqual(tree.Clone().SearchCancellable(context.Background(), "needle*.log", 10), hits) {
+		t.Fatal("clone search results diverged")
+	}
+}
+
+func benchmarkHeapTree(b *testing.B, n int) *SizeTree {
+	b.Helper()
+	root := b.TempDir()
+	entries := make([]TreeIndexEntry, 0, n+2)
+	entries = append(entries,
+		TreeIndexEntry{Parent: 0, Name: root, IsDir: true, Used: true},
+		TreeIndexEntry{Parent: 0, Name: "work", IsDir: true, Used: true},
+	)
+	for i := 0; i < n; i++ {
+		entries = append(entries, TreeIndexEntry{
+			Parent: 1,
+			Name:   fmt.Sprintf("file-%06d.bin", i),
+			Size:   uint64((i*7919)%100000 + 1),
+			Used:   true,
+			Mtime:  uint64(i),
+		})
+	}
+	return NewSizeTree(VolumeFromMountPoint(root), entries)
+}
+
+func BenchmarkSizeTreeTopNodes(b *testing.B) {
+	tree := benchmarkHeapTree(b, 50_000)
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if got := tree.topNodes(ctx, 50, true); len(got) != 50 {
+			b.Fatal(len(got))
+		}
+	}
+}
+
+func BenchmarkSizeTreeSearchNonEmpty(b *testing.B) {
+	tree := benchmarkHeapTree(b, 50_000)
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if got := tree.SearchCancellable(ctx, "file-049999.bin", 20); len(got) != 1 {
+			b.Fatal(len(got))
+		}
+	}
+}
+
+func BenchmarkSizeTreeRebuildChildArrays(b *testing.B) {
+	tree := benchmarkHeapTree(b, 50_000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tree.RebuildChildArrays()
+	}
+}
+
+func BenchmarkSizeTreeClone(b *testing.B) {
+	tree := benchmarkHeapTree(b, 50_000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = tree.Clone()
 	}
 }

@@ -113,8 +113,10 @@ func treeNamesCacheDirTag(tree *SizeTree, dir uint32) bool {
 	if !tree.Valid(dir) {
 		return false
 	}
+	const liveFileMask = cacheUsedBit | cacheDirBit
+	n := uint64(tree.nodeCount())
 	for child := range tree.childList(dir).all {
-		if tree.Valid(child) && !tree.IsDir(child) && isCacheDirTagName(tree.EntryName(child)) {
+		if uint64(child) < n && tree.nodeFlags(child)&liveFileMask == cacheUsedBit && treeCacheDirTagName(tree, child) {
 			return true
 		}
 	}
@@ -410,23 +412,11 @@ func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tre
 			return
 		}
 		for child := range children.all {
-			name, ok := indexedDirName(tree, child, heap)
-			if !ok {
+			marker, action, ok := classifyIndexedDir(tree, dir, child, heap, rule.Markers, filterLead, &lead)
+			if !ok || action == indexedDirSkip {
 				continue
 			}
-			if skippedBuildDir(name) || ntfsMetaDir(child, name) {
-				continue
-			}
-			var marker *BuildMarker
-			if !filterLead || (name != "" && lead[name[0]]) {
-				for i := range rule.Markers {
-					if len(rule.Markers[i].Dir) == len(name) && asciiEqFold(name, rule.Markers[i].Dir) && treeSiblingsMatch(tree, dir, rule.Markers[i].SiblingAny) {
-						marker = &rule.Markers[i]
-						break
-					}
-				}
-			}
-			if marker == nil && stopsWithoutBuildSibling(name) {
+			if marker == nil && action == indexedDirStop {
 				continue
 			}
 			if marker == nil && tagBit(tags, child) {
@@ -548,7 +538,7 @@ func cacheTagBitsSlow(tree *SizeTree) []uint64 {
 		if tree.nodeFlags(idx)&(cacheUsedBit|cacheDirBit) != cacheUsedBit || !treeCacheDirTagName(tree, idx) {
 			continue
 		}
-		p := tree.slot(idx).Parent
+		p := tree.slotValues(idx).Parent
 		if p == idx || int(p) >= n || !tree.IsDir(p) {
 			continue
 		}
@@ -593,21 +583,188 @@ func markerLeadBytes(markers []BuildMarker) (lead [256]bool, use bool) {
 	return lead, use
 }
 
-func indexedDirName(tree *SizeTree, idx uint32, heap bool) (string, bool) {
+type indexedDirAction uint8
+
+const (
+	indexedDirDescend indexedDirAction = iota
+	indexedDirSkip
+	indexedDirStop
+)
+
+// classifyIndexedDir skips non-directory children via nodeFlags and classifies
+// mapped directory names zero-copy when mappedTreeBase supports matchName.
+func classifyIndexedDir(tree *SizeTree, parent, child uint32, heap bool, markers []BuildMarker, filterLead bool, lead *[256]bool) (*BuildMarker, indexedDirAction, bool) {
 	if heap {
-		if int(idx) >= len(tree.entries) {
-			return "", false
+		if int(child) >= len(tree.entries) {
+			return nil, indexedDirDescend, false
 		}
-		e := &tree.entries[idx]
+		e := &tree.entries[child]
 		if !e.Used || !e.IsDir {
-			return "", false
+			return nil, indexedDirDescend, false
 		}
-		return e.Name, true
+		return classifyIndexedDirName(tree, parent, child, e.Name, markers, filterLead, lead), dirActionIfNoMarker(e.Name, child), true
 	}
-	if !tree.Valid(idx) || !tree.IsDir(idx) {
-		return "", false
+	const liveDir = cacheUsedBit | cacheDirBit
+	if uint64(child) >= uint64(tree.nodeCount()) || tree.nodeFlags(child)&liveDir != liveDir {
+		return nil, indexedDirDescend, false
 	}
-	return tree.slot(idx).Name, true
+	var skip, stop bool
+	var matched [4]int
+	matchedN := 0
+	var extra []int
+	recordMarker := func(idx int) {
+		if matchedN < len(matched) {
+			matched[matchedN] = idx
+			matchedN++
+		} else {
+			extra = append(extra, idx)
+		}
+	}
+	tree.matchNodeName(child, func(name []byte) bool {
+		if skippedBuildDirBytes(name) || ntfsMetaDirBytes(child, name) {
+			skip = true
+			return false
+		}
+		if !filterLead || (len(name) > 0 && lead[name[0]]) {
+			for i := range markers {
+				if len(markers[i].Dir) == len(name) && asciiEqFoldBytes(name, markers[i].Dir) {
+					recordMarker(i)
+				}
+			}
+		}
+		if stopsWithoutBuildSiblingBytes(name) {
+			stop = true
+		}
+		return false
+	}, func(name string) bool {
+		if skippedBuildDir(name) || ntfsMetaDir(child, name) {
+			skip = true
+			return false
+		}
+		if !filterLead || (name != "" && lead[name[0]]) {
+			for i := range markers {
+				if len(markers[i].Dir) == len(name) && asciiEqFold(name, markers[i].Dir) {
+					recordMarker(i)
+				}
+			}
+		}
+		if stopsWithoutBuildSibling(name) {
+			stop = true
+		}
+		return false
+	})
+	if skip {
+		return nil, indexedDirSkip, true
+	}
+	for i := 0; i < matchedN; i++ {
+		m := &markers[matched[i]]
+		if treeSiblingsMatch(tree, parent, m.SiblingAny) {
+			return m, indexedDirDescend, true
+		}
+	}
+	for _, idx := range extra {
+		m := &markers[idx]
+		if treeSiblingsMatch(tree, parent, m.SiblingAny) {
+			return m, indexedDirDescend, true
+		}
+	}
+	if stop {
+		return nil, indexedDirStop, true
+	}
+	return nil, indexedDirDescend, true
+}
+
+func classifyIndexedDirName(tree *SizeTree, parent, child uint32, name string, markers []BuildMarker, filterLead bool, lead *[256]bool) *BuildMarker {
+	if skippedBuildDir(name) || ntfsMetaDir(child, name) {
+		return nil
+	}
+	if !filterLead || (name != "" && lead[name[0]]) {
+		for i := range markers {
+			if len(markers[i].Dir) == len(name) && asciiEqFold(name, markers[i].Dir) && treeSiblingsMatch(tree, parent, markers[i].SiblingAny) {
+				return &markers[i]
+			}
+		}
+	}
+	return nil
+}
+
+func dirActionIfNoMarker(name string, child uint32) indexedDirAction {
+	if skippedBuildDir(name) || ntfsMetaDir(child, name) {
+		return indexedDirSkip
+	}
+	if stopsWithoutBuildSibling(name) {
+		return indexedDirStop
+	}
+	return indexedDirDescend
+}
+
+func skippedBuildDirBytes(name []byte) bool {
+	switch len(name) {
+	case 3:
+		return asciiEqFoldBytes(name, ".hg")
+	case 4:
+		return asciiEqFoldBytes(name, ".git") || asciiEqFoldBytes(name, ".svn")
+	case 7:
+		return asciiEqFoldBytes(name, "appdata") || asciiEqFoldBytes(name, "windows")
+	case 11:
+		return asciiEqFoldBytes(name, "programdata")
+	case 12:
+		return asciiEqFoldBytes(name, "$recycle.bin") || asciiEqFoldBytes(name, "onedrivetemp")
+	case 13:
+		return asciiEqFoldBytes(name, "program files")
+	case 19:
+		return asciiEqFoldBytes(name, "program files (x86)")
+	case 25:
+		return asciiEqFoldBytes(name, "system volume information")
+	default:
+		return false
+	}
+}
+
+func stopsWithoutBuildSiblingBytes(name []byte) bool {
+	switch len(name) {
+	case 4:
+		return asciiEqFoldBytes(name, "venv")
+	case 5:
+		return asciiEqFoldBytes(name, ".venv")
+	case 12:
+		return asciiEqFoldBytes(name, "node_modules")
+	default:
+		return false
+	}
+}
+
+func ntfsMetaDirBytes(idx uint32, name []byte) bool {
+	if idx < 16 && ((len(name) > 0 && name[0] == '$') || (len(name) == 1 && name[0] == '.')) {
+		return true
+	}
+	if len(name) == 0 {
+		return false
+	}
+	c := name[0]
+	if c != '$' && c != 'D' && c != 'd' && c != 'P' && c != 'p' && c != 'H' && c != 'h' && c != 'S' && c != 's' {
+		return false
+	}
+	if len(name) >= 4 && asciiEqFoldBytes(name[:4], "$mft") {
+		return true
+	}
+	if len(name) >= 13 && asciiEqFoldBytes(name[:13], "dumpstack.log") {
+		return true
+	}
+	switch len(name) {
+	case 5:
+		return asciiEqFoldBytes(name, "$boot")
+	case 7:
+		return asciiEqFoldBytes(name, "$volume") || asciiEqFoldBytes(name, "$bitmap") || asciiEqFoldBytes(name, "$secure") || asciiEqFoldBytes(name, "$upcase") || asciiEqFoldBytes(name, "$extend")
+	case 8:
+		return asciiEqFoldBytes(name, "$logfile") || asciiEqFoldBytes(name, "$attrdef") || asciiEqFoldBytes(name, "$badclus")
+	case 12:
+		return asciiEqFoldBytes(name, "pagefile.sys") || asciiEqFoldBytes(name, "hiberfil.sys") || asciiEqFoldBytes(name, "swapfile.sys")
+	case 25:
+		return asciiEqFoldBytes(name, "system volume information")
+	default:
+		return false
+	}
 }
 
 func skippedBuildDir(name string) bool {
@@ -662,7 +819,7 @@ func ntfsMetaDir(idx uint32, name string) bool {
 	if len(name) >= 4 && asciiEqFold(name[:4], "$mft") {
 		return true
 	}
-	if len(name) >= 12 && asciiEqFold(name[:12], "dumpstack.log") {
+	if len(name) >= 13 && asciiEqFold(name[:13], "dumpstack.log") {
 		return true
 	}
 	switch len(name) {
@@ -708,15 +865,30 @@ func treeSiblingsMatch(tree *SizeTree, dir uint32, required []string) bool {
 		}
 		return false
 	}
-	for _, want := range required {
-		ext := len(want) > 0 && want[0] == '.'
-		for child := range kids.all {
-			if !tree.Valid(child) || tree.IsDir(child) {
-				continue
+	const liveFileMask = cacheUsedBit | cacheDirBit
+	n := uint64(tree.nodeCount())
+	for child := range kids.all {
+		if uint64(child) >= n || tree.nodeFlags(child)&liveFileMask != cacheUsedBit {
+			continue
+		}
+		if tree.matchNodeName(child, func(name []byte) bool {
+			for _, want := range required {
+				ext := len(want) > 0 && want[0] == '.'
+				if siblingNameMatchBytes(name, want, ext) {
+					return true
+				}
 			}
-			if siblingNameMatch(tree.EntryName(child), want, ext) {
-				return true
+			return false
+		}, func(name string) bool {
+			for _, want := range required {
+				ext := len(want) > 0 && want[0] == '.'
+				if siblingNameMatch(name, want, ext) {
+					return true
+				}
 			}
+			return false
+		}) {
+			return true
 		}
 	}
 	return false
@@ -727,6 +899,22 @@ func siblingNameMatch(name, want string, ext bool) bool {
 		return len(name) > len(want) && asciiEqFold(filepath.Ext(name), want)
 	}
 	return asciiEqFold(name, want)
+}
+
+func siblingNameMatchBytes(name []byte, want string, ext bool) bool {
+	if ext {
+		return len(name) > len(want) && asciiEqFoldBytes(bytesPathExt(name), want)
+	}
+	return asciiEqFoldBytes(name, want)
+}
+
+func bytesPathExt(name []byte) []byte {
+	for i := len(name) - 1; i >= 0 && !os.IsPathSeparator(name[i]); i-- {
+		if name[i] == '.' {
+			return name[i:]
+		}
+	}
+	return nil
 }
 
 // discoverIO remembers Lstat, Stat and EvalSymlinks for one indexed walk.

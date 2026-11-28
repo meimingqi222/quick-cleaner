@@ -1,7 +1,6 @@
 package core
 
 import (
-	"container/heap"
 	"context"
 	"math"
 	"path/filepath"
@@ -9,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -43,13 +43,15 @@ const RootNode uint32 = 0
 
 // TreeIndexEntry is a portable acquisition/persistence boundary, not a walk inventory.
 // Used must be true for live slots. Directory Size is recomputed from descendants.
+// Fields are ordered for 64-bit alignment with the string pointer first to minimize
+// struct padding and GC pointer scan width.
 type TreeIndexEntry struct {
-	Parent uint32
 	Name   string
-	IsDir  bool
 	Size   uint64
-	Used   bool
 	Mtime  uint64
+	Parent uint32
+	IsDir  bool
+	Used   bool
 }
 type TreeSnapshotEntry struct {
 	Path        string
@@ -61,18 +63,35 @@ type treeSlot struct {
 	files uint64
 }
 
+const (
+	maxCachedChildNameDirs    = 4096
+	maxCachedChildNameEntries = 262144
+	searchPrefixScanLimit     = 4096
+)
+
+type mappedNameMatcher interface {
+	matchName(idx uint32, match func([]byte) bool) bool
+}
+
+type mappedNamePoolMatcher interface {
+	matchingNameOffsets(match func([]byte) bool) map[uint32]struct{}
+}
+
 // SizeTree preserves stable node IDs across incremental edits. Readers may run
 // concurrently, but callers must serialize mutations with all readers.
 type SizeTree struct {
-	volume   VolumeID
-	entries  []treeSlot
-	children [][]uint32
-	// Mapped snapshots share immutable base edges; only edited parents own lists.
-	childEdits map[uint32][]uint32
-	cacheMu    sync.Mutex
-	childNames map[uint32]map[string]uint32
-	blocked    []string
-	ntfs       bool
+	volume  VolumeID
+	entries []treeSlot
+	// Heap mode stores immutable pointer-free CSR edges; mapped mode reads CSR
+	// directly from base. Only edited parents own separate child slices.
+	childStart     []uint32
+	childAt        []uint32
+	childEdits     map[uint32][]uint32
+	cacheMu        sync.Mutex
+	childNames     map[uint32]map[string]uint32
+	childNameCount int
+	blocked        []string
+	ntfs           bool
 	// extraParents records hard-link parents that are not the selected FILE_NAME parent.
 	// RecomputeAggregates must add them back; the selected parent alone under-counts.
 	extraParents map[uint32][]uint32
@@ -82,10 +101,9 @@ type SizeTree struct {
 	base      *mappedTreeBase
 	baseCount int
 	overrides map[uint32]treeSlot
-	// ancestorStamp is reused by every aggregate walk. A fresh map per file
-	// dominated Windows MFT tree builds.
-	ancestorStamp []uint32
-	ancestorGen   uint32
+	// ancestorGen counts ancestor walks. Walks use a stack-allocated [257]uint32
+	// cycle buffer so no full-volume scratch array stays pinned on SizeTree.
+	ancestorGen uint32
 }
 
 func saturatingAdd(a, b uint64) uint64 {
@@ -136,20 +154,31 @@ func heapEdge(entries []treeSlot, i int) (uint32, bool) {
 
 // Clone owns independent mutable slots, edges and coverage metadata.
 func (t *SizeTree) Clone() *SizeTree {
-	out := &SizeTree{volume: t.volume, entries: append([]treeSlot(nil), t.entries...), blocked: append([]string(nil), t.blocked...), ntfs: t.ntfs, extraParents: cloneExtraParents(t.extraParents), base: t.base, baseCount: t.baseCount}
+	out := &SizeTree{
+		volume:       t.volume,
+		entries:      append([]treeSlot(nil), t.entries...),
+		childStart:   t.childStart,
+		childAt:      t.childAt,
+		childNames:   make(map[uint32]map[string]uint32),
+		blocked:      append([]string(nil), t.blocked...),
+		ntfs:         t.ntfs,
+		extraParents: cloneExtraParents(t.extraParents),
+		base:         t.base,
+		baseCount:    t.baseCount,
+	}
 	if len(t.overrides) > 0 {
 		out.overrides = make(map[uint32]treeSlot, len(t.overrides))
 		for idx, slot := range t.overrides {
 			out.overrides[idx] = slot
 		}
 	}
-	if t.base != nil {
-		out.childNames = make(map[uint32]map[string]uint32)
+	if len(t.childEdits) > 0 {
 		out.childEdits = make(map[uint32][]uint32, len(t.childEdits))
 		for parent, kids := range t.childEdits {
 			out.childEdits[parent] = append([]uint32(nil), kids...)
 		}
-	} else {
+	}
+	if t.base == nil && len(t.childStart) == 0 && len(t.entries) > 1 {
 		out.RebuildChildArrays()
 	}
 	return out
@@ -187,12 +216,16 @@ func (t *SizeTree) IsDir(idx uint32) bool {
 
 // Flags on a validated mapped base do not require decoding or copying a name.
 func (t *SizeTree) nodeFlags(idx uint32) uint32 {
+	var e treeSlot
 	if int(idx) < t.baseCount {
-		if _, ok := t.overrides[idx]; !ok {
+		if slot, ok := t.overrides[idx]; ok {
+			e = slot
+		} else {
 			return t.base.bits(idx)
 		}
+	} else {
+		e = t.entries[int(idx)-t.baseCount]
 	}
-	e := t.slot(idx)
 	var flags uint32
 	if e.Used {
 		flags |= cacheUsedBit
@@ -235,6 +268,38 @@ func (t *SizeTree) slotValues(idx uint32) treeSlot {
 	return t.entries[int(idx)-t.baseCount]
 }
 
+// rawName reads a node's name without decoding mapped size/mtime/file counts.
+func (t *SizeTree) rawName(idx uint32) string {
+	if int(idx) < t.baseCount {
+		if slot, ok := t.overrides[idx]; ok {
+			return slot.Name
+		}
+		return t.base.name(idx)
+	}
+	return t.entries[int(idx)-t.baseCount].Name
+}
+
+// matchBaseName tests an unoverridden mapped base node's name zero-copy when
+// supported by mappedTreeBase, falling back to name decoding otherwise.
+func (t *SizeTree) matchBaseName(idx uint32, matchBytes func([]byte) bool, matchStr func(string) bool) bool {
+	if m, ok := any(t.base).(mappedNameMatcher); ok {
+		return m.matchName(idx, matchBytes)
+	}
+	return matchStr(t.base.name(idx))
+}
+
+// matchNodeName tests a live node's name without allocating a string copy on
+// mapped base nodes when mappedTreeBase supports zero-copy name matching.
+func (t *SizeTree) matchNodeName(idx uint32, matchBytes func([]byte) bool, matchStr func(string) bool) bool {
+	if int(idx) < t.baseCount {
+		if slot, ok := t.overrides[idx]; ok {
+			return matchStr(slot.Name)
+		}
+		return t.matchBaseName(idx, matchBytes, matchStr)
+	}
+	return matchStr(t.entries[int(idx)-t.baseCount].Name)
+}
+
 // setSlot writes one node. A mapped base node becomes an override so the shared
 // file is never mutated; an appended node is written in place.
 func (t *SizeTree) setSlot(idx uint32, slot treeSlot) {
@@ -251,7 +316,7 @@ func (t *SizeTree) EntryName(idx uint32) string {
 	if !t.Valid(idx) {
 		return ""
 	}
-	return t.slot(idx).Name
+	return t.rawName(idx)
 }
 func (t *SizeTree) NameOf(idx uint32) string {
 	if idx == 0 {
@@ -260,25 +325,37 @@ func (t *SizeTree) NameOf(idx uint32) string {
 	return t.EntryName(idx)
 }
 func (t *SizeTree) SizeOf(idx uint32) uint64 {
-	if !t.Valid(idx) {
+	if uint64(idx) >= uint64(t.nodeCount()) {
 		return 0
 	}
-	return t.slot(idx).Size
+	e := t.slotValues(idx)
+	if !e.Used {
+		return 0
+	}
+	return e.Size
 }
 func (t *SizeTree) FileCountOf(idx uint32) uint64 {
-	if !t.Valid(idx) {
+	if uint64(idx) >= uint64(t.nodeCount()) {
 		return 0
 	}
-	if !t.IsDir(idx) {
+	e := t.slotValues(idx)
+	if !e.Used {
+		return 0
+	}
+	if !e.IsDir {
 		return 1
 	}
-	return t.slot(idx).files
+	return e.files
 }
 func (t *SizeTree) ParentOf(idx uint32) (uint32, bool) {
-	if idx == 0 || !t.Valid(idx) {
+	if idx == 0 || uint64(idx) >= uint64(t.nodeCount()) {
 		return 0, false
 	}
-	p := t.slot(idx).Parent
+	e := t.slotValues(idx)
+	if !e.Used {
+		return 0, false
+	}
+	p := e.Parent
 	return p, p != idx && t.Valid(p)
 }
 func (t *SizeTree) ChildIndices(idx uint32) []uint32 {
@@ -304,11 +381,15 @@ func (t *SizeTree) PathOfWith(idx uint32, cache map[uint32]string) string {
 			base = p
 			break
 		}
-		if !t.Valid(cur) {
+		if uint64(cur) >= uint64(t.nodeCount()) {
+			return ""
+		}
+		e := t.slotValues(cur)
+		if !e.Used {
 			return ""
 		}
 		chain = append(chain, cur)
-		next := t.slot(cur).Parent
+		next := e.Parent
 		if next == cur {
 			return ""
 		}
@@ -318,7 +399,7 @@ func (t *SizeTree) PathOfWith(idx uint32, cache map[uint32]string) string {
 		return ""
 	}
 	for i := len(chain) - 1; i >= 0; i-- {
-		name := t.slot(chain[i]).Name
+		name := t.rawName(chain[i])
 		// Never synthesize a deletion path from an untrusted index component.
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") || filepath.IsAbs(name) {
 			return ""
@@ -334,18 +415,29 @@ func (t *SizeTree) findChild(parent uint32, name string) (uint32, bool) {
 	if !t.IsDir(parent) {
 		return 0, false
 	}
+	if t.childNames == nil {
+		t.childNames = make(map[uint32]map[string]uint32)
+	}
 	m, ok := t.childNames[parent]
 	if !ok {
 		m = make(map[string]uint32)
 		for c := range t.childList(parent).all {
 			if t.Valid(c) {
-				key := asciiLower(t.slot(c).Name)
+				key := asciiLower(t.rawName(c))
 				if _, found := m[key]; !found {
 					m[key] = c
 				}
 			}
 		}
+		for len(t.childNames) >= maxCachedChildNameDirs || (t.childNameCount+len(m) > maxCachedChildNameEntries && len(t.childNames) > 0) {
+			for k, old := range t.childNames {
+				delete(t.childNames, k)
+				t.childNameCount -= len(old)
+				break
+			}
+		}
 		t.childNames[parent] = m
+		t.childNameCount += len(m)
 	}
 	key := asciiLower(name)
 	idx, ok := m[key]
@@ -356,12 +448,13 @@ func (t *SizeTree) findChild(parent uint32, name string) (uint32, bool) {
 		return idx, true
 	}
 	for c := range t.childList(parent).all {
-		if t.Valid(c) && asciiLower(t.slot(c).Name) == key {
+		if t.Valid(c) && asciiLower(t.rawName(c)) == key {
 			m[key] = c
 			return c, true
 		}
 	}
 	delete(m, key)
+	t.childNameCount--
 	return 0, false
 }
 func (t *SizeTree) FindPath(path string) []uint32 {
@@ -416,11 +509,22 @@ func (t *SizeTree) node(idx uint32) Node {
 }
 
 func (t *SizeTree) hiddenNTFSMetadata(idx uint32) bool {
-	if !t.ntfs {
+	if !t.ntfs || !t.Valid(idx) {
 		return false
 	}
-	name := t.EntryName(idx)
-	return (idx < 16 && (strings.HasPrefix(name, "$") || name == ".")) || IsNTFSMetaName(name)
+	return t.matchNodeName(idx, func(name []byte) bool {
+		return (idx < 16 && ((len(name) > 0 && name[0] == '$') || (len(name) == 1 && name[0] == '.'))) || isNTFSMetaNameBytes(name)
+	}, func(name string) bool {
+		return (idx < 16 && (strings.HasPrefix(name, "$") || name == ".")) || IsNTFSMetaName(name)
+	})
+}
+
+func (t *SizeTree) isNTFSMetaNameNode(idx uint32) bool {
+	return t.matchNodeName(idx, isNTFSMetaNameBytes, IsNTFSMetaName)
+}
+
+func (t *SizeTree) isDeclutterIgnoredDir(idx uint32) bool {
+	return t.matchNodeName(idx, isDeclutterIgnoredDirNameBytes, IsDeclutterIgnoredDirName)
 }
 
 func (t *SizeTree) Children(idx uint32) []Node {
@@ -438,34 +542,35 @@ func (t *SizeTree) Children(idx uint32) []Node {
 	})
 	return out
 }
+
+func visitedContains(visited []uint32, idx uint32) bool {
+	for _, v := range visited {
+		if v == idx {
+			return true
+		}
+	}
+	return false
+}
+
 func (t *SizeTree) ancestors(idx uint32, fn func(*treeSlot)) {
-	n := t.nodeCount()
-	if n == 0 {
+	if t.nodeCount() == 0 {
 		return
 	}
-	// Leave room for appended nodes; exact capacity reallocates the whole
-	// volume scratch on every subsequent file insertion.
-	if cap(t.ancestorStamp) < n {
-		t.ancestorStamp = make([]uint32, n, max(n, 2*cap(t.ancestorStamp)))
-	} else if len(t.ancestorStamp) != n {
-		t.ancestorStamp = t.ancestorStamp[:n]
-	}
 	t.ancestorGen++
-	if t.ancestorGen == 0 {
-		clear(t.ancestorStamp)
-		t.ancestorGen = 1
-	}
-	gen := t.ancestorGen
-	// 256 matches the MFT parent walk. The stamp stops a cycle without a map.
+	// 256 matches the MFT parent walk. A fixed stack buffer stops cycles without
+	// pinning a full-volume scratch slice on SizeTree.
+	var visited [257]uint32
+	visitedN := 0
 	// Unmapped nodes are the MFT build. Copying the slot per file dominated it.
 	// fn must not grow t.entries; the pointer would then address a stale array.
 	if t.baseCount == 0 {
 		entries := t.entries
 		for depth := 0; depth <= 256 && int(idx) < len(entries) && entries[idx].Used; depth++ {
-			if int(idx) >= len(t.ancestorStamp) || t.ancestorStamp[idx] == gen {
+			if visitedContains(visited[:visitedN], idx) {
 				return
 			}
-			t.ancestorStamp[idx] = gen
+			visited[visitedN] = idx
+			visitedN++
 			fn(&entries[idx])
 			if idx == 0 {
 				return
@@ -479,10 +584,11 @@ func (t *SizeTree) ancestors(idx uint32, fn func(*treeSlot)) {
 		return
 	}
 	for depth := 0; depth <= 256 && t.Valid(idx); depth++ {
-		if int(idx) >= len(t.ancestorStamp) || t.ancestorStamp[idx] == gen {
+		if visitedContains(visited[:visitedN], idx) {
 			return
 		}
-		t.ancestorStamp[idx] = gen
+		visited[visitedN] = idx
+		visitedN++
 		slot := t.slot(idx)
 		fn(&slot)
 		t.setSlot(idx, slot)
@@ -508,7 +614,11 @@ func cloneExtraParents(in map[uint32][]uint32) map[uint32][]uint32 {
 }
 
 func (t *SizeTree) NoteExtraParent(file, parent uint32) {
-	if t == nil || !t.Valid(file) || !t.Valid(parent) || t.slot(file).Parent == parent || t.slot(file).IsDir {
+	if t == nil || !t.Valid(file) || !t.Valid(parent) {
+		return
+	}
+	f := t.slotValues(file)
+	if f.Parent == parent || f.IsDir {
 		return
 	}
 	if t.extraParents == nil {
@@ -528,15 +638,16 @@ func (t *SizeTree) RecomputeAggregates() {
 		return
 	}
 	for i := 0; i < t.nodeCount(); i++ {
-		slot := t.slot(uint32(i))
-		if slot.IsDir {
+		idx := uint32(i)
+		if t.nodeFlags(idx)&cacheDirBit != 0 {
+			slot := t.slot(idx)
 			slot.Size = 0
 			slot.files = 0
-			t.setSlot(uint32(i), slot)
+			t.setSlot(idx, slot)
 		}
 	}
 	for i := 0; i < t.nodeCount(); i++ {
-		e := t.slot(uint32(i))
+		e := t.slotValues(uint32(i))
 		if !e.Used || e.IsDir {
 			continue
 		}
@@ -602,11 +713,6 @@ func (t *SizeTree) recomputeHeapAggregates() {
 	if len(t.extraParents) == 0 {
 		return
 	}
-	if cap(t.ancestorStamp) < n {
-		t.ancestorStamp = make([]uint32, n)
-	} else if len(t.ancestorStamp) != n {
-		t.ancestorStamp = t.ancestorStamp[:n]
-	}
 	for i := range entries {
 		e := &entries[i]
 		if !e.Used || e.IsDir {
@@ -623,16 +729,14 @@ func (t *SizeTree) recomputeHeapAggregates() {
 
 func (t *SizeTree) addHeapAncestors(entries []treeSlot, idx uint32, size uint64) {
 	t.ancestorGen++
-	if t.ancestorGen == 0 {
-		clear(t.ancestorStamp)
-		t.ancestorGen = 1
-	}
-	gen := t.ancestorGen
+	var visited [257]uint32
+	visitedN := 0
 	for depth := 0; depth <= 256 && int(idx) < len(entries) && entries[idx].Used; depth++ {
-		if int(idx) >= len(t.ancestorStamp) || t.ancestorStamp[idx] == gen {
+		if visitedContains(visited[:visitedN], idx) {
 			return
 		}
-		t.ancestorStamp[idx] = gen
+		visited[visitedN] = idx
+		visitedN++
 		entries[idx].Size = saturatingAdd(entries[idx].Size, size)
 		entries[idx].files = saturatingAdd(entries[idx].files, 1)
 		if idx == 0 {
@@ -665,7 +769,7 @@ func (t *SizeTree) RemoveSubtree(idx uint32, size, files uint64) {
 	if !t.Valid(idx) {
 		return
 	}
-	parent := t.slot(idx).Parent
+	parent := t.slotValues(idx).Parent
 	stack := []uint32{idx}
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
@@ -679,7 +783,10 @@ func (t *SizeTree) RemoveSubtree(idx uint32, size, files uint64) {
 		slot := t.slot(cur)
 		slot.Used = false
 		t.setSlot(cur, slot)
-		delete(t.childNames, cur)
+		if old, ok := t.childNames[cur]; ok {
+			delete(t.childNames, cur)
+			t.childNameCount -= len(old)
+		}
 	}
 	if idx != 0 {
 		t.ancestors(parent, func(e *treeSlot) { e.Size = saturatingSub(e.Size, size); e.files = saturatingSub(e.files, files) })
@@ -689,8 +796,8 @@ func (t *SizeTree) RemoveSubtreeInplace(idx uint32) {
 	t.RemoveSubtree(idx, t.SizeOf(idx), t.FileCountOf(idx))
 }
 
-// Child edges stay either in heap storage or in the validated little-endian
-// mapped CSR. The view never copies edges just to iterate them.
+// Child edges stay either in heap CSR/edit storage or in the validated
+// little-endian mapped CSR. The view never copies edges just to iterate them.
 type treeChildView struct {
 	slots []uint32
 	data  []byte
@@ -729,37 +836,37 @@ func (v treeChildView) copy() []uint32 {
 	return out
 }
 func (t *SizeTree) childList(parent uint32) treeChildView {
+	if kids, ok := t.childEdits[parent]; ok {
+		return treeChildView{slots: kids}
+	}
 	if t.base != nil {
-		if kids, ok := t.childEdits[parent]; ok {
-			return treeChildView{slots: kids}
-		}
 		if int(parent) < t.baseCount {
 			return t.base.children(parent)
 		}
 		return treeChildView{}
 	}
-	if int(parent) < len(t.children) {
-		return treeChildView{slots: t.children[parent]}
+	if int(parent)+1 < len(t.childStart) {
+		start, stop := t.childStart[parent], t.childStart[parent+1]
+		if start < stop {
+			return treeChildView{slots: t.childAt[start:stop]}
+		}
 	}
 	return treeChildView{}
 }
 func (t *SizeTree) link(parent, idx uint32) {
-	if t.base != nil {
-		if t.childEdits == nil {
-			t.childEdits = make(map[uint32][]uint32)
-		}
-		kids, owned := t.childEdits[parent]
-		if !owned {
-			kids = t.childList(parent).copy()
-		}
-		t.childEdits[parent] = append(kids, idx)
-	} else {
-		t.children[parent] = append(t.children[parent], idx)
+	if t.childEdits == nil {
+		t.childEdits = make(map[uint32][]uint32)
 	}
+	kids, owned := t.childEdits[parent]
+	if !owned {
+		kids = t.childList(parent).copy()
+	}
+	t.childEdits[parent] = append(kids, idx)
 	if m, ok := t.childNames[parent]; ok {
-		key := asciiLower(t.slot(idx).Name)
+		key := asciiLower(t.rawName(idx))
 		if _, found := m[key]; !found {
 			m[key] = idx
+			t.childNameCount++
 		}
 	}
 }
@@ -788,10 +895,7 @@ func (t *SizeTree) UpsertFileWithMtime(path string, size, mtime uint64) bool {
 		t.RemoveSubtreeInplace(idx)
 	}
 	idx := uint32(t.nodeCount())
-	t.entries = append(t.entries, treeSlot{TreeIndexEntry: TreeIndexEntry{parent, name, false, size, true, mtime}})
-	if t.base == nil {
-		t.children = append(t.children, nil)
-	}
+	t.entries = append(t.entries, treeSlot{TreeIndexEntry: TreeIndexEntry{Parent: parent, Name: name, IsDir: false, Size: size, Used: true, Mtime: mtime}})
 	t.link(parent, idx)
 	t.ancestors(parent, func(e *treeSlot) { e.Size = saturatingAdd(e.Size, size); e.files = saturatingAdd(e.files, 1) })
 	return true
@@ -806,16 +910,16 @@ func (t *SizeTree) AppendSubtree(parent uint32, subtree *SizeTree, rootName stri
 	base := t.nodeCount()
 	next := uint32(base)
 	for old := 0; old < subtree.nodeCount(); old++ {
-		if subtree.slot(uint32(old)).Used {
+		if subtree.Valid(uint32(old)) {
 			mapping[uint32(old)] = next
 			next++
 		}
 	}
 	for old := 0; old < subtree.nodeCount(); old++ {
-		e := subtree.slot(uint32(old))
-		if !e.Used {
+		if !subtree.Valid(uint32(old)) {
 			continue
 		}
+		e := subtree.slot(uint32(old))
 		p := parent
 		if old == 0 {
 			e.Name = rootName
@@ -829,12 +933,9 @@ func (t *SizeTree) AppendSubtree(parent uint32, subtree *SizeTree, rootName stri
 		}
 		e.Parent = p
 		t.entries = append(t.entries, e)
-		if t.base == nil {
-			t.children = append(t.children, nil)
-		}
 	}
 	for i := base; i < t.nodeCount(); i++ {
-		e := t.slot(uint32(i))
+		e := t.slotValues(uint32(i))
 		if e.Used && t.IsDir(e.Parent) {
 			t.link(e.Parent, uint32(i))
 		}
@@ -857,6 +958,7 @@ func (t *SizeTree) appendSubtreeCoverage(parent uint32, rootName string, volume 
 }
 func (t *SizeTree) RebuildChildArrays() {
 	t.childNames = make(map[uint32]map[string]uint32)
+	t.childNameCount = 0
 	if t.base != nil {
 		// Base identities do not move. Rebuild only appended edges; tombstones
 		// in shared lists are filtered by readers, as with RemoveSubtree.
@@ -869,7 +971,8 @@ func (t *SizeTree) RebuildChildArrays() {
 		}
 		return
 	}
-	n := t.nodeCount()
+	t.childEdits = nil
+	n := len(t.entries)
 	counts := make([]uint32, n)
 	var total uint32
 	for i := 1; i < n; i++ {
@@ -878,24 +981,23 @@ func (t *SizeTree) RebuildChildArrays() {
 			total++
 		}
 	}
-	// One backing array, like Rust's child_at. A slice per directory made the
-	// MFT tree build allocate once for every directory on the volume.
-	backing := make([]uint32, total)
-	t.children = make([][]uint32, n)
+	start := make([]uint32, n+1)
 	var cursor uint32
 	for i, c := range counts {
-		if c == 0 {
-			continue
-		}
-		start := cursor
+		start[i] = cursor
 		cursor += c
-		t.children[i] = backing[start:start:cursor]
 	}
+	start[n] = cursor
+	at := make([]uint32, total)
+	copy(counts, start[:n])
 	for i := 1; i < n; i++ {
 		if p, ok := heapEdge(t.entries, i); ok {
-			t.children[p] = append(t.children[p], uint32(i))
+			at[counts[p]] = uint32(i)
+			counts[p]++
 		}
 	}
+	t.childStart = start
+	t.childAt = at
 }
 func (t *SizeTree) CountUsedDirs() uint64 {
 	return t.countUsed(true)
@@ -935,16 +1037,16 @@ func (t *SizeTree) CompactEntries() []TreeIndexEntry {
 	mapping := make(map[uint32]uint32)
 	var next uint32
 	for idx := 0; idx < t.nodeCount(); idx++ {
-		if t.slot(uint32(idx)).Used {
+		if t.Valid(uint32(idx)) {
 			mapping[uint32(idx)] = next
 			next++
 		}
 	}
 	for idx := 0; idx < t.nodeCount(); idx++ {
-		slot := t.slot(uint32(idx))
-		if !slot.Used {
+		if !t.Valid(uint32(idx)) {
 			continue
 		}
+		slot := t.slot(uint32(idx))
 		e := slot.TreeIndexEntry
 		if idx != 0 {
 			parent, ok := mapping[e.Parent]
@@ -991,6 +1093,7 @@ func (t *SizeTree) CollectSubtreeFiles(root uint32, maxDepth int, minSize, maxSi
 	stack := []item{{root, 0}}
 	var out []SubtreeFile
 	seen := make(map[uint32]bool)
+	n := uint64(t.nodeCount())
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -999,12 +1102,15 @@ func (t *SizeTree) CollectSubtreeFiles(root uint32, maxDepth int, minSize, maxSi
 		}
 		seen[cur.idx] = true
 		for c := range t.childList(cur.idx).all {
-			if !t.Valid(c) {
+			if uint64(c) >= n {
 				continue
 			}
-			e := t.slot(c)
+			e := t.slotValues(c)
+			if !e.Used {
+				continue
+			}
 			if e.IsDir {
-				if cur.depth < maxDepth && !IsDeclutterIgnoredDirName(e.Name) {
+				if cur.depth < maxDepth && !t.isDeclutterIgnoredDir(c) {
 					stack = append(stack, item{c, cur.depth + 1})
 				}
 			} else if e.Size >= minSize && e.Size <= maxSize {
@@ -1031,6 +1137,39 @@ func (h sizeHeap) Less(i, j int) bool {
 func (h sizeHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
 func (h *sizeHeap) Push(x any)   { *h = append(*h, x.(sizedNode)) }
 func (h *sizeHeap) Pop() any     { a := *h; x := a[len(a)-1]; *h = a[:len(a)-1]; return x }
+
+func (h *sizeHeap) push(x sizedNode) {
+	s := append(*h, x)
+	i := len(s) - 1
+	for i > 0 {
+		p := (i - 1) / 2
+		if !s.Less(i, p) {
+			break
+		}
+		s[p], s[i] = s[i], s[p]
+		i = p
+	}
+	*h = s
+}
+
+func (h sizeHeap) siftDown(i int) {
+	n := len(h)
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && h.Less(right, left) {
+			smallest = right
+		}
+		if !h.Less(smallest, i) {
+			break
+		}
+		h[i], h[smallest] = h[smallest], h[i]
+		i = smallest
+	}
+}
 
 func normToNativePath(n string) string {
 	s := strings.ReplaceAll(n, `\`, "/")
@@ -1090,14 +1229,19 @@ func (t *SizeTree) underHiddenLargestDir(idx uint32, dirs map[uint32]bool) bool 
 	if len(dirs) == 0 {
 		return false
 	}
-	for depth := 0; depth <= 256 && t.Valid(idx); depth++ {
+	n := uint64(t.nodeCount())
+	for depth := 0; depth <= 256 && uint64(idx) < n; depth++ {
+		e := t.slotValues(idx)
+		if !e.Used {
+			return false
+		}
 		if dirs[idx] {
 			return true
 		}
 		if idx == 0 {
 			return false
 		}
-		next := t.slot(idx).Parent
+		next := e.Parent
 		if next == idx {
 			return false
 		}
@@ -1110,31 +1254,35 @@ func (t *SizeTree) topNodes(ctx context.Context, n int, filesOnly bool) []sizedN
 	if n <= 0 {
 		return nil
 	}
-	h := sizeHeap{}
+	total := t.nodeCount()
+	h := make(sizeHeap, 0, min(n, total))
 	var hidden map[uint32]bool
 	if filesOnly {
 		hidden = t.largestFileHiddenDirs()
 	}
-	for i := 0; i < t.nodeCount(); i++ {
-		e := t.slot(uint32(i))
+	for i := 0; i < total; i++ {
 		if i%4096 == 0 && ctx.Err() != nil {
 			return nil
 		}
-		if !e.Used || (filesOnly && (e.IsDir || e.Size == 0)) || t.hiddenNTFSMetadata(uint32(i)) {
-			continue
-		}
-		if filesOnly && IsNTFSMetaName(e.Name) {
+		idx := uint32(i)
+		e := t.slotValues(idx)
+		if !e.Used || (filesOnly && (e.IsDir || e.Size == 0)) {
 			continue
 		}
 		if len(h) == n && e.Size <= h[0].size {
 			continue
 		}
-		if filesOnly && t.underHiddenLargestDir(uint32(i), hidden) {
+		if t.hiddenNTFSMetadata(idx) {
 			continue
 		}
-		heap.Push(&h, sizedNode{e.Size, uint32(i)})
-		if len(h) > n {
-			heap.Pop(&h)
+		if filesOnly && (t.isNTFSMetaNameNode(idx) || t.underHiddenLargestDir(idx, hidden)) {
+			continue
+		}
+		if len(h) < n {
+			h.push(sizedNode{e.Size, idx})
+		} else {
+			h[0] = sizedNode{e.Size, idx}
+			h.siftDown(0)
 		}
 	}
 	sort.Slice(h, func(i, j int) bool {
@@ -1159,7 +1307,7 @@ func (t *SizeTree) Search(query string, maxResults int) []SearchHit {
 // SearchCancellable returns nil on cancellation. Nonempty searches select the
 // first N matching slots, then sort them by size, matching the original contract.
 func (t *SizeTree) SearchCancellable(ctx context.Context, query string, maxResults int) []SearchHit {
-	if maxResults <= 0 {
+	if maxResults <= 0 || ctx.Err() != nil {
 		return nil
 	}
 	p := ParseNamePattern(query)
@@ -1167,17 +1315,10 @@ func (t *SizeTree) SearchCancellable(ctx context.Context, query string, maxResul
 	if p.Empty() {
 		candidates = t.topNodes(ctx, maxResults, false)
 	} else {
-		for i := 0; i < t.nodeCount(); i++ {
-			e := t.slot(uint32(i))
-			if i%4096 == 0 && ctx.Err() != nil {
-				return nil
-			}
-			if e.Used && !t.hiddenNTFSMetadata(uint32(i)) && p.MatchesRaw(e.Name) {
-				candidates = append(candidates, sizedNode{e.Size, uint32(i)})
-				if len(candidates) >= maxResults {
-					break
-				}
-			}
+		var ok bool
+		candidates, ok = t.searchMatchingNodes(ctx, p, maxResults)
+		if !ok {
+			return nil
 		}
 		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].size > candidates[j].size })
 	}
@@ -1194,6 +1335,319 @@ func (t *SizeTree) SearchCancellable(ctx context.Context, query string, maxResul
 		return nil
 	}
 	return out
+}
+
+func (t *SizeTree) searchMatchingNodes(ctx context.Context, p NamePattern, maxResults int) ([]sizedNode, bool) {
+	var candidates []sizedNode
+	if t.base == nil {
+		entries := t.entries
+		for i := range entries {
+			if i%4096 == 0 && ctx.Err() != nil {
+				return nil, false
+			}
+			e := &entries[i]
+			if e.Used && !t.hiddenNTFSMetadata(uint32(i)) && p.MatchesRaw(e.Name) {
+				candidates = append(candidates, sizedNode{e.Size, uint32(i)})
+				if len(candidates) >= maxResults {
+					break
+				}
+			}
+		}
+		return candidates, true
+	}
+	matchBytes := func(name []byte) bool { return patternMatchesBytes(p, name) }
+	matchStr := p.MatchesRaw
+	checkBaseNode := func(idx uint32) bool {
+		if ov, ok := t.overrides[idx]; ok {
+			if ov.Used && !t.hiddenNTFSMetadata(idx) && matchStr(ov.Name) {
+				candidates = append(candidates, sizedNode{ov.Size, idx})
+				return len(candidates) >= maxResults
+			}
+			return false
+		}
+		if t.base.bits(idx)&cacheUsedBit == 0 {
+			return false
+		}
+		if t.matchBaseName(idx, matchBytes, matchStr) && !t.hiddenNTFSMetadata(idx) {
+			candidates = append(candidates, sizedNode{t.base.values(idx).Size, idx})
+			return len(candidates) >= maxResults
+		}
+		return false
+	}
+	prefixEnd := min(t.baseCount, searchPrefixScanLimit)
+	full := false
+	for i := 0; i < prefixEnd; i++ {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, false
+		}
+		if checkBaseNode(uint32(i)) {
+			full = true
+			break
+		}
+	}
+	if !full && prefixEnd < t.baseCount {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		if poolMatcher, ok := any(t.base).(mappedNamePoolMatcher); ok {
+			matchedOffs := poolMatcher.matchingNameOffsets(matchBytes)
+			if ctx.Err() != nil {
+				return nil, false
+			}
+			if len(matchedOffs) == 0 {
+				if len(t.overrides) > 0 {
+					var ovKeys []uint32
+					for idx := range t.overrides {
+						if int(idx) >= prefixEnd && int(idx) < t.baseCount {
+							ovKeys = append(ovKeys, idx)
+						}
+					}
+					sort.Slice(ovKeys, func(i, j int) bool { return ovKeys[i] < ovKeys[j] })
+					for _, idx := range ovKeys {
+						if ctx.Err() != nil {
+							return nil, false
+						}
+						ov := t.overrides[idx]
+						if ov.Used && !t.hiddenNTFSMetadata(idx) && matchStr(ov.Name) {
+							candidates = append(candidates, sizedNode{ov.Size, idx})
+							if len(candidates) >= maxResults {
+								full = true
+								break
+							}
+						}
+					}
+				}
+			} else {
+				for i := prefixEnd; i < t.baseCount; i++ {
+					if i%4096 == 0 && ctx.Err() != nil {
+						return nil, false
+					}
+					idx := uint32(i)
+					if ov, ok := t.overrides[idx]; ok {
+						if ov.Used && !t.hiddenNTFSMetadata(idx) && matchStr(ov.Name) {
+							candidates = append(candidates, sizedNode{ov.Size, idx})
+							if len(candidates) >= maxResults {
+								full = true
+								break
+							}
+						}
+						continue
+					}
+					if t.base.bits(idx)&cacheUsedBit == 0 {
+						continue
+					}
+					if _, hit := matchedOffs[t.base.nameOff(idx)]; hit && !t.hiddenNTFSMetadata(idx) {
+						candidates = append(candidates, sizedNode{t.base.values(idx).Size, idx})
+						if len(candidates) >= maxResults {
+							full = true
+							break
+						}
+					}
+				}
+			}
+		} else {
+			for i := prefixEnd; i < t.baseCount; i++ {
+				if i%4096 == 0 && ctx.Err() != nil {
+					return nil, false
+				}
+				if checkBaseNode(uint32(i)) {
+					full = true
+					break
+				}
+			}
+		}
+	}
+	if !full {
+		for i := range t.entries {
+			if i%4096 == 0 && ctx.Err() != nil {
+				return nil, false
+			}
+			e := &t.entries[i]
+			idx := uint32(t.baseCount + i)
+			if e.Used && !t.hiddenNTFSMetadata(idx) && matchStr(e.Name) {
+				candidates = append(candidates, sizedNode{e.Size, idx})
+				if len(candidates) >= maxResults {
+					break
+				}
+			}
+		}
+	}
+	return candidates, true
+}
+
+func containsASCIIInsensitiveBytes(name []byte, lower string) bool {
+	if len(lower) == 0 {
+		return true
+	}
+	if len(lower) > len(name) {
+		return false
+	}
+	for start := 0; start+len(lower) <= len(name); start++ {
+		match := true
+		for j := range len(lower) {
+			b := name[start+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lower[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+func patternMatchesBytes(p NamePattern, name []byte) bool {
+	if p.Empty() {
+		return false
+	}
+	if !p.wildcard {
+		return containsASCIIInsensitiveBytes(name, p.query)
+	}
+	for _, literal := range p.literals {
+		if !containsASCIIInsensitiveBytes(name, literal) {
+			return false
+		}
+	}
+	pattern := p.chars
+	var prevBuf, currBuf [64]bool
+	var prev, curr []bool
+	if len(pattern)+1 <= len(prevBuf) {
+		prev = prevBuf[:len(pattern)+1]
+		curr = currBuf[:len(pattern)+1]
+	} else {
+		prev = make([]bool, len(pattern)+1)
+		curr = make([]bool, len(pattern)+1)
+	}
+	prev[0] = true
+	for j, r := range pattern {
+		if r != '*' {
+			break
+		}
+		prev[j+1] = true
+	}
+	for rem := name; len(rem) > 0; {
+		var r rune
+		var w int
+		if rem[0] < utf8.RuneSelf {
+			b := rem[0]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			r, w = rune(b), 1
+		} else {
+			r, w = utf8.DecodeRune(rem)
+		}
+		rem = rem[w:]
+		clear(curr)
+		for j, pat := range pattern {
+			if pat == '*' {
+				curr[j+1] = prev[j+1] || curr[j]
+			} else if pat == '?' || pat == r {
+				curr[j+1] = prev[j]
+			}
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(pattern)]
+}
+
+func asciiEqFoldBytes(a []byte, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+func isNTFSMetaNameBytes(name []byte) bool {
+	if len(name) == 0 {
+		return false
+	}
+	c := name[0]
+	if c != '$' && c != 'D' && c != 'd' && c != 'P' && c != 'p' && c != 'H' && c != 'h' && c != 'S' && c != 's' {
+		return false
+	}
+	if len(name) >= 4 && asciiEqFoldBytes(name[:4], "$mft") {
+		return true
+	}
+	if len(name) >= 13 && asciiEqFoldBytes(name[:13], "dumpstack.log") {
+		return true
+	}
+	switch len(name) {
+	case 5:
+		return asciiEqFoldBytes(name, "$boot")
+	case 7:
+		return asciiEqFoldBytes(name, "$volume") || asciiEqFoldBytes(name, "$bitmap") || asciiEqFoldBytes(name, "$secure") || asciiEqFoldBytes(name, "$upcase") || asciiEqFoldBytes(name, "$extend")
+	case 8:
+		return asciiEqFoldBytes(name, "$logfile") || asciiEqFoldBytes(name, "$attrdef") || asciiEqFoldBytes(name, "$badclus")
+	case 12:
+		return asciiEqFoldBytes(name, "pagefile.sys") || asciiEqFoldBytes(name, "hiberfil.sys") || asciiEqFoldBytes(name, "swapfile.sys")
+	case 25:
+		return asciiEqFoldBytes(name, "system volume information")
+	default:
+		return false
+	}
+}
+
+func isDeclutterIgnoredDirNameBytes(name []byte) bool {
+	if len(name) == 0 {
+		return false
+	}
+	if name[0] == '.' {
+		return true
+	}
+	for _, b := range name {
+		if b >= utf8.RuneSelf {
+			return IsDeclutterIgnoredDirName(string(name))
+		}
+	}
+	switch len(name) {
+	case 3:
+		return asciiEqFoldBytes(name, "out") || asciiEqFoldBytes(name, "bin") || asciiEqFoldBytes(name, "obj") || asciiEqFoldBytes(name, "pkg") || asciiEqFoldBytes(name, "env") || asciiEqFoldBytes(name, "tmp") || asciiEqFoldBytes(name, "doc") || asciiEqFoldBytes(name, "sdk")
+	case 4:
+		return asciiEqFoldBytes(name, "dist") || asciiEqFoldBytes(name, "pods") || asciiEqFoldBytes(name, "venv") || asciiEqFoldBytes(name, "temp") || asciiEqFoldBytes(name, "logs") || asciiEqFoldBytes(name, "gems") || asciiEqFoldBytes(name, "docs")
+	case 5:
+		return asciiEqFoldBytes(name, "build") || asciiEqFoldBytes(name, "cache")
+	case 6:
+		return asciiEqFoldBytes(name, "target") || asciiEqFoldBytes(name, "vendor") || asciiEqFoldBytes(name, "caches") || asciiEqFoldBytes(name, "manual")
+	case 7:
+		return asciiEqFoldBytes(name, "library") || asciiEqFoldBytes(name, "appdata") || asciiEqFoldBytes(name, "javadoc")
+	case 11:
+		return asciiEqFoldBytes(name, "deriveddata") || asciiEqFoldBytes(name, "__pycache__")
+	case 12:
+		return asciiEqFoldBytes(name, "node_modules") || asciiEqFoldBytes(name, "$recycle.bin")
+	case 13:
+		return asciiEqFoldBytes(name, "site-packages") || asciiEqFoldBytes(name, "documentation")
+	case 14:
+		return asciiEqFoldBytes(name, "local settings")
+	case 16:
+		return asciiEqFoldBytes(name, "application data") || asciiEqFoldBytes(name, "bower_components")
+	case 19:
+		return asciiEqFoldBytes(name, "application support")
+	case 25:
+		return asciiEqFoldBytes(name, "system volume information")
+	default:
+		return false
+	}
 }
 
 // ScanResult carries acquisition counters without coupling the domain to MFT,

@@ -3,8 +3,11 @@
 package core
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 )
@@ -182,6 +185,96 @@ func BenchmarkMappedLiveCounts(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if tree.CountUsedDirs() != 17 || tree.CountUsedFiles() != 200001 {
 			b.Fatal("count changed")
+		}
+	}
+}
+
+func TestMappedHotpathZeroAllocsAndSearchEquivalence(t *testing.T) {
+	cache, volume, _ := diskCacheFixture(t)
+	const count = searchPrefixScanLimit + 1024
+	entries := make([]TreeIndexEntry, 0, count+4)
+	entries = append(entries,
+		TreeIndexEntry{Parent: 0, Name: filepath.Base(volume.Mount), IsDir: true, Used: true},
+		TreeIndexEntry{Parent: 0, Name: "work", IsDir: true, Used: true},
+		TreeIndexEntry{Parent: 0, Name: "node_modules", IsDir: true, Used: true},
+	)
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("ordinary-long-filename-%05d.bin", i)
+		if i == 12 {
+			name = "target-early.log"
+		} else if i == count-10 {
+			name = "target-late.log"
+		}
+		entries = append(entries, TreeIndexEntry{
+			Parent: 1,
+			Name:   name,
+			Size:   uint64(i + 10),
+			Used:   true,
+			Mtime:  uint64(i + 1),
+		})
+	}
+	entries = append(entries, TreeIndexEntry{Parent: 2, Name: "ignored-huge.bin", Size: 9_999_999, Used: true})
+
+	heapTree := NewSizeTree(volume, entries)
+	if _, err := cache.Save(volume, heapTree, 1); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := cache.Load(volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped := loaded.Scan.Tree
+	t.Cleanup(mapped.base.mapped.close)
+
+	hiddenDirs := map[uint32]bool{2: true}
+	if allocs := testing.AllocsPerRun(5, func() {
+		for i := uint32(0); i < 512; i++ {
+			_ = mapped.SizeOf(i)
+			_ = mapped.FileCountOf(i)
+			_, _ = mapped.ParentOf(i)
+			_ = mapped.underHiddenLargestDir(i, hiddenDirs)
+		}
+	}); allocs > 0 {
+		t.Fatalf("mapped SizeOf/FileCountOf/ParentOf/underHiddenLargestDir allocated %.0f times", allocs)
+	}
+
+	if allocs := testing.AllocsPerRun(3, func() {
+		top := mapped.topNodes(context.Background(), 20, true)
+		if len(top) != 20 {
+			t.Fatalf("topNodes len=%d", len(top))
+		}
+	}); allocs > 40 {
+		t.Fatalf("mapped topNodes allocated %.0f times across %d nodes", allocs, mapped.nodeCount())
+	}
+
+	if allocs := testing.AllocsPerRun(3, func() {
+		files := mapped.CollectSubtreeFiles(0, 3, uint64(count), math.MaxUint64)
+		if len(files) != 10 {
+			t.Fatalf("CollectSubtreeFiles len=%d, want 10", len(files))
+		}
+	}); allocs > 30 {
+		t.Fatalf("mapped CollectSubtreeFiles allocated %.0f times across %d nodes", allocs, mapped.nodeCount())
+	}
+
+	// Mutate both trees identically (override + tombstone + append) and verify SearchCancellable equivalence.
+	heapClone := heapTree.Clone()
+	mappedClone := mapped.Clone()
+	earlyPath := filepath.Join(volume.Mount, "work", "target-early.log")
+	addedPath := filepath.Join(volume.Mount, "work", "target-added.log")
+	if idx, ok := heapClone.FindNodeByPath(earlyPath); ok {
+		heapClone.RemoveSubtreeInplace(idx)
+	}
+	if idx, ok := mappedClone.FindNodeByPath(earlyPath); ok {
+		mappedClone.RemoveSubtreeInplace(idx)
+	}
+	heapClone.UpsertFileWithMtime(addedPath, 77777, 99)
+	mappedClone.UpsertFileWithMtime(addedPath, 77777, 99)
+
+	for _, query := range []string{"", "target*.log", "no-such-file-xyz", "ordinary-long-filename-05000"} {
+		want := heapClone.SearchCancellable(context.Background(), query, 10)
+		got := mappedClone.SearchCancellable(context.Background(), query, 10)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("mapped SearchCancellable(%q) diverged:\ngot:  %+v\nwant: %+v", query, got, want)
 		}
 	}
 }
