@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -654,4 +655,84 @@ func TestDiskSelectionActionsRefreshRowsWithoutRebuilding(t *testing.T) {
 			t.Fatalf("step %d summary %+v, full rebuild %+v", i, []any{got.SelectedCount, got.SelectedSize, got.HeaderSelected, got.HeaderMixed, got.CanRequestDelete}, []any{want.SelectedCount, want.SelectedSize, want.HeaderSelected, want.HeaderMixed, want.CanRequestDelete})
 		}
 	}
+}
+
+type flushingDiskOwner struct {
+	mu          sync.Mutex
+	calls       []string
+	flushFn     func(context.Context) error
+	hadDeadline bool
+	ctxErr      error
+}
+
+func (f *flushingDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+	return nil, nil
+}
+func (f *flushingDiskOwner) Flush(ctx context.Context) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, "flush")
+	_, f.hadDeadline = ctx.Deadline()
+	f.ctxErr = ctx.Err()
+	fn := f.flushFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return nil
+}
+func (f *flushingDiskOwner) Close() {
+	f.mu.Lock()
+	f.calls = append(f.calls, "close")
+	f.mu.Unlock()
+}
+
+func TestRootCloseCallsBoundedFlushBeforeClose(t *testing.T) {
+	t.Run("flushes with live bounded context before Close", func(t *testing.T) {
+		r, _ := testRoot(t)
+		owner := &flushingDiskOwner{}
+		r.diskOwner = owner
+		r.Close()
+		owner.mu.Lock()
+		defer owner.mu.Unlock()
+		if !slices.Equal(owner.calls, []string{"flush", "close"}) {
+			t.Fatalf("calls = %v, want [flush close]", owner.calls)
+		}
+		if !owner.hadDeadline {
+			t.Fatal("Flush was called without a bounded deadline")
+		}
+		if owner.ctxErr != nil {
+			t.Fatalf("Flush received an already-cancelled context: %v", owner.ctxErr)
+		}
+	})
+
+	t.Run("timeout bounds stalled Flush and still calls Close", func(t *testing.T) {
+		prev := diskOwnerFlushTimeout
+		diskOwnerFlushTimeout = 40 * time.Millisecond
+		t.Cleanup(func() { diskOwnerFlushTimeout = prev })
+
+		r, _ := testRoot(t)
+		var flushErr error
+		owner := &flushingDiskOwner{
+			flushFn: func(ctx context.Context) error {
+				<-ctx.Done()
+				flushErr = ctx.Err()
+				return flushErr
+			},
+		}
+		r.diskOwner = owner
+		start := time.Now()
+		r.Close()
+		elapsed := time.Since(start)
+		if elapsed > time.Second {
+			t.Fatalf("Close hung for %s despite bounded flush timeout", elapsed)
+		}
+		if !errors.Is(flushErr, context.DeadlineExceeded) {
+			t.Fatalf("stalled Flush ended with %v, want DeadlineExceeded", flushErr)
+		}
+		owner.mu.Lock()
+		defer owner.mu.Unlock()
+		if !slices.Equal(owner.calls, []string{"flush", "close"}) {
+			t.Fatalf("calls = %v, want [flush close]", owner.calls)
+		}
+	})
 }

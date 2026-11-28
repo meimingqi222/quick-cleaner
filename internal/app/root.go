@@ -27,6 +27,16 @@ type diskOwner interface {
 	Close()
 }
 
+type rememberDiskOwner interface {
+	Remember(context.Context, *core.ScanResult) error
+}
+
+type flushDiskOwner interface {
+	Flush(context.Context) error
+}
+
+var diskOwnerFlushTimeout = 1500 * time.Millisecond
+
 type Root struct {
 	ctx                   context.Context
 	cancel                context.CancelFunc
@@ -313,6 +323,13 @@ func (r *Root) Close() {
 		r.trashWatch.Close()
 	}
 	if r.diskOwner != nil {
+		if flusher, ok := r.diskOwner.(flushDiskOwner); ok {
+			// Derive from Background so an already-cancelled r.ctx does not
+			// immediately abort draining queued incremental delta writes.
+			ctx, cancel := context.WithTimeout(context.Background(), diskOwnerFlushTimeout)
+			_ = flusher.Flush(ctx)
+			cancel()
+		}
 		r.diskOwner.Close()
 	}
 	if r.updates != nil {

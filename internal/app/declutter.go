@@ -24,11 +24,12 @@ func (r *Root) scanDeclutter() {
 	// Match the Rust content search scope; overlapping known folders would
 	// duplicate candidates and change duplicate/photo grouping.
 	roots := []string{home}
-	query := core.NewFSIndexEngine(r.tree)
+	indexTree, owner, knownVolumes, staleMounts := r.snapshotDeclutterIndex(home)
 	r.declutter.Scanning = true
 	r.message("正在利用索引与多线程深度扫描大文件、重复文件与相似图片...", "Scanning for large files, duplicates and similar photos (indexed)...")
 	r.start(false, nil, func(ctx context.Context) func() {
 		started := time.Now()
+		query := core.NewFSIndexEngine(resolveDeclutterTree(home, indexTree, owner, knownVolumes, staleMounts))
 		rules, err := core.CurrentRules()
 		if err != nil {
 			return func() { r.declutter.Scanning = false; r.failure(err) }
@@ -392,4 +393,89 @@ func (r *Root) applyDeclutterPrune(tab view.DeclutterTab, gone, failed map[strin
 func (r *Root) setDeclutterPhotos(groups []core.PhotoGroup) {
 	r.declutter.Photos = groups
 	r.declutter.ExpandedPhotoGroups = map[int]bool{}
+}
+
+func (r *Root) staleMountKeys() map[string]bool {
+	stale := map[string]bool{}
+	if r.tree != nil && r.treeStale {
+		if key := normMount(r.tree.Volume().MountPoint()); key != "" {
+			stale[key] = true
+		}
+	}
+	for mount, isStale := range r.searchTreeStale {
+		if isStale {
+			if key := normMount(mount); key != "" {
+				stale[key] = true
+			}
+		}
+	}
+	return stale
+}
+
+// snapshotDeclutterIndex captures the freshest non-stale loaded tree covering
+// home on the caller thread, plus immutable inputs for an optional worker-side
+// Peek fallback.
+func (r *Root) snapshotDeclutterIndex(home string) (*core.SizeTree, diskOwner, []core.VolumeID, map[string]bool) {
+	stale := r.staleMountKeys()
+	var best *core.SizeTree
+	bestLen := -1
+	consider := func(tree *core.SizeTree, treeStale bool) {
+		if tree == nil || treeStale {
+			return
+		}
+		mount := tree.Volume().MountPoint()
+		key := normMount(mount)
+		if key == "" || stale[key] || !mountContainsPath(mount, home) || len(key) <= bestLen {
+			return
+		}
+		best = tree
+		bestLen = len(key)
+	}
+	consider(r.tree, r.treeStale)
+	for mount, tree := range r.searchTrees {
+		consider(tree, r.searchTreeStale[mount])
+	}
+	if best != nil {
+		return best, nil, nil, stale
+	}
+	volumes := make([]core.VolumeID, 0, len(r.disk.Volumes))
+	for _, row := range r.disk.Volumes {
+		volumes = append(volumes, row.ID)
+	}
+	return nil, r.diskOwner, volumes, stale
+}
+
+// resolveDeclutterTree picks the matching fresh volume tree for home, falling
+// back to owner.Peek when no loaded tree matched. Stale trees and mounts are
+// always rejected so Declutter falls back cleanly to live walk.
+func resolveDeclutterTree(home string, tree *core.SizeTree, owner diskOwner, volumes []core.VolumeID, stale map[string]bool) *core.SizeTree {
+	if tree != nil {
+		return tree
+	}
+	peek, ok := owner.(peekDiskOwner)
+	if !ok {
+		return nil
+	}
+	if len(volumes) == 0 {
+		volumes = sizeCandidateVolumes(platform.ListVolumes())
+	}
+	var best *core.SizeTree
+	bestLen := -1
+	for _, v := range volumes {
+		key := normMount(v.MountPoint())
+		if key == "" || stale[key] || !mountContainsPath(v.MountPoint(), home) || len(key) <= bestLen {
+			continue
+		}
+		scan := peek.Peek(v)
+		if scan == nil || scan.Tree == nil || scan.Stale {
+			continue
+		}
+		treeKey := normMount(scan.Tree.Volume().MountPoint())
+		if treeKey == "" || stale[treeKey] || !mountContainsPath(scan.Tree.Volume().MountPoint(), home) {
+			continue
+		}
+		best = scan.Tree
+		bestLen = len(key)
+	}
+	return best
 }

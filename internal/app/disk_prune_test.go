@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -184,5 +186,161 @@ func TestDiskPruneWaitsForEveryEarlierSearchReader(t *testing.T) {
 	dispatchNext(t, q)
 	if _, found := r.tree.FindNodeByPath(gone); found {
 		t.Fatal("prune never applied after every reader exited")
+	}
+}
+
+type rememberingDiskOwner struct {
+	mu         sync.Mutex
+	remembered []*core.ScanResult
+}
+
+func (o *rememberingDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+	return nil, nil
+}
+func (o *rememberingDiskOwner) Close() {}
+func (o *rememberingDiskOwner) Remember(_ context.Context, scan *core.ScanResult) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.remembered = append(o.remembered, scan)
+	return nil
+}
+
+// DiskIndex shares immutable SizeTree snapshots with background persistence and
+// replay goroutines. applyDiskPrune must clone before removing subtrees, keep
+// the original untouched under concurrent reads, publish the replacement via
+// Remember, and preserve stale flags.
+func TestApplyDiskPruneClonesSharedTreeRemembersAndKeepsStale(t *testing.T) {
+	r, _ := testRoot(t)
+	dir := t.TempDir()
+	gone := filepath.Join(dir, "gone.bin")
+	kept := filepath.Join(dir, "kept.bin")
+	vol := core.VolumeFromMountPoint(dir)
+	orig := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: gone, Size: 70},
+		{Path: kept, Size: 30},
+	})
+	owner := &rememberingDiskOwner{}
+	r.diskOwner = owner
+	r.disk.Volume = vol
+	r.disk.Loaded = true
+	r.disk.Stale = true
+	r.tree = orig
+	r.treeStale = true
+	r.searchTrees[vol.Mount] = orig
+	r.searchTreeStale[vol.Mount] = true
+
+	// Simulate concurrent background readers (persistSnapshots / Advance) on orig.
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = orig.SizeOf(orig.Root())
+					_ = orig.Children(orig.Root())
+					_, _ = orig.FindNodeByPath(gone)
+					_ = orig.SearchCancellable(context.Background(), "bin", 10)
+				}
+			}
+		})
+	}
+
+	r.applyDiskPrune([]string{gone})
+	close(stop)
+	readers.Wait()
+
+	if r.tree == orig {
+		t.Fatal("applyDiskPrune mutated r.tree in place instead of cloning")
+	}
+	if _, found := orig.FindNodeByPath(gone); !found || orig.SizeOf(orig.Root()) != 100 {
+		t.Fatalf("original shared snapshot was mutated: size=%d", orig.SizeOf(orig.Root()))
+	}
+	if _, found := r.tree.FindNodeByPath(gone); found || r.tree.SizeOf(r.tree.Root()) != 30 {
+		t.Fatalf("pruned tree did not drop gone.bin: size=%d", r.tree.SizeOf(r.tree.Root()))
+	}
+	if r.searchTrees[vol.Mount] != r.tree {
+		t.Fatal("searchTrees was not updated to the pruned clone")
+	}
+	if !r.treeStale || !r.disk.Stale || !r.searchTreeStale[vol.Mount] {
+		t.Fatalf("prune cleared stale state: treeStale=%v disk.Stale=%v searchTreeStale=%v", r.treeStale, r.disk.Stale, r.searchTreeStale[vol.Mount])
+	}
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if len(owner.remembered) != 1 || owner.remembered[0].Tree != r.tree || owner.remembered[0].TotalSize != 30 || owner.remembered[0].FileCount != 1 {
+		t.Fatalf("Remember not called with pruned clone: %+v", owner.remembered)
+	}
+}
+
+// Smart Clean must prune confirmed-gone targets (both OpTree and OpContents
+// children) from Disk Lens and Search trees off the UI thread without mutating
+// the original shared snapshot.
+func TestPruneCleanedIndexTargetsClonesAndUpdatesSearchAndDiskTrees(t *testing.T) {
+	r, q := testRoot(t)
+	dir := t.TempDir()
+	treeTarget := filepath.Join(dir, "build_out")
+	contentsDir := filepath.Join(dir, "cache")
+	goneChild := filepath.Join(contentsDir, "old.cache")
+	liveChild := filepath.Join(contentsDir, "live.cache")
+	if err := os.MkdirAll(contentsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(liveChild, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// treeTarget and goneChild are absent on disk; liveChild still exists.
+	vol := core.VolumeFromMountPoint(dir)
+	orig := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: treeTarget, IsDir: true},
+		{Path: filepath.Join(treeTarget, "artifact.o"), Size: 50},
+		{Path: contentsDir, IsDir: true},
+		{Path: goneChild, Size: 40},
+		{Path: liveChild, Size: 10},
+	})
+	owner := &rememberingDiskOwner{}
+	r.diskOwner = owner
+	r.disk.Volume = vol
+	r.disk.Loaded = true
+	r.tree = orig
+	r.searchTrees[vol.Mount] = orig
+	r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
+
+	r.pruneCleanedIndexTargets([]core.CleanTarget{
+		{Path: treeTarget, Operation: core.Operation{Kind: core.OpTree}},
+		{Path: contentsDir, Operation: core.Operation{Kind: core.OpContents}},
+		{Path: "docker://build-cache", Operation: core.Operation{Kind: core.OpTree}},
+	})
+	// Stat runs off the UI thread; trees are untouched until the worker publishes.
+	if _, found := r.tree.FindNodeByPath(treeTarget); !found {
+		t.Fatal("cleaned targets were pruned synchronously on the UI thread")
+	}
+	dispatchNext(t, q)
+
+	if r.tree == orig {
+		t.Fatal("pruneCleanedIndexTargets mutated original tree in place")
+	}
+	if _, found := orig.FindNodeByPath(treeTarget); !found {
+		t.Fatal("original shared tree lost treeTarget")
+	}
+	if _, found := r.tree.FindNodeByPath(treeTarget); found {
+		t.Fatal("removed OpTree target stayed in Disk Lens tree")
+	}
+	if _, found := r.tree.FindNodeByPath(goneChild); found {
+		t.Fatal("removed OpContents child stayed in Disk Lens tree")
+	}
+	if _, found := r.tree.FindNodeByPath(liveChild); !found {
+		t.Fatal("surviving OpContents child was pruned")
+	}
+	if r.searchTrees[vol.Mount] != r.tree {
+		t.Fatal("searchTrees was not updated after junk clean prune")
+	}
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if len(owner.remembered) != 1 || owner.remembered[0].Tree != r.tree || owner.remembered[0].TotalSize != 10 {
+		t.Fatalf("Remember mismatch after junk clean prune: %+v", owner.remembered)
 	}
 }

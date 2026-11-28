@@ -469,14 +469,25 @@ func (r *Root) setVolumeSpace(volume core.VolumeID, total, free uint64) {
 // applyDiskPrune removes paths already confirmed gone from disk. Callers go
 // through pruneDiskPaths, which has already stopped every tree reader.
 func (r *Root) applyDiskPrune(gone []string) {
-	t := r.tree
-	if t == nil {
+	orig := r.tree
+	if orig == nil {
 		return
 	}
 	// Record the position's ancestor chain while every node is valid:
 	// ParentOf may refuse an already-removed slot.
+	chain := ancestorChain(orig, r.currentNode)
+	r.pruneLoadedTrees(gone)
+	r.restoreCurrentNode(chain)
+	r.diskSelected.Clear()
+	r.rebuildDisk()
+}
+
+func ancestorChain(t *core.SizeTree, start uint32) []uint32 {
+	if t == nil {
+		return nil
+	}
 	var chain []uint32
-	for id := r.currentNode; t.Valid(id); {
+	for id := start; t.Valid(id); {
 		chain = append(chain, id)
 		p, ok := t.ParentOf(id)
 		if !ok || p == id {
@@ -484,22 +495,261 @@ func (r *Root) applyDiskPrune(gone []string) {
 		}
 		id = p
 	}
-	for _, path := range gone {
-		if idx, ok := t.FindNodeByPath(path); ok && idx != t.Root() {
-			t.RemoveSubtreeInplace(idx)
-		}
+	return chain
+}
+
+func (r *Root) restoreCurrentNode(chain []uint32) {
+	t := r.tree
+	if t == nil {
+		return
 	}
 	for _, id := range chain {
 		if t.Valid(id) {
 			r.currentNode = id
-			break
+			return
 		}
 	}
 	if !t.Valid(r.currentNode) {
 		r.currentNode = t.Root()
 	}
-	r.diskSelected.Clear()
-	r.rebuildDisk()
+}
+
+// pruneSizeTreeClone clones orig before removing confirmed-gone non-root paths
+// so shared DiskIndex snapshots remain immutable for background persistence and
+// replay goroutines. Returns (orig, false) when no path matched.
+func pruneSizeTreeClone(orig *core.SizeTree, gone []string) (*core.SizeTree, bool) {
+	if orig == nil || len(gone) == 0 {
+		return orig, false
+	}
+	var ids []uint32
+	for _, path := range gone {
+		if idx, ok := orig.FindNodeByPath(path); ok && idx != orig.Root() {
+			ids = append(ids, idx)
+		}
+	}
+	if len(ids) == 0 {
+		return orig, false
+	}
+	clone := orig.Clone()
+	for _, idx := range ids {
+		if clone.Valid(idx) {
+			clone.RemoveSubtreeInplace(idx)
+		}
+	}
+	return clone, true
+}
+
+func scanResultForTree(tree *core.SizeTree) *core.ScanResult {
+	totalSize := tree.SizeOf(tree.Root())
+	fileCount := tree.FileCountOf(tree.Root())
+	dirCount := tree.CountUsedDirs()
+	records := fileCount + dirCount
+	if records < fileCount {
+		records = ^uint64(0)
+	}
+	return &core.ScanResult{
+		Volume:          tree.Volume(),
+		Tree:            tree,
+		TotalSize:       totalSize,
+		FileCount:       fileCount,
+		DirCount:        dirCount,
+		RecordsRead:     records,
+		RecordsExpected: records,
+		UniqueSize:      totalSize,
+		UniqueFiles:     fileCount,
+	}
+}
+
+func (r *Root) rememberPrunedTree(tree *core.SizeTree) {
+	if tree == nil || r.diskOwner == nil {
+		return
+	}
+	rem, ok := r.diskOwner.(rememberDiskOwner)
+	if !ok {
+		return
+	}
+	parent := r.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	// Keep Remember bounded so an active background refresh cannot stall the UI thread.
+	ctx, cancel := context.WithTimeout(parent, 250*time.Millisecond)
+	defer cancel()
+	_ = rem.Remember(ctx, scanResultForTree(tree))
+}
+
+// pruneLoadedTrees clones and prunes every loaded tree (r.tree and
+// r.searchTrees) that matches any path in gone, updating references and
+// notifying diskOwner via Remember. Existing stale flags are preserved.
+func (r *Root) pruneLoadedTrees(gone []string) bool {
+	if len(gone) == 0 {
+		return false
+	}
+	prunedByOrig := make(map[*core.SizeTree]*core.SizeTree)
+	alreadyPruned := make(map[*core.SizeTree]bool)
+	pruneOne := func(orig *core.SizeTree) (*core.SizeTree, bool) {
+		if orig == nil || alreadyPruned[orig] {
+			return orig, false
+		}
+		if cached, seen := prunedByOrig[orig]; seen {
+			return cached, cached != orig
+		}
+		clone, changed := pruneSizeTreeClone(orig, gone)
+		prunedByOrig[orig] = clone
+		if changed {
+			alreadyPruned[clone] = true
+			r.rememberPrunedTree(clone)
+		}
+		return clone, changed
+	}
+
+	diskTreeChanged := false
+	if r.tree != nil {
+		orig := r.tree
+		if clone, changed := pruneOne(orig); changed {
+			r.tree = clone
+			diskTreeChanged = true
+			if r.searchTrees != nil {
+				replaced := false
+				for k, existing := range r.searchTrees {
+					if existing == orig {
+						r.searchTrees[k] = clone
+						replaced = true
+					}
+				}
+				if !replaced {
+					if mount := clone.Volume().MountPoint(); mount != "" {
+						if _, exists := r.searchTrees[mount]; !exists {
+							r.searchTrees[mount] = clone
+							if r.searchTreeStale != nil {
+								r.searchTreeStale[mount] = r.treeStale
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if r.searchTrees != nil {
+		for mount, existing := range r.searchTrees {
+			if clone, changed := pruneOne(existing); changed {
+				r.searchTrees[mount] = clone
+			}
+		}
+	}
+	return diskTreeChanged
+}
+
+// pruneCleanedIndexTargets checks cleaned Smart Clean targets off the UI thread
+// (P128) and prunes confirmed-gone paths from loaded Disk Lens & Search trees
+// without mutating shared snapshots.
+func (r *Root) pruneCleanedIndexTargets(targets []core.CleanTarget) {
+	if len(targets) == 0 || (r.tree == nil && len(r.searchTrees) == 0) {
+		return
+	}
+	fsTargets := make([]core.CleanTarget, 0, len(targets))
+	for _, target := range targets {
+		if target.Path != "" && !core.IsVirtualPath(target.Path) {
+			fsTargets = append(fsTargets, target)
+		}
+	}
+	if len(fsTargets) == 0 {
+		return
+	}
+	// Snapshot immutable tree pointers on the UI thread; workers never touch Root maps.
+	seen := make(map[*core.SizeTree]bool)
+	var snapshotTrees []*core.SizeTree
+	addTree := func(t *core.SizeTree) {
+		if t != nil && !seen[t] {
+			seen[t] = true
+			snapshotTrees = append(snapshotTrees, t)
+		}
+	}
+	addTree(r.tree)
+	for _, t := range r.searchTrees {
+		addTree(t)
+	}
+	reader := r.holdSearch()
+	diskLoaded, volume, space := r.disk.Loaded, r.disk.Volume, r.volumeSpace
+	started := r.start(true, nil, func(ctx context.Context) func() {
+		if reader != nil {
+			<-reader
+		}
+		gone := collectGoneCleanedPaths(ctx, fsTargets, snapshotTrees)
+		var total, free uint64
+		var ok bool
+		if diskLoaded && volume.Mount != "" && len(gone) > 0 {
+			total, free, ok = space(volume)
+		}
+		return func() {
+			if len(gone) > 0 {
+				chain := ancestorChain(r.tree, r.currentNode)
+				if r.pruneLoadedTrees(gone) {
+					r.restoreCurrentNode(chain)
+					r.diskSelected.Clear()
+					r.rebuildDisk()
+				}
+			}
+			if ok {
+				r.setVolumeSpace(volume, total, free)
+			}
+			r.releaseSearch()
+		}
+	})
+	if !started {
+		r.releaseSearch()
+	}
+}
+
+func collectGoneCleanedPaths(ctx context.Context, targets []core.CleanTarget, trees []*core.SizeTree) []string {
+	var gone []string
+	seenGone := make(map[string]bool)
+	addGone := func(path string) {
+		key := core.Norm(path)
+		if key == "" || seenGone[key] {
+			return
+		}
+		seenGone[key] = true
+		gone = append(gone, path)
+	}
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		_, err := os.Stat(target.Path)
+		if os.IsNotExist(err) {
+			addGone(target.Path)
+			continue
+		}
+		if err != nil || target.Operation.Kind != core.OpContents {
+			continue
+		}
+		// OpContents deletes the directory's children while keeping the shell
+		// directory itself; check indexed direct children so deleted cache files
+		// leave Disk Lens & Search immediately.
+		for _, t := range trees {
+			if ctx.Err() != nil {
+				break
+			}
+			idx, ok := t.FindNodeByPath(target.Path)
+			if !ok {
+				continue
+			}
+			for _, child := range t.ChildIndices(idx) {
+				if ctx.Err() != nil {
+					break
+				}
+				childPath := t.PathOf(child)
+				if childPath == "" {
+					continue
+				}
+				if _, err := os.Stat(childPath); os.IsNotExist(err) {
+					addGone(childPath)
+				}
+			}
+		}
+	}
+	return gone
 }
 
 func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarget, size uint64, warning string, finish func(core.CleanReport)) {

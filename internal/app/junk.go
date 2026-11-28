@@ -28,10 +28,12 @@ func (r *Root) scanJunk() {
 	// Snapshot indexes on the caller thread. The worker must not read them later.
 	// Unelevated Windows passes no acquire, so this scan cannot open $MFT.
 	indexes := volumeIndexes(r)
-	// macOS junk scans share the persistent disk index with the disk lens and
-	// file search: it builds once and every menu reuses it. Owner creation is
-	// cheap (opens the cache directory); the scan walks live if it fails.
-	if runtime.GOOS == "darwin" && r.diskOwner == nil {
+	elevated := runtime.GOOS == "windows" && platform.IsElevated()
+	// Share the persistent disk index with the disk lens and file search on
+	// macOS and elevated Windows: it builds once and incremental replays refresh
+	// it across scans. Owner creation only opens the cache directory; the scan
+	// walks live if it fails.
+	if (runtime.GOOS == "darwin" || elevated) && r.diskOwner == nil {
 		if owner, err := newDiskOwner(r.ctx); err == nil {
 			r.diskOwner = owner
 		} else {
@@ -39,7 +41,6 @@ func (r *Root) scanJunk() {
 		}
 	}
 	owner := r.diskOwner
-	elevated := runtime.GOOS == "windows" && platform.IsElevated()
 	r.junk.CleanBanner = nil
 	r.junk.FailedDetails = nil
 	r.junk.ShowFailedDetails = false
@@ -56,29 +57,8 @@ func (r *Root) scanJunk() {
 		}
 		finishNative := startJunkProviders(ctx, providers...)
 		targets := core.FilesystemScanTargets(rules, core.UserRuleRoots(home), platformName())
-		// macOS：先加载/构建整盘共享索引，阶段一在树上查表，阶段二走索引 DFS。
-		// 索引同时交给 searchTrees，磁盘透镜与文件搜索复用同一份，不再重扫。
-		// Load 有持久化缓存 + FSEvents 增量，已有索引时只是回放增量。
 		volumes := platform.ListVolumes()
 		planT0 := time.Now()
-		var acquiredTree *core.SizeTree
-		if runtime.GOOS == "darwin" && owner != nil {
-			root := core.VolumeFromMountPoint("/")
-			for _, v := range volumes {
-				if v.MountPoint() == "/" {
-					root = v
-					break
-				}
-			}
-			indexT0 := time.Now()
-			if result, err := owner.Load(ctx, root); err != nil {
-				log.Printf("整盘索引加载失败，本次垃圾扫描退回遍历通道：%v", err)
-			} else if result != nil && result.Tree != nil && !result.Stale {
-				acquiredTree = result.Tree
-				indexes = prioritizeJunkIndex(indexes, acquiredTree)
-			}
-			log.Printf("整盘索引加载/更新完成：%s（acquired=%v）", time.Since(indexT0).Round(time.Millisecond), acquiredTree != nil)
-		}
 		targets = append(targets, finishNative()...)
 		busyPaths := make([]string, len(targets))
 		for i := range targets {
@@ -96,28 +76,7 @@ func (r *Root) scanJunk() {
 			busyDone <- busy
 		}()
 		r.armJunkBusy(busyDone)
-		// Every tree acquire parses is recorded so the scan's finish can share
-		// it with the disk lens and file search instead of letting it die
-		// inside the plan. Acquires run in parallel during discovery.
-		var acquiredMu sync.Mutex
-		var acquiredTrees []*core.SizeTree
-		var acquire func(context.Context, core.VolumeID) (*core.SizeTree, error)
-		if elevated {
-			acquire = func(ctx context.Context, v core.VolumeID) (*core.SizeTree, error) {
-				tree, err := acquireFreshVolumeIndex(ctx, owner, v)
-				if err != nil || tree == nil {
-					return nil, err
-				}
-				acquiredMu.Lock()
-				acquiredTrees = append(acquiredTrees, tree)
-				acquiredMu.Unlock()
-				return tree, nil
-			}
-		}
-		plan := core.BeginJunkIndex(ctx, elevated, home, volumes, indexes, targets, acquire)
-		if plan.Acquired == nil && acquiredTree != nil {
-			plan.Acquired = acquiredTree
-		}
+		plan, acquiredTrees := prepareJunkIndexPlan(ctx, runtime.GOOS, elevated, owner, home, volumes, indexes, targets)
 		log.Printf("阶段零索引就绪：%s（acquired=%v）", time.Since(planT0).Round(time.Millisecond), plan.Acquired != nil)
 		fixedT0 := time.Now()
 		cats := core.ScanFixed(ctx, targets, plan.Query)
@@ -164,7 +123,7 @@ func (r *Root) scanJunk() {
 		cancelled := ctx.Err()
 		return func() {
 			r.junk.Scanning, r.junk.Discovering = false, false
-			for _, tree := range acquiredTrees {
+			for _, tree := range acquiredTrees() {
 				r.rememberJunkIndex(tree)
 			}
 			if cancelled != nil {
@@ -208,6 +167,83 @@ func (r *Root) armJunkBusy(busyDone <-chan map[string]core.Busy) {
 func (r *Root) applyReadyJunkBusy() {
 	if r.junkBusySet && r.junkBusyGen == r.generation && r.junk.Scanned {
 		core.ApplyBusy(r.junk.Categories, r.junkBusy)
+	}
+}
+
+// prepareJunkIndexPlan builds the volume-index plan for Smart Clean.
+// On macOS it refreshes "/" via owner.Load (FSEvents replay). On elevated
+// Windows with an owner it avoids pre-seeding stale-in-time searchTrees so
+// BeginJunkIndex and Discover always replay USN changes through owner.Load,
+// rejecting Stale results. Unelevated Windows never receives an acquire
+// callback and therefore never opens $MFT.
+func prepareJunkIndexPlan(
+	ctx context.Context,
+	goos string,
+	elevated bool,
+	owner diskOwner,
+	home string,
+	volumes []core.VolumeID,
+	cachedIndexes []*core.SizeTree,
+	targets []core.ScanTarget,
+) (core.JunkIndex, func() []*core.SizeTree) {
+	indexes := cachedIndexes
+	var acquiredMu sync.Mutex
+	var acquiredTrees []*core.SizeTree
+	recordAcquired := func(tree *core.SizeTree) {
+		if tree == nil {
+			return
+		}
+		acquiredMu.Lock()
+		acquiredTrees = append(acquiredTrees, tree)
+		acquiredMu.Unlock()
+	}
+	var acquiredTree *core.SizeTree
+	if goos == "darwin" && owner != nil {
+		root := core.VolumeFromMountPoint("/")
+		for _, v := range volumes {
+			if v.MountPoint() == "/" {
+				root = v
+				break
+			}
+		}
+		indexT0 := time.Now()
+		tree, err := acquireFreshVolumeIndex(ctx, owner, root)
+		if err != nil {
+			log.Printf("整盘索引加载失败，本次垃圾扫描退回遍历通道：%v", err)
+		} else if tree != nil {
+			acquiredTree = tree
+			recordAcquired(acquiredTree)
+			indexes = prioritizeJunkIndex(indexes, acquiredTree)
+		} else {
+			indexes = dropMountIndexes(indexes, root.MountPoint())
+		}
+		log.Printf("整盘索引加载/更新完成：%s（acquired=%v）", time.Since(indexT0).Round(time.Millisecond), acquiredTree != nil)
+	}
+	// Every tree acquire parses is recorded so the scan's finish can share it
+	// with the disk lens and file search instead of letting it die inside the
+	// plan. Acquires run in parallel during discovery.
+	var acquire func(context.Context, core.VolumeID) (*core.SizeTree, error)
+	if elevated {
+		if owner != nil {
+			indexes = nil
+		}
+		acquire = func(ctx context.Context, v core.VolumeID) (*core.SizeTree, error) {
+			tree, err := acquireFreshVolumeIndex(ctx, owner, v)
+			if err != nil || tree == nil {
+				return nil, err
+			}
+			recordAcquired(tree)
+			return tree, nil
+		}
+	}
+	plan := core.BeginJunkIndex(ctx, elevated, home, volumes, indexes, targets, acquire)
+	if plan.Acquired == nil && acquiredTree != nil {
+		plan.Acquired = acquiredTree
+	}
+	return plan, func() []*core.SizeTree {
+		acquiredMu.Lock()
+		defer acquiredMu.Unlock()
+		return append([]*core.SizeTree(nil), acquiredTrees...)
 	}
 }
 
@@ -641,6 +677,7 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 			}
 			r.applyJunkCleanResult(readyPaths, report)
 			r.junkSummary()
+			r.pruneCleanedIndexTargets(ready)
 		}
 	})
 }

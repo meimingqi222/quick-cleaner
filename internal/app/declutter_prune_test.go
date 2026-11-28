@@ -55,3 +55,79 @@ func TestPruneDeclutterKeepsFailedRows(t *testing.T) {
 		t.Fatalf("first row %q, want the failed row %q", r.declutter.LargeFiles[0].Path, still)
 	}
 }
+
+func TestDeclutterIndexSelectionRejectsStaleAndReusesFreshSearchTrees(t *testing.T) {
+	homeVolDir := t.TempDir()
+	otherVolDir := t.TempDir()
+	home := filepath.Join(homeVolDir, "alice")
+	homeVol := core.VolumeFromMountPoint(homeVolDir)
+	otherVol := core.VolumeFromMountPoint(otherVolDir)
+	freshHome := core.SizeTreeFromSnapshot(homeVol, []core.TreeSnapshotEntry{
+		{Path: homeVolDir, IsDir: true},
+		{Path: home, IsDir: true},
+	})
+	staleHome := core.SizeTreeFromSnapshot(homeVol, []core.TreeSnapshotEntry{
+		{Path: homeVolDir, IsDir: true},
+		{Path: home, IsDir: true},
+	})
+	freshOther := core.SizeTreeFromSnapshot(otherVol, []core.TreeSnapshotEntry{
+		{Path: otherVolDir, IsDir: true},
+	})
+
+	t.Run("rejects r.tree when r.treeStale is true and blocks Peek on same stale mount", func(t *testing.T) {
+		r, _ := testRoot(t)
+		r.tree = staleHome
+		r.treeStale = true
+		r.searchTrees[homeVol.Mount] = staleHome
+		r.searchTreeStale[homeVol.Mount] = true
+		r.disk.Volumes = []view.DiskPageVolume{{ID: homeVol}}
+		r.diskOwner = &stubDiskOwner{
+			peeked: map[string]*core.ScanResult{
+				homeVol.Mount: {Volume: homeVol, Tree: staleHome, Stale: false},
+			},
+		}
+		tree, owner, vols, stale := r.snapshotDeclutterIndex(home)
+		got := resolveDeclutterTree(home, tree, owner, vols, stale)
+		if got != nil {
+			t.Fatal("stale tree leaked into scanDeclutter")
+		}
+	})
+
+	t.Run("reuses fresh searchTrees entry when r.tree is nil or points to another volume", func(t *testing.T) {
+		r, _ := testRoot(t)
+		r.searchTrees[homeVol.Mount] = freshHome
+		tree, owner, vols, stale := r.snapshotDeclutterIndex(home)
+		if got := resolveDeclutterTree(home, tree, owner, vols, stale); got != freshHome {
+			t.Fatalf("did not reuse fresh searchTrees entry when r.tree==nil: got %p", got)
+		}
+		r.tree = freshOther
+		r.treeStale = false
+		tree, owner, vols, stale = r.snapshotDeclutterIndex(home)
+		if got := resolveDeclutterTree(home, tree, owner, vols, stale); got != freshHome {
+			t.Fatalf("did not pick matching searchTrees volume over unrelated r.tree: got %p", got)
+		}
+	})
+
+	t.Run("falls back to fresh owner.Peek and rejects Stale Peek", func(t *testing.T) {
+		r, _ := testRoot(t)
+		r.disk.Volumes = []view.DiskPageVolume{{ID: homeVol}}
+		owner := &stubDiskOwner{
+			peeked: map[string]*core.ScanResult{
+				homeVol.Mount: {Volume: homeVol, Tree: freshHome, Stale: false},
+			},
+		}
+		r.diskOwner = owner
+		tree, o, vols, stale := r.snapshotDeclutterIndex(home)
+		if got := resolveDeclutterTree(home, tree, o, vols, stale); got != freshHome {
+			t.Fatalf("fresh owner.Peek was not used: got %p", got)
+		}
+
+		owner.mu.Lock()
+		owner.peeked[homeVol.Mount] = &core.ScanResult{Volume: homeVol, Tree: staleHome, Stale: true}
+		owner.mu.Unlock()
+		tree, o, vols, stale = r.snapshotDeclutterIndex(home)
+		if got := resolveDeclutterTree(home, tree, o, vols, stale); got != nil {
+			t.Fatal("stale owner.Peek leaked into scanDeclutter")
+		}
+	})
+}
