@@ -174,6 +174,80 @@ func TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys(t *testing.T) {
 	}
 }
 
+func TestWindowsResidualSingleWordNameNeedsTokenBoundary(t *testing.T) {
+	c := windowsResidualTestContext(t, "Factory")
+	if c.matches("FormatFactory") {
+		t.Fatal("single-word app claimed a concatenated unrelated product name")
+	}
+	for _, name := range []string{"Factory", "Factory Beta", "The San Francisco AI Factory, Inc"} {
+		if !c.matches(name) {
+			t.Errorf("separated factory word not matched: %q", name)
+		}
+	}
+}
+
+func TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename(t *testing.T) {
+	for _, row := range []struct {
+		text, exe string
+		want      bool
+	}{
+		{`C:\Apps\Factory\fixture.exe --run`, "fixture.exe", true},
+		{`"C:\Apps\Factory\fixture.exe"`, "fixture.exe", true},
+		{`D:\other\myfixture.exe`, "fixture.exe", false},
+		{`D:\other\fixture.exe.config`, "fixture.exe", false},
+		{`C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe`, "update.exe", false},
+		{`C:\Program Files\CCleaner\CCUpdate.exe`, "update.exe", false},
+		{`C:\Users\me\Programs\Opera\autoupdate\opera_autoupdate.exe`, "update.exe", false},
+	} {
+		if got := windowsResidualExeMentioned(row.text, row.exe); got != row.want {
+			t.Errorf("windowsResidualExeMentioned(%q, %q)=%v want %v", row.text, row.exe, got, row.want)
+		}
+	}
+}
+
+func TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "Factory")
+	residualFixtureWrite(t, filepath.Join(install, "Update.exe"), "uninstaller")
+	programFiles := filepath.Join(root, "Program Files (x86)")
+	residualFixtureWrite(t, filepath.Join(programFiles, "FormatFactory", "formatfactory.exe"), "unrelated")
+	startMenu := filepath.Join(root, "Start Menu")
+	residualFixtureWrite(t, filepath.Join(startMenu, "The San Francisco AI Factory, Inc", "Factory.lnk"), "shortcut")
+	tasks := filepath.Join(root, "Windows", "System32", "Tasks")
+	for name, command := range map[string]string{
+		"MicrosoftEdgeUpdateTaskMachineCore":    `C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe`,
+		"CCleaner Update":                       `C:\Program Files\CCleaner\CCUpdate.exe`,
+		"Opera scheduled Autoupdate 1786713817": `C:\Users\me\Programs\Opera\autoupdate\opera_autoupdate.exe`,
+		"Rogue Update":                          `D:\other\update.exe`,
+		"Factory Update":                        filepath.Join(install, "Update.exe"),
+	} {
+		residualFixtureWrite(t, filepath.Join(tasks, name), "<Command>"+command+"</Command>")
+	}
+	roots := windowsResidualRoots{data: []string{programFiles}, shortcuts: []string{startMenu}, system: filepath.Join(root, "Windows")}
+	uninstall := install + `\Update.exe --uninstall`
+	app := InstalledApp{ID: "factory", Name: "Factory", Publisher: "Factory AI", InstallLocation: &install, UninstallString: &uninstall}
+	result, err := scanWindowsAppResiduals(context.Background(), app, newWindowsResidualFixture(), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Items {
+		base := asciiLower(filepath.Base(item.Kind.Path))
+		if base == "formatfactory" || strings.Contains(base, "edgeupdate") || strings.Contains(base, "ccleaner") || strings.Contains(base, "opera") || strings.Contains(base, "rogue update") {
+			t.Errorf("unrelated residual claimed: %+v", item)
+		}
+	}
+	if !slices.ContainsFunc(result.Items, func(i ResidualItem) bool {
+		return i.Kind.Type == ResidualScheduledTask && strings.Contains(asciiLower(i.Kind.Path), "factory update") && i.Confidence == Certain
+	}) {
+		t.Fatal("factory task backed by install path missing")
+	}
+	if !slices.ContainsFunc(result.Items, func(i ResidualItem) bool {
+		return i.Source == ResidualStartMenuDir && strings.Contains(asciiLower(i.Kind.Path), "the san francisco ai factory")
+	}) {
+		t.Fatal("factory start-menu folder missing")
+	}
+}
+
 func TestWindowsResidualRegistryRoutesAndViews(t *testing.T) {
 	c := windowsResidualTestContext(t, "FixtureApp")
 	c.install = `c:\apps\fixture`

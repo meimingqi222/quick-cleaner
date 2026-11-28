@@ -1945,3 +1945,14 @@ Paths: `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_re
 - **防护**：`windowsPathMentions` 校验安装路径起止边界；`windowsResidualBlockedVendorNamespace` 跳过系统根与非当前应用拥有的跨应用硬件/平台根；`windowsRegistryKeyHasForeignProgram` 拒绝包含外部程序/系统路径或多外部根的共享键；`windowsResidualVendorParentShared` 阻止整键删除多产品厂商一级父键。
 - **禁止回退**：不能把 `mentions` 改回裸 `strings.Contains`；不能退回「任意值命中安装路径即整键 `Certain`」；不能只靠单条 `HKIDs` 黑名单替代外部程序路径与多产品父键检测；不能在卸载厂商自身产品时绕过 `windowsRegistryKeyHasForeignProgram`。
 - **测试**：`TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys`、`TestWindowsResidualNamePolicy`、`TestWindowsResidualRegistryRoutesAndViews`，自然红绿证据见 Note。
+
+## P141 Windows 残留归属不能把 basename / 单词名的 substring 当证据
+
+Note: `2026-11-28-windows-residual-ownership-evidence.md`
+Paths: `internal/core/apps_residual_windows_policy.go`, `rules/residual-windows.toml`
+
+- **症状**：Factory 卸载后的「可能」残留列出 `MicrosoftEdgeUpdateTaskMachine*`、`CCleaner Update`、Opera 自动更新任务和 `Program Files (x86)\FormatFactory`。
+- **根因**：Squirrel 卸载器名 `Update.exe` 被收进应用证据后，计划任务 XML 用纯 substring 匹配；`MicrosoftEdgeUpdate.exe`、`CCUpdate.exe`、`opera_autoupdate.exe` 都包含连续的 `update.exe`。同时单词应用名 `Factory` 在归一化后是 `FormatFactory` 的子串，Program Files 根又在残留数据根内。
+- **防护**：可执行文件证据必须命中完整 basename 边界；`update.exe`/`setup.exe`/`unins000.exe` 等通用安装/更新程序名在 `residual-windows` 规则的 `generic_executable_names` 中，不能单独证明归属。单词应用名正向匹配更长的 concatenated brand 时必须有分隔词边界。安装目录路径仍是确定证据。
+- **禁止回退**：不能为了多扫到残留恢复 `strings.Contains(text, exe)`；不能把 `update.exe` 这类通用 basename 重新放进弱证据；不能把 `Factory`/`FormatFactory` 这种 concatenated brand 匹配当成同一产品；不能误删真实的 `The San Francisco AI Factory, Inc` 开始菜单空目录证据。
+- **测试**：`TestWindowsResidualSingleWordNameNeedsTokenBoundary`、`TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename`、`TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks`，红绿和实机证据见 Note。

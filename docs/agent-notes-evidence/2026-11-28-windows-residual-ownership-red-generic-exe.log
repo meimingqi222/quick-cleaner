@@ -1,0 +1,11 @@
+=== RUN   TestWindowsResidualSingleWordNameNeedsTokenBoundary
+--- PASS: TestWindowsResidualSingleWordNameNeedsTokenBoundary (0.00s)
+=== RUN   TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename
+--- PASS: TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename (0.00s)
+=== RUN   TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks
+    apps_residual_windows_policy_test.go:142: unrelated residual claimed: {Rule:0x1a1c1d066f70 Kind:{Type:4 Path:\Rogue Update Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:ScheduledTask Identity:<nil> OwnerBundleID:<nil>}
+--- FAIL: TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks (0.01s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.406s
+FAIL
+generic_red_exit=1
