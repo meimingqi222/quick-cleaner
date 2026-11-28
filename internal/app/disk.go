@@ -578,8 +578,8 @@ func scanResultForTree(tree *core.SizeTree, stale bool) *core.ScanResult {
 		DirCount:        dirCount,
 		RecordsRead:     records,
 		RecordsExpected: records,
-		UniqueSize:      totalSize,
-		UniqueFiles:     fileCount,
+		UniqueSize:      tree.UniqueFileSize(),
+		UniqueFiles:     tree.CountUsedFiles(),
 		Stale:           stale,
 	}
 }

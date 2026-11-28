@@ -58,6 +58,7 @@ type mappedTreeBase struct {
 	mapped         *mappedDiskIndex
 	file           []byte
 	entryOff       int
+	uniqueSize     uint64
 	sortedChildren map[uint32][]uint32
 	tagNodes       []uint32
 }
@@ -72,8 +73,10 @@ func (b *mappedTreeBase) rememberSortedChildren(parent uint32, children []uint32
 	}
 	b.sortedChildren[parent] = children
 }
-func (b *mappedTreeBase) rememberCacheTag(idx uint32) { b.tagNodes = append(b.tagNodes, idx) }
-func (b *mappedTreeBase) cacheTagNodes() []uint32     { return b.tagNodes }
+func (b *mappedTreeBase) setUniqueFileSize(size uint64) { b.uniqueSize = size }
+func (b *mappedTreeBase) uniqueFileSize() uint64        { return b.uniqueSize }
+func (b *mappedTreeBase) rememberCacheTag(idx uint32)   { b.tagNodes = append(b.tagNodes, idx) }
+func (b *mappedTreeBase) cacheTagNodes() []uint32       { return b.tagNodes }
 func (b *mappedTreeBase) children(parent uint32) treeChildView {
 	if b.sortedChildren != nil {
 		if children, ok := b.sortedChildren[parent]; ok {

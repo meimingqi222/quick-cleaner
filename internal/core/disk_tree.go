@@ -1011,6 +1011,46 @@ func (t *SizeTree) CountUsedFiles() uint64 {
 	return t.countUsed(false)
 }
 
+// UniqueFileSize returns the deduplicated sum of all live file slots (counting
+// each hard-linked MFT file record once, unlike root SizeOf(0) which includes
+// extra hard-link parent totals).
+func (t *SizeTree) UniqueFileSize() uint64 {
+	if t.base != nil {
+		baseTotal := t.base.uniqueFileSize()
+		var added, removed uint64
+		for idx, e := range t.overrides {
+			if t.base.bits(idx)&(cacheUsedBit|cacheDirBit) == cacheUsedBit {
+				removed = saturatingAdd(removed, t.base.values(idx).Size)
+			}
+			if e.Used && !e.IsDir {
+				added = saturatingAdd(added, e.Size)
+			}
+		}
+		for _, e := range t.entries {
+			if e.Used && !e.IsDir {
+				added = saturatingAdd(added, e.Size)
+			}
+		}
+		if removed >= added {
+			return saturatingSub(baseTotal, removed-added)
+		}
+		return saturatingAdd(baseTotal, added-removed)
+	}
+	if len(t.extraParents) == 0 {
+		rootFiles := t.FileCountOf(0)
+		if rootFiles < math.MaxUint32 && rootFiles == t.CountUsedFiles() {
+			return t.SizeOf(0)
+		}
+	}
+	var total uint64
+	for _, e := range t.entries {
+		if e.Used && !e.IsDir {
+			total = saturatingAdd(total, e.Size)
+		}
+	}
+	return total
+}
+
 func (t *SizeTree) countUsed(directory bool) uint64 {
 	var n uint64
 	if t.base != nil {

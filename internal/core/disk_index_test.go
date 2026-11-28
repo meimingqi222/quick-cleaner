@@ -979,6 +979,22 @@ func TestDiskIndexIncompleteReplayMarksResultUntilCaughtUp(t *testing.T) {
 		t.Fatalf("expected Incomplete=true Stale=false, got %+v", partial)
 	}
 
+	// Even if a source omits Incomplete=true while stalled behind current (500),
+	// refresh must still mark Incomplete=true so callers do not trust it as fresh.
+	src.mu.Lock()
+	st.changes = &IndexChanges{
+		Watermark:  IndexWatermark{Identity: 9, Position: 150},
+		Incomplete: false,
+	}
+	src.mu.Unlock()
+	stalled, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stalled.Incomplete || stalled.Stale {
+		t.Fatalf("stalled replay behind current must stay Incomplete=true, got %+v", stalled)
+	}
+
 	// Once replay finishes without Incomplete, the flag clears.
 	src.mu.Lock()
 	st.changes = &IndexChanges{

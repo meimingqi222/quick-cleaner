@@ -11,6 +11,8 @@ type mappedTreeBase struct{}
 func newMappedSizeTree(*mappedDiskIndex, []byte, VolumeID, int, int) *SizeTree { return nil }
 
 func (b *mappedTreeBase) rememberSortedChildren(uint32, []uint32) {}
+func (b *mappedTreeBase) setUniqueFileSize(uint64)                {}
+func (b *mappedTreeBase) uniqueFileSize() uint64                  { return 0 }
 func (b *mappedTreeBase) rememberCacheTag(uint32)                 {}
 func (b *mappedTreeBase) cacheTagNodes() []uint32                 { return nil }
 

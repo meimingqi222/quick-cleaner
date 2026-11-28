@@ -587,7 +587,8 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 		}
 		progressed := changes.Watermark.Position > wm.Position
 		wm = changes.Watermark
-		stillIncomplete = changes.Incomplete
+		behindCurrent := wm.Identity == current.Identity && wm.Position < current.Position
+		stillIncomplete = changes.Incomplete || behindCurrent
 		if background || !changes.Incomplete || !progressed {
 			break
 		}
@@ -992,5 +993,6 @@ func refreshDiskScanTotals(scan *ScanResult) {
 	scan.DirCount = scan.Tree.CountUsedDirs()
 	scan.RecordsRead = saturatingAdd(scan.FileCount, scan.DirCount)
 	scan.RecordsExpected = scan.RecordsRead
-	scan.UniqueSize, scan.UniqueFiles = scan.TotalSize, scan.FileCount
+	scan.UniqueFiles = scan.Tree.CountUsedFiles()
+	scan.UniqueSize = scan.Tree.UniqueFileSize()
 }

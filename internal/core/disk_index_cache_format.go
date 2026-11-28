@@ -256,7 +256,7 @@ func decodeDiskIndexWithMapping(b []byte, volume VolumeID, mapped *mappedDiskInd
 // created. Ordered parent links prove acyclicity without allocating heap slots.
 func decodeMappedDiskIndexBody(b, pool []byte, volume VolumeID, mapped *mappedDiskIndex, n, eo, cs, ca int, childCount, checksum uint64) (*decodedDiskIndex, error) {
 	t := newMappedSizeTree(mapped, b, volume, n, eo)
-	var files, dirs uint64
+	var files, dirs, uniqueSize uint64
 	for i := 0; i < n; i++ {
 		raw := b[eo+i*24 : eo+(i+1)*24]
 		bits, off := cacheU32(raw, 0), uint64(cacheU32(raw, 4))
@@ -288,11 +288,13 @@ func decodeMappedDiskIndexBody(b, pool []byte, volume VolumeID, mapped *mappedDi
 			dirs++
 		} else {
 			files++
+			uniqueSize = saturatingAdd(uniqueSize, cacheU64(raw, 8))
 			if len(name) == len("CACHEDIR.TAG") && isCacheDirTagName(string(name)) {
 				t.base.rememberCacheTag(uint32(i))
 			}
 		}
 	}
+	t.base.setUniqueFileSize(uniqueSize)
 	if childCount != uint64(n-1) || cacheU32(b, cs) != 0 || uint64(cacheU32(b, cs+n*4)) != childCount {
 		return nil, cacheInvalid("CSR sentinel")
 	}

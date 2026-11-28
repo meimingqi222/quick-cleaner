@@ -184,8 +184,21 @@ func (c *DiskIndexCache) loadBase(loadPath, formalBase, delta string, volume Vol
 		}
 	}
 	out.DiskIndexMetadata = meta
-	n := meta.FileCount + meta.DirCount
-	out.Scan = ScanResult{Volume: volume, Tree: tree, TotalSize: meta.TotalSize, FileCount: meta.FileCount, DirCount: meta.DirCount, RecordsRead: n, RecordsExpected: n, UniqueSize: meta.TotalSize, UniqueFiles: meta.FileCount}
+	fileCount := tree.FileCountOf(0)
+	uniqueFiles := meta.FileCount
+	uniqueSize := tree.UniqueFileSize()
+	n := saturatingAdd(fileCount, meta.DirCount)
+	out.Scan = ScanResult{
+		Volume:          volume,
+		Tree:            tree,
+		TotalSize:       meta.TotalSize,
+		FileCount:       fileCount,
+		DirCount:        meta.DirCount,
+		RecordsRead:     n,
+		RecordsExpected: n,
+		UniqueSize:      uniqueSize,
+		UniqueFiles:     uniqueFiles,
+	}
 	return out, nil
 }
 

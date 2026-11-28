@@ -246,3 +246,88 @@ func TestMFTCompactedDollarUserDirRemainsVisible(t *testing.T) {
 		t.Fatalf("Search($MFT) = %+v, want 0 hits", hits)
 	}
 }
+
+// Hard-linked NTFS file statistics (UniqueSize, UniqueFiles, TotalSize,
+// FileCount) must remain identical across MFT full scan, v7 cache reload
+// (including mapped rebind), incremental delta reload, and prune.
+func TestMFTHardLinkStatsStableAcrossCacheReloadAndDelta(t *testing.T) {
+	vol := VolumeFromDriveLetter('Q')
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := platform.MFTScanResult{
+		Volume:          vol,
+		RootRecord:      platform.MFTRootRecord,
+		Entries:         make([]platform.MFTEntry, 16),
+		RecordsExpected: 16,
+	}
+	raw.Entries[5] = platform.MFTEntry{Parent: 5, Name: ".", Used: true, IsDir: true}
+	raw.Entries[6] = platform.MFTEntry{Parent: 5, Name: "dirA", Used: true, IsDir: true}
+	raw.Entries[7] = platform.MFTEntry{Parent: 5, Name: "dirB", Used: true, IsDir: true}
+	raw.Entries[8] = platform.MFTEntry{
+		Parent: 6, Name: "shared.bin", Used: true, Size: 100,
+		LinkParents: []uint64{6, 7},
+	}
+
+	full, err := BuildMFTScanResult(context.Background(), raw, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStats := func(stage string, s ScanResult, wantTotal, wantUnique, wantFiles, wantUniqueFiles uint64) {
+		t.Helper()
+		if s.TotalSize != wantTotal || s.UniqueSize != wantUnique || s.FileCount != wantFiles || s.UniqueFiles != wantUniqueFiles {
+			t.Fatalf("%s stats = (TotalSize=%d UniqueSize=%d FileCount=%d UniqueFiles=%d), want (%d %d %d %d)",
+				stage, s.TotalSize, s.UniqueSize, s.FileCount, s.UniqueFiles,
+				wantTotal, wantUnique, wantFiles, wantUniqueFiles)
+		}
+	}
+	assertStats("full-mft", full, 200, 100, 2, 1)
+
+	if _, err := cache.Save(vol, full.Tree, 10); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := cache.Load(vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	assertStats("cache-reload", loaded.Scan, 200, 100, 2, 1)
+
+	// Incremental edit + delta reload on mapped base must preserve hard-link delta.
+	edited := loaded.Scan
+	edited.Tree = loaded.Scan.Tree.Clone()
+	extraPath := filepath.Join(vol.Mount, "dirA", "extra.bin")
+	edited.Tree.UpsertFileWithMtime(extraPath, 50, 1234)
+	edited.Tree.RebuildChildArrays()
+	refreshDiskScanTotals(&edited)
+	assertStats("incremental-refresh", edited, 250, 150, 3, 2)
+
+	if _, err := cache.PersistIncremental(vol, edited.Tree, 20); err != nil {
+		t.Fatal(err)
+	}
+	reloadedDelta, err := cache.Load(vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloadedDelta.Scan.Tree.base != nil {
+		t.Cleanup(reloadedDelta.Scan.Tree.base.mapped.close)
+	}
+	if !reloadedDelta.DeltaApplied {
+		t.Fatal("expected delta to apply on reload")
+	}
+	assertStats("delta-reload", reloadedDelta.Scan, 250, 150, 3, 2)
+
+	// Pruning the ordinary file restores the original hard-linked totals.
+	pruned := reloadedDelta.Scan
+	pruned.Tree = reloadedDelta.Scan.Tree.Clone()
+	idx, ok := pruned.Tree.FindNodeByPath(extraPath)
+	if !ok {
+		t.Fatal("extra.bin missing before prune")
+	}
+	pruned.Tree.RemoveSubtreeInplace(idx)
+	refreshDiskScanTotals(&pruned)
+	assertStats("after-prune", pruned, 200, 100, 2, 1)
+}
