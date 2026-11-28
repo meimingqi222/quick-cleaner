@@ -20,7 +20,7 @@ const (
 	fsctlQueryUSNJournal uint32 = 0x000900f4
 
 	usnReadBufSize    = 1024 * 1024
-	usnMaxRawRecords  = 200_000
+	usnMaxRawRecords  = 600_000
 	usnMaxNameInfoBuf = 64 * 1024
 )
 

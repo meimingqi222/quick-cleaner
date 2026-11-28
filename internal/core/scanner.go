@@ -150,12 +150,31 @@ func AggregateScanItems(items []ScanItem) []CategorySummary {
 }
 
 // DropVanishedDiscovered removes discovered paths that no longer exist. It
-// stats every item, so it runs on the discovery worker, not the main thread:
+// stats every item in parallel on the discovery worker, not the main thread:
 // phase two can take long enough for the user to delete some of them.
 func DropVanishedDiscovered(items []ScanItem) []ScanItem {
-	kept := items[:0:0]
-	for _, item := range items {
-		if _, err := os.Stat(item.Path); err == nil {
+	if len(items) == 0 {
+		return nil
+	}
+	if len(items) <= 4 {
+		kept := items[:0:0]
+		for _, item := range items {
+			if _, err := os.Stat(item.Path); err == nil {
+				kept = append(kept, item)
+			}
+		}
+		return kept
+	}
+	alive := make([]bool, len(items))
+	workers := min(8, len(items))
+	boundedEach(context.Background(), len(items), workers, func(i int) {
+		if _, err := os.Stat(items[i].Path); err == nil {
+			alive[i] = true
+		}
+	})
+	kept := make([]ScanItem, 0, len(items))
+	for i, item := range items {
+		if alive[i] {
 			kept = append(kept, item)
 		}
 	}

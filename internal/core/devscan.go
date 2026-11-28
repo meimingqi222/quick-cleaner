@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -68,13 +69,21 @@ func buildCandidateAllowedWith(path string, marker BuildMarker, stat func(string
 		if err != nil || len(data) > 1024*1024 {
 			return false
 		}
-		var manifest map[string]any
-		if json.Unmarshal(data, &manifest) != nil || manifest == nil {
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
 			return false
 		}
 		if marker.Dir == "dist" {
-			scripts, _ := manifest["scripts"].(map[string]any)
-			build, _ := scripts["build"].(string)
+			var manifest struct {
+				Scripts map[string]json.RawMessage `json:"scripts"`
+			}
+			if json.Unmarshal(trimmed, &manifest) != nil {
+				return false
+			}
+			var build string
+			if rawBuild, ok := manifest.Scripts["build"]; !ok || json.Unmarshal(rawBuild, &build) != nil {
+				return false
+			}
 			md, err := stat(filepath.Join(parent, "src"))
 			return err == nil && md.IsDir() && strings.TrimSpace(build) != ""
 		}
@@ -380,21 +389,27 @@ func boundedEach(ctx context.Context, n, workers int, fn func(int)) {
 	wg.Wait()
 }
 
-// discoverIndexed walks directory edges only. A path string is built only for
-// a hit or a named CACHEDIR.TAG. File nodes stay out of this loop: the tag
-// bitset is one sequential pass, and sibling names are read only after a
-// directory name matches a marker.
+type indexedCandidate struct {
+	idx    uint32
+	path   string
+	marker *BuildMarker
+}
+
+// discoverIndexed walks directory edges in memory first, then validates live
+// build-artifact candidates concurrently while preserving deterministic DFS
+// output order. File nodes stay out of this loop: the tag bitset is one
+// sequential pass, and sibling names are read only after a directory name
+// matches a marker.
 func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tree *SizeTree, maxDepth int) []ScanItem {
 	if ctx.Err() != nil {
 		return nil
 	}
 	anchor := tree.volume.MountPoint()
-	seen := map[string]bool{}
-	var out []ScanItem
 	lead, filterLead := markerLeadBytes(rule.Markers)
 	csr, tags, heap := buildHeapDirCSR(tree)
 	pathCache := map[uint32]string{}
-	ioCache := &discoverIO{}
+	seenPaths := map[string]bool{}
+	var candidates []indexedCandidate
 	var walk func(uint32, int)
 	walk = func(dir uint32, depth int) {
 		if ctx.Err() != nil || depth > maxDepth {
@@ -429,13 +444,49 @@ func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tre
 				walk(child, depth+1)
 				continue
 			}
-			path := tree.PathOfWith(child, pathCache)
-			if item, hit := acceptBuildHit(ref, tree, anchor, path, child, marker, seen, ioCache); hit {
-				out = append(out, item)
+			// Skip empty directories before building paths or queueing disk I/O.
+			if !tree.Valid(child) || tree.SizeOf(child) == 0 {
+				continue
 			}
+			path := tree.PathOfWith(child, pathCache)
+			norm := Norm(path)
+			if seenPaths[norm] {
+				continue
+			}
+			seenPaths[norm] = true
+			candidates = append(candidates, indexedCandidate{idx: child, path: path, marker: marker})
 		}
 	}
 	walk(tree.Root(), 0)
+	if len(candidates) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	ioCache := &discoverIO{}
+	results := make([]*ScanItem, len(candidates))
+	workers := min(8, max(1, runtime.GOMAXPROCS(0)))
+	if len(candidates) <= 4 || workers <= 1 {
+		for i, c := range candidates {
+			if ctx.Err() != nil {
+				break
+			}
+			if item, hit := acceptBuildHit(ref, tree, anchor, c.path, c.idx, c.marker, ioCache); hit {
+				results[i] = &item
+			}
+		}
+	} else {
+		boundedEach(ctx, len(candidates), workers, func(i int) {
+			c := candidates[i]
+			if item, hit := acceptBuildHit(ref, tree, anchor, c.path, c.idx, c.marker, ioCache); hit {
+				results[i] = &item
+			}
+		})
+	}
+	out := make([]ScanItem, 0, len(candidates))
+	for _, item := range results {
+		if item != nil {
+			out = append(out, *item)
+		}
+	}
 	return out
 }
 
@@ -919,30 +970,39 @@ func bytesPathExt(name []byte) []byte {
 
 // discoverIO remembers Lstat, Stat and EvalSymlinks for one indexed walk.
 // Ancestor evidence does not change during that walk, and stating it again
-// for every candidate was most of the discovery time.
+// for every candidate was most of the discovery time. Concurrent candidate
+// verification shares the cache safely under RWMutex.
 type discoverIO struct {
 	lstat, stat statMemo
+	realMu      sync.RWMutex
 	real        map[string]string
 	realErr     map[string]error
 }
 
 type statMemo struct {
+	mu   sync.RWMutex
 	info map[string]os.FileInfo
 	err  map[string]error
 }
 
 func (m *statMemo) call(path string, fn func(string) (os.FileInfo, error)) (os.FileInfo, error) {
+	m.mu.RLock()
 	if m.info != nil {
 		if info, ok := m.info[path]; ok {
+			m.mu.RUnlock()
 			return info, nil
 		}
 	}
 	if m.err != nil {
 		if err, ok := m.err[path]; ok {
+			m.mu.RUnlock()
 			return nil, err
 		}
 	}
+	m.mu.RUnlock()
 	info, err := fn(path)
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err != nil {
 		if m.err == nil {
 			m.err = map[string]error{}
@@ -960,17 +1020,23 @@ func (m *statMemo) call(path string, fn func(string) (os.FileInfo, error)) (os.F
 func (d *discoverIO) Lstat(path string) (os.FileInfo, error) { return d.lstat.call(path, ruleLstat) }
 func (d *discoverIO) Stat(path string) (os.FileInfo, error)  { return d.stat.call(path, os.Stat) }
 func (d *discoverIO) Eval(path string) (string, error) {
+	d.realMu.RLock()
 	if d.real != nil {
 		if resolved, ok := d.real[path]; ok {
+			d.realMu.RUnlock()
 			return resolved, nil
 		}
 	}
 	if d.realErr != nil {
 		if err, ok := d.realErr[path]; ok {
+			d.realMu.RUnlock()
 			return "", err
 		}
 	}
+	d.realMu.RUnlock()
 	resolved, err := filepath.EvalSymlinks(path)
+	d.realMu.Lock()
+	defer d.realMu.Unlock()
 	if err != nil {
 		if d.realErr == nil {
 			d.realErr = map[string]error{}
@@ -985,10 +1051,10 @@ func (d *discoverIO) Eval(path string) (string, error) {
 	return resolved, nil
 }
 
-func acceptBuildHit(ref RuleRef, tree *SizeTree, anchor, path string, idx uint32, marker *BuildMarker, seen map[string]bool, ioCache *discoverIO) (ScanItem, bool) {
+func acceptBuildHit(ref RuleRef, tree *SizeTree, anchor, path string, idx uint32, marker *BuildMarker, ioCache *discoverIO) (ScanItem, bool) {
 	// Rust reads the in-memory directory total first and skips an empty
 	// directory without opening package.json or stating the path.
-	if seen[Norm(path)] || !tree.Valid(idx) || tree.SizeOf(idx) == 0 {
+	if !tree.Valid(idx) || tree.SizeOf(idx) == 0 {
 		return ScanItem{}, false
 	}
 	if !buildCandidateAllowedWith(path, *marker, ioCache.Stat) {
@@ -1001,7 +1067,6 @@ func acceptBuildHit(ref RuleRef, tree *SizeTree, anchor, path string, idx uint32
 	if !ok {
 		return ScanItem{}, false
 	}
-	seen[Norm(path)] = true
 	parts := strings.Split(filepath.ToSlash(path), "/")
 	short := strings.Join(parts[max(0, len(parts)-3):], `\`)
 	if len(parts) > 3 {

@@ -98,13 +98,7 @@ func (plan JunkIndex) Discover(ctx context.Context, rules *RuleSnapshot) []ScanI
 	held := append([]*SizeTree(nil), plan.trees...)
 	covered := map[string]bool{}
 	for _, tree := range held {
-		if ctx.Err() != nil {
-			return out
-		}
 		covered[normMount(tree.Volume().MountPoint())] = true
-		started := time.Now()
-		add(DiscoverBuildArtifacts(ctx, rules, nil, tree))
-		log.Printf("发现索引通道：卷 %s，耗时 %s", tree.Volume(), time.Since(started).Round(time.Millisecond))
 	}
 	var live, pending []VolumeID
 	for _, volume := range plan.volumes {
@@ -114,48 +108,79 @@ func (plan JunkIndex) Discover(ctx context.Context, rules *RuleSnapshot) []ScanI
 		}
 		pending = append(pending, volume)
 	}
-	if plan.acquire != nil && len(pending) > 1 && ctx.Err() == nil {
-		// Remaining volumes parse in parallel: each acquire opens its own raw
-		// volume handle, and results merge in volume order so dedup stays
-		// deterministic. A cancelled ctx aborts every parse together.
-		results := make([]struct {
-			tree  *SizeTree
-			items []ScanItem
-		}, len(pending))
+	// Run held-volume discovery and remaining-volume acquire+discovery
+	// concurrently, then merge in deterministic held -> pending order so
+	// multi-volume scans overlap instead of waiting sequentially.
+	heldResults := make([][]ScanItem, len(held))
+	pendingResults := make([]struct {
+		tree  *SizeTree
+		items []ScanItem
+	}, len(pending))
+	totalTasks := len(held)
+	if plan.acquire != nil {
+		totalTasks += len(pending)
+	}
+	if totalTasks > 1 && ctx.Err() == nil {
 		var wg sync.WaitGroup
-		for i, volume := range pending {
-			wg.Add(1)
-			go func(i int, volume VolumeID) {
-				defer wg.Done()
-				tree, err := plan.acquire(ctx, volume)
-				if err != nil || tree == nil || ctx.Err() != nil {
+		for i, tree := range held {
+			wg.Go(func() {
+				if ctx.Err() != nil {
 					return
 				}
-				results[i].tree = tree
-				results[i].items = DiscoverBuildArtifacts(ctx, rules, nil, tree)
-			}(i, volume)
+				started := time.Now()
+				heldResults[i] = DiscoverBuildArtifacts(ctx, rules, nil, tree)
+				log.Printf("发现索引通道：卷 %s，耗时 %s", tree.Volume(), time.Since(started).Round(time.Millisecond))
+			})
+		}
+		if plan.acquire != nil {
+			for i, volume := range pending {
+				wg.Go(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					tree, err := plan.acquire(ctx, volume)
+					if err != nil || tree == nil || ctx.Err() != nil {
+						return
+					}
+					started := time.Now()
+					pendingResults[i].tree = tree
+					pendingResults[i].items = DiscoverBuildArtifacts(ctx, rules, nil, tree)
+					log.Printf("发现索引通道：卷 %s，耗时 %s", tree.Volume(), time.Since(started).Round(time.Millisecond))
+				})
+			}
 		}
 		wg.Wait()
+		for i := range held {
+			add(heldResults[i])
+		}
 		for i, volume := range pending {
-			if results[i].tree == nil {
+			if plan.acquire == nil || pendingResults[i].tree == nil {
 				live = append(live, volume)
 				continue
 			}
-			held = append(held, results[i].tree)
-			add(results[i].items)
+			held = append(held, pendingResults[i].tree)
+			add(pendingResults[i].items)
 		}
 	} else {
+		for _, tree := range held {
+			if ctx.Err() != nil {
+				return out
+			}
+			started := time.Now()
+			add(DiscoverBuildArtifacts(ctx, rules, nil, tree))
+			log.Printf("发现索引通道：卷 %s，耗时 %s", tree.Volume(), time.Since(started).Round(time.Millisecond))
+		}
 		for _, volume := range pending {
 			if ctx.Err() != nil {
 				return out
 			}
-			key := normMount(volume.MountPoint())
 			if plan.acquire != nil {
 				tree, err := plan.acquire(ctx, volume)
 				if err == nil && tree != nil {
-					covered[key] = true
+					started := time.Now()
 					held = append(held, tree)
 					add(DiscoverBuildArtifacts(ctx, rules, nil, tree))
+					log.Printf("发现索引通道：卷 %s，耗时 %s", tree.Volume(), time.Since(started).Round(time.Millisecond))
 					continue
 				}
 			}
