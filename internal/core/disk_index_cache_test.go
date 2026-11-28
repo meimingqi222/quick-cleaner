@@ -639,8 +639,8 @@ func TestDiskIndexCacheDifferentVolumesDoNotBlockEachOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	volA := VolumeFromMountPoint(t.TempDir())
-	volB := VolumeFromMountPoint(t.TempDir())
+	volA := shortTestVolume('A')
+	volB := shortTestVolume('B')
 	treeA := NewSizeTree(volA, []TreeIndexEntry{
 		{Name: volA.Mount, Used: true, IsDir: true},
 		{Parent: 0, Name: "a.bin", Used: true, Size: 100},

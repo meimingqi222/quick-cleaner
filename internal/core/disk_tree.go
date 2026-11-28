@@ -1256,6 +1256,38 @@ func normToNativePath(n string) string {
 // largestFileHiddenDirs is the subtree-hidden set for the large-files list:
 // prefix-protected directories and whitelist roots, not exact-protected folders
 // like Desktop. The heap walks parent indexes; it must not PathOf or IsProtected.
+var (
+	macNativeHiddenPrefixes = []string{
+		"/system", "/library", "/applications", "/bin", "/sbin", "/usr",
+		"/private/etc", "/private/var/db", "/private/var/root", "/private/var/vm", "/private/var/protected",
+	}
+	macNativeMountedRoles = []string{
+		"/Volumes/recovery", "/Volumes/preboot", "/Volumes/update", "/Volumes/vm",
+	}
+)
+
+func macPathUnderMount(path, mount string) bool {
+	if mount == "/" {
+		return true
+	}
+	if len(path) < len(mount) {
+		return false
+	}
+	for i := 0; i < len(mount); i++ {
+		a, b := path[i], mount[i]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return len(path) == len(mount) || path[len(mount)] == '/'
+}
+
 func (t *SizeTree) largestFileHiddenDirs() map[uint32]bool {
 	dirs := map[uint32]bool{}
 	mark := func(path string) {
@@ -1265,11 +1297,18 @@ func (t *SizeTree) largestFileHiddenDirs() map[uint32]bool {
 	}
 	p := defaultPolicy()
 	if p.goos == "darwin" {
-		for _, prefix := range macPrefixes {
-			mark(normToNativePath(prefix))
+		// Pre-built native paths avoid per-call string allocations and skip
+		// root-only prefixes on volumes mounted outside them.
+		mount := t.volume.Mount
+		for _, path := range macNativeHiddenPrefixes {
+			if macPathUnderMount(path, mount) {
+				mark(path)
+			}
 		}
-		for _, role := range macMountedRoles {
-			mark("/Volumes/" + role)
+		for _, path := range macNativeMountedRoles {
+			if macPathUnderMount(path, mount) {
+				mark(path)
+			}
 		}
 	}
 	if p.goos == "windows" && p.windows != "" {

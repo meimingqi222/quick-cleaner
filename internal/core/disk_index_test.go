@@ -1325,7 +1325,8 @@ func TestDiskIndexBackgroundFailureMarksSnapshotStale(t *testing.T) {
 }
 
 func TestDiskIndexCacheRecoversRetiredBaseAndPreservesOnPrune(t *testing.T) {
-	c, v, _ := diskCacheFixture(t)
+	c, _ := diskPruneCache(t)
+	v := shortTestVolume('R')
 	tree := SizeTreeFromSnapshot(v, []TreeSnapshotEntry{
 		{Path: v.Mount, IsDir: true},
 		{Path: filepath.Join(v.Mount, "alpha.bin"), Size: 512},
@@ -1365,10 +1366,7 @@ func TestDiskIndexCacheRecoversRetiredBaseAndPreservesOnPrune(t *testing.T) {
 }
 
 func TestDiskIndexCachePruneOrphansKeepingRespectsDeltaMtimeAndActiveVolumes(t *testing.T) {
-	cache, err := NewDiskIndexCache(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	cache, _ := diskPruneCache(t)
 	// Use short synthetic mounts so hex-encoded cache+coverage filenames never
 	// hit the 255-char NTFS component limit on long TEMP paths.
 	volA := shortTestVolume('U')

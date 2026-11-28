@@ -119,7 +119,7 @@ func BenchmarkMappedCacheTagScan(b *testing.B) {
 }
 
 func TestMappedDiscoverBuildArtifactsMatchesHeapTree(t *testing.T) {
-	root := buildProjectFixture(t)
+	root := diskCacheVolumeDir(t)
 	write := func(rel, data string) {
 		t.Helper()
 		p := filepath.Join(root, rel)
