@@ -224,3 +224,91 @@ func TestDiskIndexPruneOldTemporaryFiles(t *testing.T) {
 	diskPruneAssert(t, []string{old}, false)
 	diskPruneAssert(t, []string{fresh}, true)
 }
+
+func TestDiskIndexCachePruneRemovesStaleActiveCoverageSidecars(t *testing.T) {
+	c, root := diskPruneCache(t)
+	mount, err := filepath.EvalSymlinks(diskCacheVolumeDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol := VolumeFromMountPointWithLabel(mount, "ActiveVol")
+	tree := NewSizeTree(vol, []TreeIndexEntry{
+		{Used: true, IsDir: true, Name: "ActiveVol"},
+		{Parent: 0, Used: true, IsDir: true, Name: "dir"},
+		{Parent: 1, Used: true, Name: "a.bin", Size: 100, Mtime: 1},
+	})
+	if _, err := c.Save(vol, tree, 1); err != nil {
+		t.Fatal(err)
+	}
+	base, delta := c.Paths(vol)
+	baseCov1 := diskIndexCoveragePath(base, cacheU64(diskCacheRead(t, base), 72))
+
+	// Two incremental updates produce two distinct delta coverage sidecars; the
+	// first becomes unreferenced once the second delta publishes.
+	loaded, err := c.Load(vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	t1 := loaded.Scan.Tree.Clone()
+	if !t1.UpsertFileWithMtime(filepath.Join(mount, "dir", "b.bin"), 200, 2) {
+		t.Fatal("upsert b.bin")
+	}
+	if _, err := c.PersistIncremental(vol, t1, 2); err != nil {
+		t.Fatal(err)
+	}
+	deltaCov1 := diskIndexCoveragePath(delta, cacheU64(diskCacheRead(t, delta), 100))
+
+	t2 := t1.Clone()
+	if !t2.UpsertFileWithMtime(filepath.Join(mount, "dir", "c.bin"), 300, 3) {
+		t.Fatal("upsert c.bin")
+	}
+	if _, err := c.PersistIncremental(vol, t2, 3); err != nil {
+		t.Fatal(err)
+	}
+	deltaCov2 := diskIndexCoveragePath(delta, cacheU64(diskCacheRead(t, delta), 100))
+	if deltaCov1 == deltaCov2 {
+		t.Fatal("expected distinct delta coverage checksums")
+	}
+
+	// PruneOrphans must GC stale deltaCov1 while preserving active baseCov1 & deltaCov2.
+	if n, err := c.PruneOrphans(vol); err != nil || n != 0 {
+		t.Fatalf("PruneOrphans after deltas: n=%d err=%v", n, err)
+	}
+	diskPruneAssert(t, []string{base, delta, baseCov1, deltaCov2}, true)
+	diskPruneAssert(t, []string{deltaCov1}, false)
+	check1, err := c.Load(vol)
+	if err != nil || !check1.DeltaApplied || check1.LastEventID != 3 {
+		t.Fatalf("active cache damaged after delta coverage GC: %+v err=%v", check1, err)
+	}
+	if check1.Scan.Tree.base != nil {
+		t.Cleanup(check1.Scan.Tree.base.mapped.close)
+	}
+
+	// Full Save publishes baseCov2 and removes delta; PruneOrphans must GC baseCov1 and deltaCov2.
+	if _, err := c.Save(vol, t2, 4); err != nil {
+		t.Fatal(err)
+	}
+	baseCov2 := diskIndexCoveragePath(base, cacheU64(diskCacheRead(t, base), 72))
+	if baseCov1 == baseCov2 {
+		t.Fatal("expected distinct base coverage checksums")
+	}
+	// Also stage an unmapped retired sibling file to confirm PruneOrphans cleans it.
+	retired := filepath.Join(root, filepath.Base(base)+".retired-0123456789abcdef")
+	diskCacheWrite(t, retired, []byte("retired"))
+
+	if n, err := c.PruneOrphans(vol); err != nil || n != 0 {
+		t.Fatalf("PruneOrphans after full Save: n=%d err=%v", n, err)
+	}
+	diskPruneAssert(t, []string{base, baseCov2}, true)
+	diskPruneAssert(t, []string{baseCov1, deltaCov2, retired}, false)
+	check2, err := c.Load(vol)
+	if err != nil || check2.LastEventID != 4 {
+		t.Fatalf("active cache damaged after base coverage GC: %+v err=%v", check2, err)
+	}
+	if check2.Scan.Tree.base != nil {
+		t.Cleanup(check2.Scan.Tree.base.mapped.close)
+	}
+}

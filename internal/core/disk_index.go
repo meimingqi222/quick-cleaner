@@ -414,6 +414,11 @@ func (m *DiskIndex) full(ctx context.Context, v *volumeIndex, volume VolumeID) (
 	return &scan, wm, nil
 }
 
+const (
+	interactiveReplayMaxRounds = 4
+	interactiveReplayBudget    = 15 * time.Second
+)
+
 func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanResult, since IndexWatermark, background bool) (*ScanResult, IndexWatermark, error) {
 	rebuild := func(reason string) (*ScanResult, IndexWatermark, error) {
 		log.Printf("[disk index] phase=rebuild reason=%s background=%v", reason, background)
@@ -434,39 +439,103 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 	}
 	// IDs are global sequence numbers, not a count of changes under this root.
 	// Let the bounded replay report actual history loss and delivered progress.
-	replayStarted := time.Now()
-	changes, err := m.source.Changes(ctx, original.Volume.Mount, since, m.cache.Root())
-	log.Printf("[disk index] phase=event-replay duration=%s error=%v", time.Since(replayStarted).Round(time.Millisecond), err)
-	if errors.Is(err, ErrSourceUnavailable) {
-		return nil, since, err
+	// Interactive loads loop boundedly when a single replay hits its cap so
+	// callers catch up instead of stopping on a half-replayed snapshot.
+	maxRounds := 1
+	if !background {
+		maxRounds = interactiveReplayMaxRounds
 	}
-	if err != nil || changes == nil {
-		return rebuild(fmt.Sprintf("replay error=%v", err))
-	}
-	log.Printf("[disk index] events raw=%d paths=%d rescan=%d incomplete=%v reason=%s since=%+v delivered=%+v", changes.RawEventCount, len(changes.Paths), len(changes.MustRescan), changes.Incomplete, changes.FullScanReason, since, changes.Watermark)
-	if changes.RequiresFullScan || changes.Watermark.Identity != since.Identity || changes.Watermark.Position < since.Position {
-		return rebuild("replay " + changes.FullScanReason)
-	}
+	deadline := time.Now().Add(interactiveReplayBudget)
 	refreshed := original
-	if len(changes.Paths)+len(changes.MustRescan) > 0 {
-		refreshStarted := time.Now()
-		updated, err := refreshDiskIndex(ctx, *original, changes, m.source)
-		log.Printf("[disk index] phase=apply-events duration=%s error=%v", time.Since(refreshStarted).Round(time.Millisecond), err)
+	wm := since
+	for round := 0; round < maxRounds; round++ {
+		if round > 0 && (ctx.Err() != nil || !time.Now().Before(deadline)) {
+			break
+		}
+		replayStarted := time.Now()
+		changes, err := m.source.Changes(ctx, original.Volume.Mount, wm, m.cache.Root())
+		log.Printf("[disk index] phase=event-replay round=%d duration=%s error=%v", round, time.Since(replayStarted).Round(time.Millisecond), err)
 		if errors.Is(err, ErrSourceUnavailable) {
 			return nil, since, err
 		}
-		if err != nil {
-			return rebuild(fmt.Sprintf("apply events: %v", err))
+		if err != nil || changes == nil {
+			return rebuild(fmt.Sprintf("replay error=%v", err))
 		}
-		refreshed = &updated
+		log.Printf("[disk index] events round=%d raw=%d paths=%d rescan=%d incomplete=%v reason=%s since=%+v delivered=%+v", round, changes.RawEventCount, len(changes.Paths), len(changes.MustRescan), changes.Incomplete, changes.FullScanReason, wm, changes.Watermark)
+		if changes.RequiresFullScan || changes.Watermark.Identity != wm.Identity || changes.Watermark.Position < wm.Position {
+			return rebuild("replay " + changes.FullScanReason)
+		}
+		if len(changes.Paths)+len(changes.MustRescan) > 0 {
+			refreshStarted := time.Now()
+			updated, err := refreshDiskIndex(ctx, *refreshed, changes, m.source)
+			log.Printf("[disk index] phase=apply-events round=%d duration=%s error=%v", round, time.Since(refreshStarted).Round(time.Millisecond), err)
+			if errors.Is(err, ErrSourceUnavailable) {
+				return nil, since, err
+			}
+			if err != nil {
+				return rebuild(fmt.Sprintf("apply events: %v", err))
+			}
+			refreshed = &updated
+		}
+		progressed := changes.Watermark.Position > wm.Position
+		wm = changes.Watermark
+		if background || !changes.Incomplete || !progressed {
+			break
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, since, err
 	}
-	if refreshed != original || changes.Watermark != since {
-		m.queuePersistence(v, refreshed, changes.Watermark, true)
+	if refreshed != original || wm != since {
+		m.queuePersistence(v, refreshed, wm, true)
 	}
-	return refreshed, changes.Watermark, nil
+	return refreshed, wm, nil
+}
+
+type lstatOutcome struct {
+	info os.FileInfo
+	err  error
+}
+
+func parallelLstatPaths(ctx context.Context, paths []string) ([]lstatOutcome, error) {
+	outcomes := make([]lstatOutcome, len(paths))
+	if len(paths) == 0 {
+		return outcomes, nil
+	}
+	if len(paths) == 1 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		info, err := os.Lstat(paths[0])
+		outcomes[0] = lstatOutcome{info: info, err: err}
+		return outcomes, nil
+	}
+	workerCount := min(8, len(paths))
+	jobs := make(chan int, workerCount*2)
+	var wg sync.WaitGroup
+	for range workerCount {
+		wg.Go(func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					continue
+				}
+				info, err := os.Lstat(paths[i])
+				outcomes[i] = lstatOutcome{info: info, err: err}
+			}
+		})
+	}
+	for i := range paths {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return outcomes, nil
 }
 
 func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexChanges, source DiskIndexSource) (ScanResult, error) {
@@ -475,14 +544,25 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 	}
 	mount := original.Volume.Mount
 	mountKey := diskIndexPathKey(mount)
-	for _, path := range changes.MustRescan {
-		if diskIndexPathKey(canonicalIndexPath(source, path)) == mountKey {
+	mustSeen := make(map[string]struct{}, len(changes.MustRescan))
+	var mustRoots []string
+	for _, raw := range changes.MustRescan {
+		path := canonicalIndexPath(source, raw)
+		key := diskIndexPathKey(path)
+		if key == mountKey {
 			return ScanResult{}, ErrDiskIndexRebuildNeeded
 		}
+		if !diskIndexPathWithin(path, mount) || ignoredIndexPath(source, path, mount) {
+			continue
+		}
+		if _, dup := mustSeen[key]; dup {
+			continue
+		}
+		mustSeen[key] = struct{}{}
+		mustRoots = append(mustRoots, path)
 	}
-	paths := append(slices.Clone(changes.Paths), changes.MustRescan...)
-	sort.Strings(paths)
-	paths = slices.Compact(paths)
+	mustRoots = coalesceDiskIndexRoots(mustRoots)
+
 	type fileChange struct {
 		path        string
 		size, mtime uint64
@@ -490,12 +570,45 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 	}
 	var roots, uncertain []string
 	var files []fileChange
-	seen := make(map[string]struct{}, len(paths))
-	for _, path := range paths {
+	classify := func(path string, out lstatOutcome) {
+		switch {
+		case errors.Is(out.err, os.ErrNotExist):
+			files = append(files, fileChange{path: path, removed: true})
+		case out.err != nil:
+			uncertain = append(uncertain, path)
+		case out.info.IsDir():
+			roots = append(roots, path)
+		default:
+			if _, ok := original.Tree.FindNodeByPath(filepath.Dir(path)); !ok {
+				roots = append(roots, filepath.Dir(path))
+			} else {
+				mtime := min(uint64(max(int64(0), out.info.ModTime().Unix())), uint64(math.MaxUint32))
+				files = append(files, fileChange{path: path, size: platform.AllocatedFileSize(out.info), mtime: mtime})
+			}
+		}
+	}
+
+	mustOutcomes, err := parallelLstatPaths(ctx, mustRoots)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	seen := make(map[string]struct{}, len(mustRoots)+len(changes.Paths))
+	coveredByMust := make(diskIndexPathSet, len(mustRoots))
+	for i, path := range mustRoots {
+		seen[diskIndexPathKey(path)] = struct{}{}
+		out := mustOutcomes[i]
+		classify(path, out)
+		if errors.Is(out.err, os.ErrNotExist) || (out.err == nil && out.info.IsDir()) {
+			coveredByMust.add(path)
+		}
+	}
+
+	candidates := make([]string, 0, len(changes.Paths))
+	for _, raw := range changes.Paths {
 		if err := ctx.Err(); err != nil {
 			return ScanResult{}, err
 		}
-		path = canonicalIndexPath(source, path)
+		path := canonicalIndexPath(source, raw)
 		key := diskIndexPathKey(path)
 		if _, dup := seen[key]; dup {
 			continue
@@ -504,22 +617,18 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		if key == mountKey || !diskIndexPathWithin(path, mount) || ignoredIndexPath(source, path, mount) {
 			continue
 		}
-		info, err := os.Lstat(path)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			files = append(files, fileChange{path: path, removed: true})
-		case err != nil:
-			uncertain = append(uncertain, path)
-		case info.IsDir():
-			roots = append(roots, path)
-		default:
-			if _, ok := original.Tree.FindNodeByPath(filepath.Dir(path)); !ok {
-				roots = append(roots, filepath.Dir(path))
-			} else {
-				mtime := min(uint64(max(int64(0), info.ModTime().Unix())), uint64(math.MaxUint32))
-				files = append(files, fileChange{path: path, size: platform.AllocatedFileSize(info), mtime: mtime})
-			}
+		if coveredByMust.contains(path) {
+			continue
 		}
+		candidates = append(candidates, path)
+	}
+	sort.Strings(candidates)
+	pathOutcomes, err := parallelLstatPaths(ctx, candidates)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	for i, path := range candidates {
+		classify(path, pathOutcomes[i])
 	}
 	roots = coalesceDiskIndexRoots(roots)
 	rescanned := make(diskIndexPathSet, len(roots))

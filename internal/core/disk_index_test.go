@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -574,5 +576,254 @@ func TestDiskIndexPathSetAndCoalesceCaseHandling(t *testing.T) {
 		if !set.contains(ab) || set.contains(ax) {
 			t.Fatalf("diskIndexPathSet mismatch")
 		}
+	}
+}
+
+type scriptedChangesSource struct {
+	*multiVolumeTestSource
+	mu        sync.Mutex
+	calls     int
+	sinceSeen []IndexWatermark
+	script    func(call int, since IndexWatermark) (*IndexChanges, error)
+}
+
+func (s *scriptedChangesSource) Changes(ctx context.Context, mount string, since IndexWatermark, cacheDir string) (*IndexChanges, error) {
+	s.mu.Lock()
+	call := s.calls
+	s.calls++
+	s.sinceSeen = append(s.sinceSeen, since)
+	fn := s.script
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(call, since)
+	}
+	return s.multiVolumeTestSource.Changes(ctx, mount, since, cacheDir)
+}
+
+func TestDiskIndexInteractiveIncompleteCatchUpAndBackgroundSingleRound(t *testing.T) {
+	ctx := context.Background()
+	root := diskCacheVolumeDir(t)
+	vol := VolumeFromMountPoint(root)
+	writeTestFile(t, filepath.Join(root, "base.bin"), 100)
+
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSrc := newMultiVolumeTestSource()
+	baseSrc.set(root, &testVolumeSourceState{watermark: IndexWatermark{Position: 10, Identity: 77}})
+	src := &scriptedChangesSource{multiVolumeTestSource: baseSrc}
+	owner := NewDiskIndexWithCache(ctx, cache, src)
+	defer func() {
+		owner.Close()
+		_ = owner.Flush(context.Background())
+	}()
+
+	if _, err := owner.Load(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prepare 3 incremental batches where rounds 0 and 1 are Incomplete=true.
+	r1 := filepath.Join(root, "r1.bin")
+	r2 := filepath.Join(root, "r2.bin")
+	r3 := filepath.Join(root, "r3.bin")
+	writeTestFile(t, r1, 111)
+	writeTestFile(t, r2, 222)
+	writeTestFile(t, r3, 333)
+	baseSrc.set(root, &testVolumeSourceState{watermark: IndexWatermark{Position: 40, Identity: 77}, forbidFull: true})
+	src.script = func(call int, since IndexWatermark) (*IndexChanges, error) {
+		switch since.Position {
+		case 10:
+			return &IndexChanges{Paths: []string{r1}, Watermark: IndexWatermark{Position: 20, Identity: 77}, Incomplete: true}, nil
+		case 20:
+			return &IndexChanges{Paths: []string{r2}, Watermark: IndexWatermark{Position: 30, Identity: 77}, Incomplete: true}, nil
+		case 30:
+			return &IndexChanges{Paths: []string{r3}, Watermark: IndexWatermark{Position: 40, Identity: 77}, Incomplete: false}, nil
+		default:
+			return nil, fmt.Errorf("unexpected since %+v", since)
+		}
+	}
+
+	caughtUp, err := owner.Load(ctx, vol)
+	if err != nil {
+		t.Fatalf("interactive catch-up Load failed: %v", err)
+	}
+	if src.calls != 3 {
+		t.Fatalf("expected 3 catch-up rounds, got %d (sinceSeen=%+v)", src.calls, src.sinceSeen)
+	}
+	for _, p := range []string{r1, r2, r3} {
+		if _, ok := caughtUp.Tree.FindNodeByPath(p); !ok {
+			t.Fatalf("caught-up tree missing %q", p)
+		}
+	}
+
+	// Background Advance must remain single-round even when Incomplete=true.
+	r4 := filepath.Join(root, "r4.bin")
+	writeTestFile(t, r4, 444)
+	src.mu.Lock()
+	src.calls = 0
+	src.sinceSeen = nil
+	src.script = func(call int, since IndexWatermark) (*IndexChanges, error) {
+		return &IndexChanges{
+			Paths:      []string{r4},
+			Watermark:  IndexWatermark{Position: since.Position + 10, Identity: 77},
+			Incomplete: true,
+		}, nil
+	}
+	src.mu.Unlock()
+	baseSrc.set(root, &testVolumeSourceState{watermark: IndexWatermark{Position: 999, Identity: 77}, forbidFull: true})
+
+	advanced, err := owner.Advance(ctx)
+	if err != nil || !advanced {
+		t.Fatalf("background Advance failed: advanced=%v err=%v", advanced, err)
+	}
+	if src.calls != 1 {
+		t.Fatalf("background Advance must run 1 round, got %d", src.calls)
+	}
+
+	// Interactive Load must bound catch-up to interactiveReplayMaxRounds (4).
+	src.mu.Lock()
+	src.calls = 0
+	src.sinceSeen = nil
+	src.mu.Unlock()
+	if _, err := owner.Load(ctx, vol); err != nil {
+		t.Fatalf("bounded interactive catch-up failed: %v", err)
+	}
+	if src.calls != interactiveReplayMaxRounds {
+		t.Fatalf("expected bounded %d rounds, got %d", interactiveReplayMaxRounds, src.calls)
+	}
+
+	// Stalled watermark (no progress) must break after 1 round instead of spinning.
+	src.mu.Lock()
+	src.calls = 0
+	src.script = func(call int, since IndexWatermark) (*IndexChanges, error) {
+		return &IndexChanges{Watermark: since, Incomplete: true}, nil
+	}
+	src.mu.Unlock()
+	if _, err := owner.Load(ctx, vol); err != nil {
+		t.Fatalf("stalled interactive catch-up failed: %v", err)
+	}
+	if src.calls != 1 {
+		t.Fatalf("stalled Incomplete batch should stop after 1 round, got %d", src.calls)
+	}
+
+	// ErrSourceUnavailable mid-catch-up falls back to Stale without error.
+	src.mu.Lock()
+	src.calls = 0
+	src.script = func(call int, since IndexWatermark) (*IndexChanges, error) {
+		if call == 0 {
+			return &IndexChanges{Watermark: IndexWatermark{Position: since.Position + 5, Identity: 77}, Incomplete: true}, nil
+		}
+		return nil, ErrSourceUnavailable
+	}
+	src.mu.Unlock()
+	stale, err := owner.Load(ctx, vol)
+	if err != nil || !stale.Stale {
+		t.Fatalf("expected Stale fallback on mid-catch-up ErrSourceUnavailable, got %+v err=%v", stale, err)
+	}
+}
+
+func TestDiskIndexRefreshSkipsMustRescanCoveredPathsAndParallelLstats(t *testing.T) {
+	ctx := context.Background()
+	root := diskCacheVolumeDir(t)
+	vol := VolumeFromMountPoint(root)
+
+	mustDir := filepath.Join(root, "bulk")
+	mustSub := filepath.Join(mustDir, "sub")
+	otherDir := filepath.Join(root, "other")
+	writeTestFile(t, filepath.Join(mustSub, "inside-a.bin"), 100)
+	writeTestFile(t, filepath.Join(otherDir, "keep.bin"), 50)
+
+	src := newMultiVolumeTestSource()
+	src.set(root, &testVolumeSourceState{watermark: IndexWatermark{Position: 1, Identity: 1}})
+	initial, err := src.Scan(ctx, vol, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create many files both inside mustDir and in otherDir.
+	var paths []string
+	for i := range 32 {
+		inPath := filepath.Join(mustSub, fmt.Sprintf("in-%02d.bin", i))
+		writeTestFile(t, inPath, 10+i)
+		paths = append(paths, inPath)
+		outPath := filepath.Join(otherDir, fmt.Sprintf("out-%02d.bin", i))
+		writeTestFile(t, outPath, 20+i)
+		paths = append(paths, outPath)
+	}
+	// Add a phantom path under mustDir that does NOT exist on disk; because it
+	// is covered by MustRescan, refreshDiskIndex skips Lstat for it and relies
+	// solely on the coalesced mustDir subtree scan.
+	paths = append(paths, filepath.Join(mustSub, "never-existed.bin"))
+
+	// Also test removing keep.bin in otherDir.
+	if err := os.Remove(filepath.Join(otherDir, "keep.bin")); err != nil {
+		t.Fatal(err)
+	}
+	paths = append(paths, filepath.Join(otherDir, "keep.bin"))
+
+	changes := &IndexChanges{
+		MustRescan: []string{mustSub, mustDir},
+		Paths:      paths,
+		Watermark:  IndexWatermark{Position: 2, Identity: 1},
+	}
+	updated, err := refreshDiskIndex(ctx, initial, changes, src)
+	if err != nil {
+		t.Fatalf("refreshDiskIndex failed: %v", err)
+	}
+	st := src.stateFor(root)
+	if st.subScans != 1 {
+		t.Fatalf("expected MustRescan to coalesce to 1 subtree scan, got %d", st.subScans)
+	}
+	if _, ok := updated.Tree.FindNodeByPath(filepath.Join(otherDir, "keep.bin")); ok {
+		t.Fatal("removed file keep.bin still present")
+	}
+	for i := range 32 {
+		if _, ok := updated.Tree.FindNodeByPath(filepath.Join(mustSub, fmt.Sprintf("in-%02d.bin", i))); !ok {
+			t.Fatalf("missing mustDir file in-%02d.bin", i)
+		}
+		if _, ok := updated.Tree.FindNodeByPath(filepath.Join(otherDir, fmt.Sprintf("out-%02d.bin", i))); !ok {
+			t.Fatalf("missing parallel-lstat file out-%02d.bin", i)
+		}
+	}
+}
+
+func TestValidateDiskTreeUnusedTombstoneParentPolicy(t *testing.T) {
+	c, v, _ := diskCacheFixture(t)
+	tree := NewSizeTree(v, []TreeIndexEntry{
+		{Used: true, IsDir: true, Name: "root"},
+		{Parent: math.MaxUint32, Used: false, Name: ""}, // unused MFT-style slot
+		{Parent: 0, Used: true, Name: "live.bin", Size: 42, Mtime: 9},
+	})
+	// Full base validation (ordered=false) drops unused slots and must accept them.
+	if err := validateDiskTree(tree, false); err != nil {
+		t.Fatalf("validateDiskTree(ordered=false) rejected unused tombstone: %v", err)
+	}
+	// Ordered delta validation (ordered=true) encodes appended tombstones into
+	// 30-bit parent fields and must still reject out-of-range tombstone parents.
+	if err := validateDiskTree(tree, true); err == nil {
+		t.Fatal("validateDiskTree(ordered=true) accepted out-of-range tombstone parent")
+	}
+	// Saving full base must succeed and omit the unused slot.
+	if _, err := c.Save(v, tree, 1); err != nil {
+		t.Fatalf("Save with unused tombstone failed: %v", err)
+	}
+	loaded, err := c.Load(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	if loaded.FileCount != 1 || loaded.DirCount != 1 || loaded.TotalSize != 42 {
+		t.Fatalf("reloaded stats wrong: %+v", loaded.DiskIndexMetadata)
+	}
+	// Live nodes with invalid parent MUST still be rejected strictly.
+	badLive := NewSizeTree(v, []TreeIndexEntry{
+		{Used: true, IsDir: true, Name: "root"},
+		{Parent: math.MaxUint32, Used: true, Name: "orphan.bin", Size: 1},
+	})
+	if err := validateDiskTree(badLive, false); err == nil {
+		t.Fatal("validateDiskTree relaxed live-node parent invariant")
 	}
 }

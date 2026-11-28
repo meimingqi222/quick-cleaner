@@ -119,11 +119,16 @@ func validateDiskTree(t *SizeTree, ordered bool) error {
 	state[0] = 2
 	for i := 0; i < t.nodeCount(); i++ {
 		e := t.slot(uint32(i))
+		if !e.Used {
+			// Base compaction drops unused slots completely. Only ordered
+			// delta encoding persists appended tombstones into v7 records.
+			if ordered && (e.Parent > cacheParentMask || e.Mtime > math.MaxUint32 || e.files > math.MaxUint32 || len(e.Name) > math.MaxUint16 || !utf8.ValidString(e.Name)) {
+				return cacheInvalid(fmt.Sprintf("entry %d exceeds v7 representation: parent=%d mtime=%d files=%d name_bytes=%d utf8=%t", i, e.Parent, e.Mtime, e.files, len(e.Name), utf8.ValidString(e.Name)))
+			}
+			continue
+		}
 		if e.Parent > cacheParentMask || e.Mtime > math.MaxUint32 || e.files > math.MaxUint32 || len(e.Name) > math.MaxUint16 || !utf8.ValidString(e.Name) {
 			return cacheInvalid(fmt.Sprintf("entry %d exceeds v7 representation: parent=%d mtime=%d files=%d name_bytes=%d utf8=%t", i, e.Parent, e.Mtime, e.files, len(e.Name), utf8.ValidString(e.Name)))
-		}
-		if !e.Used {
-			continue
 		}
 		if i > 0 && !validDiskIndexName(e.Name) {
 			return cacheInvalid("unsafe name component")
@@ -436,7 +441,7 @@ func BuildMacWalkSpillIndexWatermark(cache *DiskIndexCache, volume VolumeID, roo
 	if err := publishDiskIndex(coveragePath, coverage); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp, base); err != nil {
+	if err := replaceDiskIndexFile(tmp, base); err != nil {
 		return nil, err
 	}
 	diskIndexWrites.watermarks[base] = wm

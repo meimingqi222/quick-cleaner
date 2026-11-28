@@ -1,8 +1,11 @@
 package core
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,10 +15,13 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
-// PruneOrphans removes retired base/delta/coverage groups. The returned count
-// is the number of removed base files, including any whose companion cleanup
+// PruneOrphans removes retired base/delta/coverage groups, unreferenced
+// historical coverage sidecars for the active mount, and unmapped retired
+// files left behind by live replacements on Windows. The returned count is the
+// number of removed base files, including any whose companion cleanup
 // subsequently failed (such failures are returned, not reported as success).
-// The active mount's files are never removed. Unknown devices are not coverage.
+// The active mount's live base/delta and referenced coverage files are never
+// removed. Unknown devices are not coverage.
 func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 	diskIndexWrites.Lock()
 	defer diskIndexWrites.Unlock()
@@ -58,6 +64,12 @@ func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
+		if _, isRetired := diskIndexRetiredName(name); isRetired {
+			if err := pruneSingleRegularFile(dir, name, true); err != nil {
+				failures = append(failures, err)
+			}
+			continue
+		}
 		baseName := strings.TrimSuffix(strings.TrimSuffix(name, ".tmp"), ".delta.bin")
 		if strings.HasSuffix(name, ".delta.bin") {
 			baseName += ".bin"
@@ -154,7 +166,114 @@ func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 			}
 		}
 	}
+	failures = append(failures, c.pruneActiveCoverage(dir, entries, keep)...)
 	return removed, errors.Join(failures...)
+}
+
+func (c *DiskIndexCache) pruneActiveCoverage(dir *os.Root, entries []os.DirEntry, keep VolumeID) []error {
+	basePath, deltaPath := c.Paths(keep)
+	baseName, deltaName := filepath.Base(basePath), filepath.Base(deltaPath)
+	baseChecksum, baseKnown, baseHasSidecar := readActiveIndexCoverageChecksum(dir, baseName, false)
+	deltaChecksum, deltaKnown, deltaHasSidecar := readActiveIndexCoverageChecksum(dir, deltaName, true)
+	var failures []error
+	for _, entry := range entries {
+		name := entry.Name()
+		stale := false
+		if cs, ok := diskIndexCoverageChecksumFor(name, baseName); ok {
+			stale = baseKnown && (!baseHasSidecar || cs != baseChecksum)
+		} else if cs, ok := diskIndexCoverageChecksumFor(name, deltaName); ok {
+			stale = deltaKnown && (!deltaHasSidecar || cs != deltaChecksum)
+		}
+		if !stale {
+			continue
+		}
+		if err := pruneSingleRegularFile(dir, name, false); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return failures
+}
+
+func pruneSingleRegularFile(dir *os.Root, name string, ignoreMappedBusy bool) error {
+	info, err := dir.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || platform.DevEnvStorageIsReparse(info) {
+		return nil
+	}
+	current, err := dir.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !current.Mode().IsRegular() || platform.DevEnvStorageIsReparse(current) || !os.SameFile(current, info) {
+		return cacheInvalid("cache changed during prune")
+	}
+	if err := dir.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if ignoreMappedBusy && isMappedFileBusyErr(err) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// readActiveIndexCoverageChecksum inspects an active base or delta header via
+// the verified root handle. Returns known=false (fail-closed) whenever the
+// index exists but cannot be verified as a valid header, so callers never
+// prune sidecars whose liveness cannot be proven.
+func readActiveIndexCoverageChecksum(dir *os.Root, name string, delta bool) (checksum uint64, known bool, hasSidecar bool) {
+	info, err := dir.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, true, false
+	}
+	if err != nil || !info.Mode().IsRegular() || platform.DevEnvStorageIsReparse(info) {
+		return 0, false, false
+	}
+	f, err := dir.Open(name)
+	if err != nil {
+		return 0, false, false
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return 0, false, false
+	}
+	var hdr [128]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return 0, false, false
+	}
+	if delta {
+		if string(hdr[:8]) != "QCDLTV01" || cacheU32(hdr[:], 8) != 1 {
+			return 0, false, false
+		}
+	} else {
+		if string(hdr[:8]) != "QCIDXV07" || cacheU32(hdr[:], 8) != 7 {
+			return 0, false, false
+		}
+	}
+	if string(hdr[120:128]) == diskIndexCoverageMagic {
+		checksumOff := 72
+		if delta {
+			checksumOff = 100
+		}
+		cs := cacheU64(hdr[:], checksumOff)
+		if cs == 0 {
+			return 0, false, false
+		}
+		return cs, true, true
+	}
+	var zero [8]byte
+	if bytes.Equal(hdr[120:128], zero[:]) {
+		return 0, true, false
+	}
+	return 0, false, false
 }
 
 func diskIndexMountFromName(name string) (string, bool) {
@@ -174,16 +293,43 @@ func diskIndexMountFromName(name string) (string, bool) {
 }
 
 func diskIndexCoverageNameFor(name, indexName string) bool {
+	_, ok := diskIndexCoverageChecksumFor(name, indexName)
+	return ok
+}
+
+func diskIndexCoverageChecksumFor(name, indexName string) (uint64, bool) {
 	key, ok := strings.CutPrefix(name, indexName+".coverage-")
 	if !ok {
-		return false
+		return 0, false
 	}
 	key, ok = strings.CutSuffix(key, ".json")
 	if !ok || len(key) != 16 {
-		return false
+		return 0, false
 	}
 	b, err := hex.DecodeString(key)
-	return err == nil && hex.EncodeToString(b) == key
+	if err != nil || hex.EncodeToString(b) != key {
+		return 0, false
+	}
+	return binary.BigEndian.Uint64(b), true
+}
+
+func diskIndexRetiredName(name string) (string, bool) {
+	base, key, ok := strings.Cut(name, ".retired-")
+	if !ok || len(key) != 16 {
+		return "", false
+	}
+	b, err := hex.DecodeString(key)
+	if err != nil || hex.EncodeToString(b) != key {
+		return "", false
+	}
+	checkBase := base
+	if stem, isDelta := strings.CutSuffix(base, ".delta.bin"); isDelta {
+		checkBase = stem + ".bin"
+	}
+	if _, valid := diskIndexMountFromName(checkBase); !valid {
+		return "", false
+	}
+	return base, true
 }
 
 func diskIndexSamePhysicalDevice(a, b string) bool {

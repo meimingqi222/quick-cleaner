@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package core
 
@@ -38,6 +38,7 @@ func overrideFixture(t *testing.T, dirs, files int) (*DiskIndexCache, VolumeID, 
 	if loaded.Scan.Tree.base == nil {
 		t.Fatal("fixture base is not mapped")
 	}
+	t.Cleanup(loaded.Scan.Tree.base.mapped.close)
 	return cache, volume, loaded.Scan.Tree
 }
 
@@ -77,6 +78,7 @@ func TestOverrideDeltaMatchesFullEncoderByteForByte(t *testing.T) {
 	if err != nil || !reloaded.DeltaApplied || reloaded.Scan.Tree.SizeOf(0) != tree.SizeOf(0) {
 		t.Fatalf("delta does not reload: %+v %v", reloaded, err)
 	}
+	t.Cleanup(reloaded.Scan.Tree.base.mapped.close)
 }
 
 func TestIncrementalPersistDoesNotCopyTheBase(t *testing.T) {
@@ -127,6 +129,7 @@ func TestValidatedLargeOverlayCompactsWithoutRedecodingBase(t *testing.T) {
 	if err != nil || loaded.LastEventID != 11 || loaded.Scan.FileCount != tree.FileCountOf(0) || loaded.TotalSize != tree.SizeOf(0) {
 		t.Fatal("compacted snapshot or watermark changed", err)
 	}
+	t.Cleanup(loaded.Scan.Tree.base.mapped.close)
 	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d0", "large", "added-100000")); !ok {
 		t.Fatal("appended subtree lost")
 	}

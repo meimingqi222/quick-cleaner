@@ -120,6 +120,47 @@ func (b *mappedTreeBase) nameEqualFold(idx uint32, want string) bool {
 	return err == nil && asciiEqFold(string(name), want)
 }
 
+// matchName passes the node's raw UTF-8 name bytes to match without allocating
+// a Go string. The slice must not escape match.
+func (b *mappedTreeBase) matchName(idx uint32, match func([]byte) bool) bool {
+	defer runtime.KeepAlive(b.mapped)
+	pool := b.pool()
+	off := uint64(b.nameOff(idx))
+	prefix, err := cacheRange(pool, off, 2)
+	if err != nil {
+		return false
+	}
+	n := uint64(binary.LittleEndian.Uint16(prefix))
+	name, err := cacheRange(pool, off+2, n)
+	if err != nil {
+		return false
+	}
+	return match(name)
+}
+
+// matchingNameOffsets scans the deduplicated v7 name pool zero-copy and returns
+// the set of matching pool offsets (or nil when none match).
+func (b *mappedTreeBase) matchingNameOffsets(match func([]byte) bool) map[uint32]struct{} {
+	defer runtime.KeepAlive(b.mapped)
+	pool := b.pool()
+	var matched map[uint32]struct{}
+	for off := 0; off+2 <= len(pool); {
+		n := int(binary.LittleEndian.Uint16(pool[off:]))
+		if n > len(pool)-off-2 {
+			break
+		}
+		end := off + 2 + n
+		if match(pool[off+2 : end]) {
+			if matched == nil {
+				matched = make(map[uint32]struct{})
+			}
+			matched[uint32(off)] = struct{}{}
+		}
+		off = end
+	}
+	return matched
+}
+
 func (b *mappedTreeBase) pool() []byte {
 	off, n := int(cacheU32(b.file, 80)), int(cacheU32(b.file, 16))
 	if off < 0 || n < 0 || off+n > len(b.file) {
@@ -227,3 +268,5 @@ func (m *mappedDiskIndex) bytes() []byte {
 func decodeSpillIndex(index []byte, volume VolumeID) (*decodedDiskIndex, error) {
 	return decodeDiskIndexWithMapping(index, volume, &mappedDiskIndex{data: index})
 }
+
+func isMappedFileBusyErr(error) bool { return false }

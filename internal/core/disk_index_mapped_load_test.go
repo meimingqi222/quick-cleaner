@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package core
 
@@ -34,6 +34,7 @@ func TestMappedTagCandidatesDoNotCopyUnrelatedLongNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(loaded.Scan.Tree.base.mapped.close)
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<10 {
 		t.Errorf("tag candidate harvesting copied unrelated names: %d allocated bytes", allocated)
 	}

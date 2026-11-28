@@ -290,12 +290,3 @@ func TestSpillRejectsStaleOrMalformedWithoutReplacingCheckpoint(t *testing.T) {
 		})
 	}
 }
-
-func mustNode(t *testing.T, tree *SizeTree, path string) uint32 {
-	t.Helper()
-	idx, ok := tree.FindNodeByPath(path)
-	if !ok {
-		t.Fatal("missing", path)
-	}
-	return idx
-}

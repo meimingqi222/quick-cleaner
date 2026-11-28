@@ -60,9 +60,18 @@ func diskCacheWrite(t *testing.T, path string, b []byte) {
 	}
 }
 
+func mustNode(t *testing.T, tree *SizeTree, path string) uint32 {
+	t.Helper()
+	idx, ok := tree.FindNodeByPath(path)
+	if !ok {
+		t.Fatal("missing", path)
+	}
+	return idx
+}
+
 func TestLoadedIndexKeepsMappedBaseAndOverrides(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("mapped index is darwin/linux only; Windows decodes into the heap")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("mapped index unavailable on this platform")
 	}
 	c, v, tree := diskCacheFixture(t)
 	if _, e := c.Save(v, tree, 1); e != nil {
@@ -72,6 +81,7 @@ func TestLoadedIndexKeepsMappedBaseAndOverrides(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(loaded.Scan.Tree.base.mapped.close)
 	if loaded.Scan.Tree.base == nil || loaded.Scan.Tree.baseCount == 0 || len(loaded.Scan.Tree.entries) != 0 {
 		t.Fatal("loaded index copied the base into heap entries")
 	}

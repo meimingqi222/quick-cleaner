@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package core
 
@@ -22,11 +22,13 @@ func (b *mappedTreeBase) pool() []byte           { return nil }
 func (b *mappedTreeBase) poolLen() int           { return 0 }
 func (b *mappedTreeBase) usedCount(bool) uint64  { return 0 }
 
-func (b *mappedTreeBase) slot(uint32) treeSlot              { return treeSlot{} }
-func (b *mappedTreeBase) header() []byte                    { return nil }
-func (b *mappedTreeBase) bits(uint32) uint32                { return 0 }
-func (b *mappedTreeBase) nameOff(uint32) uint32             { return 0 }
-func (b *mappedTreeBase) nameEqualFold(uint32, string) bool { return false }
+func (b *mappedTreeBase) slot(uint32) treeSlot                                      { return treeSlot{} }
+func (b *mappedTreeBase) header() []byte                                            { return nil }
+func (b *mappedTreeBase) bits(uint32) uint32                                        { return 0 }
+func (b *mappedTreeBase) nameOff(uint32) uint32                                     { return 0 }
+func (b *mappedTreeBase) nameEqualFold(uint32, string) bool                         { return false }
+func (b *mappedTreeBase) matchName(uint32, func([]byte) bool) bool                  { return false }
+func (b *mappedTreeBase) matchingNameOffsets(func([]byte) bool) map[uint32]struct{} { return nil }
 
 func mapSpillOutput(*os.File, int) ([]byte, error) {
 	return nil, cacheInvalid("mapped index unavailable")
@@ -43,3 +45,5 @@ func (m *mappedDiskIndex) bytes() []byte { return nil }
 func decodeSpillIndex(index []byte, volume VolumeID) (*decodedDiskIndex, error) {
 	return decodeDiskIndex(index, volume)
 }
+
+func isMappedFileBusyErr(error) bool { return false }

@@ -1,12 +1,14 @@
 package core
 
 import (
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -296,10 +298,72 @@ func publishDiskIndex(path string, b []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(f.Name(), path); err != nil {
+	if err = replaceDiskIndexFile(f.Name(), path); err != nil {
 		return err
 	}
 	return syncDiskIndexDirectory(path)
+}
+
+// replaceDiskIndexFile atomically moves tmp into path. On Windows, a file with
+// an active read-only MapViewOfFile view cannot be overwritten directly by
+// os.Rename; when opened with FILE_SHARE_DELETE, moving the existing regular
+// file aside to a retired sibling name lets the replacement succeed while
+// existing readers keep their mapping safely intact.
+func replaceDiskIndexFile(tmp, path string) error {
+	err := os.Rename(tmp, path)
+	if err == nil {
+		if runtime.GOOS == "windows" {
+			cleanupUnlockedRetiredFor(path)
+		}
+		return nil
+	}
+	if runtime.GOOS != "windows" {
+		return err
+	}
+	info, statErr := os.Lstat(path)
+	if statErr != nil || !info.Mode().IsRegular() || platform.DevEnvStorageIsReparse(info) {
+		return err
+	}
+	var token [8]byte
+	if _, randErr := rand.Read(token[:]); randErr != nil {
+		return err
+	}
+	retiredPath := path + ".retired-" + hex.EncodeToString(token[:])
+	if moveErr := os.Rename(path, retiredPath); moveErr != nil {
+		return err
+	}
+	if renameErr := os.Rename(tmp, path); renameErr != nil {
+		_ = os.Rename(retiredPath, path)
+		return renameErr
+	}
+	// Best-effort cleanup of retired copies whose readers have already closed.
+	_ = os.Remove(retiredPath)
+	cleanupUnlockedRetiredFor(path)
+	return nil
+}
+
+func cleanupUnlockedRetiredFor(path string) {
+	dir := filepath.Dir(path)
+	prefix := filepath.Base(path) + ".retired-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if _, ok := diskIndexRetiredName(name); !ok {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		info, err := os.Lstat(candidate)
+		if err != nil || !info.Mode().IsRegular() || platform.DevEnvStorageIsReparse(info) {
+			continue
+		}
+		_ = os.Remove(candidate)
+	}
 }
 
 func syncDiskIndexDirectory(path string) error {
