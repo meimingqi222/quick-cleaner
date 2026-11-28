@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -218,5 +219,104 @@ func TestSuccessfulUninstallDropsTheRowWithoutRescan(t *testing.T) {
 	}
 	if len(r.installed) != 1 || r.dashboard.AppCount != 1 {
 		t.Fatalf("list = %v apps count = %d", r.installed, r.dashboard.AppCount)
+	}
+}
+
+// 「移除」/「强制卸载」走残留清理：只有程序本体确实没了才从列表撤掉这一行。
+// 未登记应用逐个核验发现时记下的 ProgramPaths，已登记应用看安装目录或登记项
+// 是否被清掉；只清了缓存、程序文件还在、或有选中项没删掉，都必须保留这一行。
+func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
+	dir := t.TempDir()
+	exe, companion := filepath.Join(dir, "Magpie.exe"), filepath.Join(dir, "Magpie.dll")
+	cache := filepath.Join(dir, "cache")
+	file := func(p string) core.ResidualItem {
+		return core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: p}, core.ResidualInstallDir)
+	}
+	cacheItem := core.PossibleResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: cache}, core.ResidualAppDataDir)
+	installDir := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: filepath.Join(dir, "Example")}, core.ResidualInstallDir)
+	portable := core.InstalledApp{ID: "discovered:magpie", Name: "Magpie", RegistryRoot: core.AppUnregistered,
+		Discovery: &core.AppDiscovery{Executable: exe, ProgramPaths: []string{exe, companion}}}
+	registered := core.InstalledApp{ID: "registered:example", Name: "Example"}
+	cases := []struct {
+		name     string
+		app      core.InstalledApp
+		items    []core.ResidualItem
+		selected []int
+		survive  []string // paths the cleaner fails to remove
+		wantGone bool
+	}{
+		// The scan lists only the executable; the companion is gone too, and the
+		// row must still leave the list without any InstallDir/UninstallEntry label.
+		{"portable program files absent", portable, []core.ResidualItem{file(exe), cacheItem}, []int{0, 1}, nil, true},
+		{"portable companion still present", portable, []core.ResidualItem{file(exe)}, []int{0}, []string{companion}, false},
+		{"portable selected item failed", portable, []core.ResidualItem{file(exe), cacheItem}, []int{0, 1}, []string{cache}, false},
+		{"registered install dir cleaned", registered, []core.ResidualItem{installDir, cacheItem}, []int{0}, nil, true},
+		{"registered only cache cleaned", registered, []core.ResidualItem{installDir, cacheItem}, []int{1}, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			present := map[string]bool{exe: true, companion: true, cache: true, installDir.Kind.Path: true}
+			for _, p := range []string{exe, companion} {
+				if err := os.WriteFile(p, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, q := testRoot(t)
+			other := core.InstalledApp{ID: "dev.other.app", Name: "Other"}
+			r.installed = []core.InstalledApp{tc.app, other}
+			r.rebuildApps()
+			r.residualAuthority = func(context.Context, core.InstalledApp, []core.ResidualItem) bool { return true }
+			r.cleanResiduals = func(_ context.Context, items []core.ResidualItem, _ *core.CleanProgress) core.CleanReport {
+				keep := map[string]bool{}
+				for _, p := range tc.survive {
+					keep[p] = true
+				}
+				for _, it := range items {
+					if !keep[it.Kind.Path] {
+						present[it.Kind.Path] = false
+					}
+				}
+				for _, p := range []string{exe, companion} {
+					if !keep[p] {
+						_ = os.Remove(p)
+					}
+				}
+				return core.CleanReport{}
+			}
+			r.verifyResiduals = func(_ context.Context, items []core.ResidualItem) ([]core.ResidualItem, error) {
+				var remaining []core.ResidualItem
+				for _, it := range items {
+					if present[it.Kind.Path] {
+						remaining = append(remaining, it)
+					}
+				}
+				return remaining, nil
+			}
+			app := tc.app
+			r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: tc.items}, &app)
+			for i := range r.apps.Residuals {
+				r.apps.Residuals[i].Selected = slices.Contains(tc.selected, i)
+			}
+			r.requestResidualClean()
+			if r.job == nil {
+				t.Fatal("residual clean job never started")
+			}
+			deadline := time.After(5 * time.Second)
+			for r.apps.Cleaning {
+				select {
+				case fn := <-q:
+					fn()
+				case <-deadline:
+					t.Fatal("residual clean never finished")
+				}
+			}
+			_, listed := r.findApp(tc.app.ID)
+			if listed == tc.wantGone {
+				t.Fatalf("row listed=%v after residual clean, want gone=%v", listed, tc.wantGone)
+			}
+			if _, ok := r.findApp(other.ID); !ok {
+				t.Fatal("an unrelated row left the list")
+			}
+		})
 	}
 }

@@ -170,6 +170,17 @@ func (r *Root) rebuildApps() {
 	r.apps.TotalSize, r.apps.FilteredSize = core.FmtSize(total), core.FmtSize(filtered)
 }
 
+// dropAppFromList removes a row whose program is verified gone and invalidates
+// the disk views that still count its files.
+func (r *Root) dropAppFromList(id string) {
+	r.installed = slices.DeleteFunc(r.installed, func(inst core.InstalledApp) bool { return inst.ID == id })
+	r.dashboard.AppCount = len(r.installed)
+	r.rebuildApps()
+	r.tree = nil
+	r.searchTrees = map[string]*core.SizeTree{}
+	r.disk.Loaded = false
+}
+
 func (r *Root) findApp(id string) (core.InstalledApp, bool) {
 	for _, a := range r.installed {
 		if a.ID == id {
@@ -311,12 +322,7 @@ func (r *Root) requestUninstall(id string) {
 				// cache dirs let the inventory rediscover an uninstalled app,
 				// so a fresh list can resurrect it. Rust drop_app_from_list
 				// does the same and only invalidates the disk index.
-				r.installed = slices.DeleteFunc(r.installed, func(inst core.InstalledApp) bool { return inst.ID == a.ID })
-				r.dashboard.AppCount = len(r.installed)
-				r.rebuildApps()
-				r.tree = nil
-				r.searchTrees = map[string]*core.SizeTree{}
-				r.disk.Loaded = false
+				r.dropAppFromList(a.ID)
 				if !cancelled && scanErr == nil {
 					frozen.Items = remaining
 					var total uint64

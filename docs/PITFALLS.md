@@ -661,11 +661,11 @@ Note: `2026-10-07-windows-delete-retry-stall.md`
 
 Note: `2026-10-07-discovered-cleanup-list-completion.md`
 
-- **症状**：Magpie 文件清理记录没有失败，程序文件与快捷方式确实消失，软件列表仍显示旧条目。
-- **根因**：旧列表完成判定只认 `InstallDir` / `UninstallEntry` 标签；范围去重或重新扫描缺失文件后，标签不能代表原先发现的程序是否仍在。现场未持久化原始勾选，不能据此断言具体是哪条标签丢失。
-- **防护**：未登记应用在清理后后台复核原发现证据的非空 `program_paths`，逐个只认 `NotFound`；任何仍在或未知都保留条目。所选失败项仍保留重试入口。
-- **测试**：`discovered_cleanup_verifies_program_paths_without_source_labels`；红绿证据与决策见 Note。
-- **禁止回退**：不能把清理返回成功直接当成应用消失，不能凭残留来源标签替代程序路径核验，不能扩大到 exe 的父目录树删除，不能放宽身份或路径保护。
+- **症状**：Magpie 文件清理记录没有失败，程序文件与快捷方式确实消失，软件列表仍显示旧条目。Go 移植（2026-10-24）漏了残留清理后的完成判定调用点，Windows 右键「移除」后同样留着旧行，直到 2026-11-28 补回。
+- **根因**：旧列表完成判定只认 `InstallDir` / `UninstallEntry` 标签；范围去重或重新扫描缺失文件后，标签不能代表原先发现的程序是否仍在。Go 版把 `DiscoveredProgramFilesAbsent` 等函数抄了过来，`requestResidualClean` 却没有调用。
+- **防护**：`requestResidualClean` 清理并复核后，未登记应用用 `DiscoveredProgramFilesAbsent` 逐个核验原发现证据的非空 `ProgramPaths`，只认不存在；已登记应用用 `AppGoneAfterResidualClean`；任一所选项仍在（`FollowUpResidualClean` 的重试项非空）都保留这一行，通过才 `dropAppFromList`。
+- **测试**：`TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone`（三个反例：伴随文件仍在、所选项删失败、只清缓存）；红绿证据见 Note。
+- **禁止回退**：不能把清理返回成功直接当成应用消失，不能凭残留来源标签替代程序路径核验，不能扩大到 exe 的父目录树删除，不能放宽身份或路径保护；不能把这三个函数当死代码删掉。
 
 ## P45 venv 整树删除必须逐节点保护并绑定扫描期目录身份
 
