@@ -195,7 +195,7 @@ func processTreeBranch(c *ui.Context, isLast bool, color ui.Color) ui.Element {
 
 func (s *StatusPage) renderProcessRow(c *ui.Context, row statusProcessRow, a StatusPageActions) {
 	p := row.process
-	b := ui.ButtonBase(c).Height(32).FillWidth().Padding(0, 16).Gap(0).Justify(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(outlineVariant.Alpha(.35)).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Height(32).FillWidth().Padding(0, 16).Gap(6).Justify(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(outlineVariant.Alpha(.35)).Cursor(ui.CursorPointer)
 	if row.group == "" && s.SelectedPID != nil && *s.SelectedPID == p.PID {
 		interactiveRow(b, primary.Alpha(.15), primary.Alpha(.15))
 	} else {

@@ -135,7 +135,11 @@ func (s DeclutterPage) columns(c *ui.Context, date string) {
 }
 
 func (s DeclutterPage) downloads(c *ui.Context, a DeclutterPageActions) {
-	ui.Text(c, fmt.Sprintf(s.tr("count"), len(s.Downloads))).Shrink(0).FontSize(14).Bold().TextColor(primary)
+	countLabel := s.tr("pendingShort")
+	if s.Scanned {
+		countLabel = fmt.Sprintf(s.tr("count"), len(s.Downloads))
+	}
+	ui.Text(c, countLabel).Shrink(0).FontSize(14).Bold().TextColor(primary)
 	count := min(s.limit(DeclutterDownloads), len(s.Downloads))
 	rows := s.Downloads[:count]
 	s.listBox(c, "declutter-downloads", count, func(row ui.ListRow) {
@@ -176,7 +180,11 @@ func (s DeclutterPage) largeFiles(c *ui.Context, a DeclutterPageActions) {
 		}
 		s.button(c, "kind-filter", label, a.CycleKindFilter, !s.busy())
 		s.button(c, "clear-filters", s.tr("clearFilters"), a.ClearFilters, !s.busy())
-		ui.Text(c, s.tr("found")+" · "+core.FmtSize(total)).Grow(1).FontSize(12).TextColor(primary)
+		found := s.tr("pendingShort")
+		if s.Scanned {
+			found = s.tr("found") + " · " + core.FmtSize(total)
+		}
+		ui.Text(c, found).Grow(1).FontSize(12).TextColor(primary)
 	})
 	count := min(s.limit(DeclutterLargeFiles), len(indices))
 	rows := indices[:count]
@@ -190,7 +198,10 @@ func (s DeclutterPage) largeFiles(c *ui.Context, a DeclutterPageActions) {
 
 func (s DeclutterPage) duplicates(c *ui.Context, a DeclutterPageActions) {
 	ui.Row(c).FillWidth().Shrink(0).Gap(8).Children(func() {
-		label := fmt.Sprintf(s.tr("dupSummary"), len(s.Duplicates))
+		label := s.tr("pendingShort")
+		if s.Scanned {
+			label = fmt.Sprintf(s.tr("dupSummary"), len(s.Duplicates))
+		}
 		if shown := s.limit(DeclutterDuplicates); len(s.Duplicates) > shown {
 			label += fmt.Sprintf(s.tr("dupCap"), shown)
 		}
@@ -331,7 +342,11 @@ func (s DeclutterPage) overview(c *ui.Context, a DeclutterPageActions) {
 						case DeclutterLargeFiles:
 							ui.Row(c).FillWidth().Gap(16).Children(func() {
 								ui.Column(c).Size(64, 64).Radius(999).Border(4, declutterError).Background(surfaceHigh).Center().Children(func() {
-									ui.Text(c, fmt.Sprint(len(s.LargeFiles))).FontSize(16).Bold()
+									count := "—"
+									if s.Scanned {
+										count = fmt.Sprint(len(s.LargeFiles))
+									}
+									ui.Text(c, count).FontSize(16).Bold()
 									ui.Text(c, s.tr("files")).FontSize(12).TextColor(outline)
 								})
 							})

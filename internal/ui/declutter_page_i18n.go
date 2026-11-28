@@ -2,7 +2,7 @@ package ui
 
 // Copy follows src/ui/i18n/declutter.rs, including its historical kind labels.
 var declutterCopy = map[string][2]string{
-	"pendingShort":   {"待扫描", "Pending"},
+	"pendingShort": {"待扫描", "Pending"}, "scanFirst": {"尚未扫描，先运行全盘冗余扫描后再判断结果。", "Not scanned yet. Run Smart Scan before interpreting results."},
 	"selectionLabel": {"选择 %s", "Select %s"},
 	"tab0":           {"概览", "Overview"}, "tab1": {"相似图片", "Similar Photos"}, "tab2": {"重复文件", "Duplicates"}, "tab3": {"大型与旧文件", "Large & Old Files"}, "tab4": {"下载项", "Downloads"},
 	"back": {"返回概览", "Back to Overview"}, "cancel": {"取消全选", "Cancel"}, "remove": {"清理所选项 ›", "Remove Selected ›"}, "selected": {"已选 %d 个项目 • 共 %s", "Selected: %d • %s total"},

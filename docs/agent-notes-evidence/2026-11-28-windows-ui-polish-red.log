@@ -21,3 +21,10 @@ FAIL
 FAIL
 FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.018s
 FAIL
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.143s
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.164s
+--- FAIL: TestAppsColumnIndicesCompactAtMinimumWidth (0.00s)
+    apps_page_test.go:524: compact columns=[0 1 2 3 4] want [0 1 4]
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.024s
+FAIL

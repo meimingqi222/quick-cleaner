@@ -264,7 +264,7 @@ func appsPageButton(c *ui.Context, key, label string, disabled, accent bool, act
 
 func (s AppsPage) controls(c *ui.Context, a AppsPageActions, t appsPageCopy) {
 	ui.Row(c).FillWidth().Padding(12).Gap(8).Border(1, outlineVariant.Alpha(.5)).Radius(12).Children(func() {
-		ui.Text(c, t.presets).FontSize(12).TextColor(outline)
+		ui.Text(c, t.presets).FontSize(12).TextColor(outline).Shrink(0).SingleLine()
 		for preset := core.AppFilterAll; preset <= core.AppFilterOrphan; preset++ {
 			appsPageButton(c, fmt.Sprintf("apps-preset-%d", preset), preset.LabelLang(s.Language), false, s.Preset == preset, func() {
 				if a.SetPreset != nil {
@@ -276,7 +276,7 @@ func (s AppsPage) controls(c *ui.Context, a AppsPageActions, t appsPageCopy) {
 		if s.Search != "" {
 			label = fmt.Sprintf(t.filterMatch, len(s.View), len(s.Apps))
 		}
-		ui.Text(c, label).FontSize(12).TextColor(outline).MinWidth(0)
+		ui.Text(c, label).FontSize(12).TextColor(outline).Shrink(0).SingleLine()
 		ui.Spacer(c)
 		query := s.Search
 		input := ui.TextInput(c.Key("apps-search"), &query).Width(240).Height(32).FontSize(12).Placeholder(t.search).Label(t.search)
@@ -294,6 +294,13 @@ func (s AppsPage) controls(c *ui.Context, a AppsPageActions, t appsPageCopy) {
 }
 
 var appsPageColumns = []core.AppSortColumn{core.AppSortName, core.AppSortPublisher, core.AppSortLastUsed, core.AppSortInstallDate, core.AppSortSize}
+
+func appsColumnIndices(width float32) []int {
+	if width < 1100 {
+		return []int{0, 1, 4}
+	}
+	return []int{0, 1, 2, 3, 4}
+}
 
 func (s AppsPage) column(c *ui.Context, i int) ui.Element {
 	e := ui.Box(c).Shrink(0).MinWidth(0).Clip()
@@ -325,9 +332,12 @@ func tableHeaderButton(c *ui.Context, key, label string, active, end bool, actio
 }
 
 func (s AppsPage) table(c *ui.Context, a AppsPageActions, t appsPageCopy) {
+	width, _ := c.Size()
+	columnIndices := appsColumnIndices(width)
 	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Gap(0).Border(1, outlineVariant.Alpha(.5)).Radius(12).Clip().Children(func() {
 		ui.Row(c).FillWidth().Padding(8, 20).Gap(12).Background(surfaceLow).Children(func() {
-			for i, col := range appsPageColumns {
+			for _, i := range columnIndices {
+				col := appsPageColumns[i]
 				s.column(c, i).Children(func() {
 					label := t.columns[i]
 					if i == 0 {
@@ -388,6 +398,8 @@ func (s AppsPage) actionsWidth() float32 {
 }
 
 func (s AppsPage) appRow(c *ui.Context, a AppsPageActions, t appsPageCopy, app AppsPageApp) {
+	width, _ := c.Size()
+	columnIndices := appsColumnIndices(width)
 	menu := func(m *ui.Menu) {
 		if m.Item(t.open).Disabled(!app.HasLocation || a.OpenLocation == nil).Chosen() {
 			a.OpenLocation(app.ID)
@@ -438,13 +450,15 @@ func (s AppsPage) appRow(c *ui.Context, a AppsPageActions, t appsPageCopy, app A
 				})
 			})
 		})
-		for j, value := range []string{app.Publisher, app.LastUsed, app.InstalledDate, app.Size} {
-			s.column(c, j+1).Children(func() {
+		values := []string{app.Publisher, app.LastUsed, app.InstalledDate, app.Size}
+		for _, columnIndex := range columnIndices[1:] {
+			value := values[columnIndex-1]
+			s.column(c, columnIndex).Children(func() {
 				if value == "" {
 					value = "—"
 				}
 				e := ui.Text(c, value).FontSize(12).TextColor(muted)
-				if j == 3 {
+				if columnIndex == 4 {
 					e.FillWidth().TextAlign(ui.End).Bold()
 				}
 			})

@@ -9,8 +9,8 @@ Windows acceptance exposed several independent UI defects: the window could be r
 ## Decision
 
 - Set a practical minimum main-window size of 1000×700 DIPs; at that width the current shell, cards, and docked action bars remain usable.
-- Keep process-table numeric/user fields single-line and widen the user column for `NETWORK SERVICE`/`LOCAL SERVICE`.
-- Use Windows-specific Downloads examples and copy when `DeclutterPage.Platform` is Windows, and show Pending rather than fabricated zero result counts before a scan.
+- Keep process-table numeric/user fields single-line, widen the user column, and keep gaps between right-aligned columns for `NETWORK SERVICE`/`LOCAL SERVICE`.
+- Use Windows-specific Downloads examples/copy and honest pending empty states when `DeclutterPage.Platform` is Windows, and show Pending rather than fabricated zero result counts before a scan.
 - Keep localized status messages as zh/en pairs only while the visible text still belongs to that pair, so a later unlocalized error is not hidden.
 - Filter macOS-only Local Snapshot categories out of Smart Clean off macOS, including totals and counts.
 - Give scrollbars a visible track and slightly larger thumb hit area.
@@ -18,7 +18,7 @@ Windows acceptance exposed several independent UI defects: the window could be r
 
 ## Alternatives considered
 
-- Fully responsive narrow layouts below 1000px: rejected for this pass because the desktop product uses dense fixed-width tables and docked controls; a minimum size is truthful and prevents broken interaction.
+- Fully responsive narrow layouts below 1000px: rejected for this pass because the desktop product uses dense fixed-width tables and docked controls; a minimum size plus dropping lower-priority Apps columns below 1100px is truthful and prevents broken interaction.
 - Expanding `IsProtected` to cover all `Program Files` descendants: rejected because existing owner-aware removal rules intentionally distinguish install-managed locations. Disk Lens arbitrary deletion is narrower than the central protection bit.
 - Hiding every zero-size category on all platforms: rejected because scan completeness is useful for categories meaningful on the current platform; only platform-inapplicable Local Snapshots are filtered.
 
@@ -34,5 +34,7 @@ Windows users cannot resize into the known-broken 800×600 layout. Copy and scan
 - `internal/ui/status_page_test.go::TestStatusProcessUserColumnFitsWindowsServiceAccounts`
 - `internal/core/safety_test.go::TestWindowsSafetyPolicy`
 - `internal/core/disk_tree_test.go::TestLargestFilesHidesWindowsManagedSubtrees`
+- `internal/ui/apps_page_test.go::TestAppsPageMinimumWidthKeepsNameColumnLegible`
+- `internal/ui/apps_page_test.go::TestAppsColumnIndicesCompactAtMinimumWidth`
 
 Proved: manufactured red — disabling the status-pair guard left the English status visible after switching to Chinese; disabling the Smart Clean platform filter exposed `APFS Local Snapshots`; making `systemManagedLocation` return false failed the Windows policy expectations. Combined focused red output is in `docs/agent-notes-evidence/2026-11-28-windows-ui-polish-red.log`. Restoring the guards passes the focused UI and core tests in `docs/agent-notes-evidence/2026-11-28-windows-ui-polish-green.log`.

@@ -209,7 +209,7 @@ func TestDeclutterPoliciesAreEventsAndPhotoExpansion(t *testing.T) {
 func TestDeclutterEmptyBilingualAndRender(t *testing.T) {
 	for _, lang := range []Language{Chinese, English} {
 		for tab := DeclutterOverview; tab <= DeclutterDownloads; tab++ {
-			s := DeclutterPage{Language: lang, Tab: tab}
+			s := DeclutterPage{Language: lang, Tab: tab, Scanned: true}
 			requests := 0
 			tt := declutterTester(&s, DeclutterPageActions{RequestRemoveSelected: func(DeclutterTab) { requests++ }})
 			if tab != DeclutterOverview && !tt.HasText(s.tr(fmt.Sprintf("empty%d", tab))) {
@@ -366,5 +366,8 @@ func TestDeclutterWindowsCopyAndUnscannedCards(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("Clean old installers, archives and temp files from Downloads.") || tt.HasText("~/Downloads") {
 		t.Fatalf("windows downloads subtitle: %v", tt.Texts())
+	}
+	if tt.HasText("0 items") || tt.HasText("No downloads found") || !tt.HasText("Pending") {
+		t.Fatalf("unscanned downloads detail fabricates an empty result: %v", tt.Texts())
 	}
 }

@@ -177,9 +177,15 @@ func (s DeclutterPage) heading(c *ui.Context, title, sub string) {
 }
 
 func (s DeclutterPage) empty(c *ui.Context) {
+	title := s.tr(fmt.Sprintf("empty%d", s.Tab))
+	sub := s.tr(fmt.Sprintf("emptySub%d", s.Tab))
+	if !s.Scanned {
+		title = s.tr("pendingShort")
+		sub = s.tr("scanFirst")
+	}
 	ui.Column(c).FillWidth().Padding(40).Center().Gap(8).Children(func() {
-		ui.Text(c, s.tr(fmt.Sprintf("empty%d", s.Tab))).FontSize(16).Bold()
-		ui.Text(c, s.tr(fmt.Sprintf("emptySub%d", s.Tab))).FontSize(12).TextColor(outline)
+		ui.Text(c, title).FontSize(16).Bold()
+		ui.Text(c, sub).FontSize(12).TextColor(outline)
 	})
 }
 
