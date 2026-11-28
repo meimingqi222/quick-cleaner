@@ -78,6 +78,100 @@ func TestWindowsResidualNamePolicy(t *testing.T) {
 	if !c.mentions(`"C:/Program Files/Foo/app.exe" --run`) {
 		t.Fatal("missing path text evidence")
 	}
+	for _, sibling := range []string{`C:\Program Files\Foo2\app.exe`, `C:\Program Files\Foo_old\app.exe`, `C:\Program Files\Foo.bak\app.exe`, `my_c:\Program Files\Foo\app.exe`} {
+		if c.mentions(sibling) {
+			t.Errorf("mentions matched non-boundary path %q", sibling)
+		}
+	}
+	if !c.mentions(`C:\Program Files\Foo2\other.exe; "C:\Program Files\Foo\app.exe"`) {
+		t.Fatal("mentions missed later bounded match after sibling prefix")
+	}
+}
+
+func TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys(t *testing.T) {
+	install := `D:\Program Files\Tencent\Androws\Application`
+	app := InstalledApp{
+		Name:            "腾讯移动应用引擎",
+		Publisher:       "Tencent",
+		InstallLocation: &install,
+	}
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newWindowsResidualContext(app, snapshot)
+	f := newWindowsResidualFixture()
+	put := func(root, path string, values map[string]string) { f.values[root+":"+path] = values }
+
+	f.subs[`HKCU:Software`] = []string{"AMD", "Microsoft", "SomeThirdPartyTool", "Tencent"}
+	f.subs[`HKCU:Software\AMD`] = []string{"HKIDs", "SingleHit"}
+	put("HKCU", `Software\AMD\HKIDs`, map[string]string{
+		"38F8*cefrendererprocess.exe": `ExePath?D:\Program Files\Tencent\Androws\Application\5.10.7500.6534\CefRendererProcess.exe*sta_lo?4025552772*api?DX11`,
+		"37DC*shellhost.exe":          `ExePath?C:\Windows\System32\ShellHost.exe*sta_lo?3961085452*api?DX11`,
+		"7FD8*notion.exe":             `ExePath?C:\Users\alice\AppData\Local\Programs\Notion\Notion.exe*sta_lo?257534492*api?DX11`,
+	})
+	put("HKCU", `Software\AMD\SingleHit`, map[string]string{
+		"38F8*cefrendererprocess.exe": `ExePath?D:\Program Files\Tencent\Androws\Application\CefRendererProcess.exe*api?DX11`,
+	})
+	f.subs[`HKCU:Software\Microsoft`] = []string{"SomeHistory"}
+	put("HKCU", `Software\Microsoft\SomeHistory`, map[string]string{
+		"Last": `D:\Program Files\Tencent\Androws\Application\Androws.exe`,
+	})
+	f.subs[`HKCU:Software\SomeThirdPartyTool`] = []string{"GameTracker"}
+	put("HKCU", `Software\SomeThirdPartyTool\GameTracker`, map[string]string{
+		"a": `D:\Program Files\Tencent\Androws\Application\Androws.exe`,
+		"b": `C:\Program Files\OtherGame\game.exe`,
+	})
+	// Multi-product vendor parent: Tencent itself mentions Androws, while a sibling
+	// subkey belongs to Weixin. Only the dedicated Androws child may be claimed.
+	put("HKCU", `Software\Tencent`, map[string]string{
+		"LastInstall": `D:\Program Files\Tencent\Androws\Application`,
+	})
+	f.subs[`HKCU:Software\Tencent`] = []string{"Androws", "Weixin"}
+	put("HKCU", `Software\Tencent\Androws`, map[string]string{
+		"InstallDir": `D:\Program Files\Tencent\Androws\Application`,
+		"DataDir":    `C:\Users\alice\AppData\Roaming\Androws`,
+	})
+	put("HKCU", `Software\Tencent\Weixin`, map[string]string{
+		"InstallDir": `C:\Program Files\Tencent\Weixin`,
+	})
+
+	items := scanWindowsResidualRegistry(context.Background(), app, c, f)
+	var vendorPaths []string
+	for _, item := range items {
+		if item.Source == ResidualVendorRegKey {
+			vendorPaths = append(vendorPaths, item.Kind.Root.Label()+`\`+item.Kind.Path)
+		}
+	}
+	want := []string{`HKCU\Software\Tencent\Androws`}
+	if !slices.Equal(vendorPaths, want) {
+		t.Fatalf("vendor registry keys = %v, want %v", vendorPaths, want)
+	}
+
+	// Even when uninstalling an AMD product itself, a shared table like HKIDs
+	// with foreign process paths is still rejected, while its own dedicated key
+	// remains claimable.
+	amdInstall := `C:\Program Files\AMD\RadeonTool`
+	amdApp := InstalledApp{Name: "AMD Radeon Tool", Publisher: "AMD", InstallLocation: &amdInstall}
+	amdCtx := newWindowsResidualContext(amdApp, snapshot)
+	f.subs[`HKCU:Software\AMD`] = []string{"HKIDs", "RadeonTool"}
+	put("HKCU", `Software\AMD\HKIDs`, map[string]string{
+		"1": `ExePath?C:\Program Files\AMD\RadeonTool\tool.exe*api?DX11`,
+		"2": `ExePath?C:\Windows\System32\ShellHost.exe*api?DX11`,
+	})
+	put("HKCU", `Software\AMD\RadeonTool`, map[string]string{
+		"InstallDir": `C:\Program Files\AMD\RadeonTool`,
+	})
+	amdItems := scanWindowsResidualRegistry(context.Background(), amdApp, amdCtx, f)
+	var amdVendorPaths []string
+	for _, item := range amdItems {
+		if item.Source == ResidualVendorRegKey {
+			amdVendorPaths = append(amdVendorPaths, item.Kind.Root.Label()+`\`+item.Kind.Path)
+		}
+	}
+	if !slices.Equal(amdVendorPaths, []string{`HKCU\Software\AMD\RadeonTool`}) {
+		t.Fatalf("amd vendor registry keys = %v, want [HKCU\\Software\\AMD\\RadeonTool]", amdVendorPaths)
+	}
 }
 
 func TestWindowsResidualRegistryRoutesAndViews(t *testing.T) {

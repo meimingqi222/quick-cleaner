@@ -109,7 +109,61 @@ func (c windowsResidualContext) matches(text string) bool {
 	return size >= 3 && (strings.Contains(n, c.name) || strings.Contains(c.name, n) && size*2 >= utf8.RuneCountInString(c.name) && !slices.Contains(c.list("generic_folder_names"), n))
 }
 func (c windowsResidualContext) mentions(text string) bool {
-	return c.install != "" && strings.Contains(strings.ReplaceAll(asciiLower(text), "/", `\`), c.install)
+	if c.install == "" {
+		return false
+	}
+	return windowsPathMentions(text, c.install)
+}
+
+func windowsPathMentions(text, install string) bool {
+	if install == "" || text == "" {
+		return false
+	}
+	haystack := strings.ReplaceAll(asciiLower(text), "/", `\`)
+	needle := strings.TrimRight(strings.ReplaceAll(asciiLower(install), "/", `\`), `\`)
+	if needle == "" {
+		return false
+	}
+	for offset := 0; offset <= len(haystack)-len(needle); {
+		idx := strings.Index(haystack[offset:], needle)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(needle)
+		if windowsPathStartBoundary(haystack, start) && windowsPathEndBoundary(haystack, end) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func windowsPathStartBoundary(s string, start int) bool {
+	if start == 0 {
+		return true
+	}
+	prev := s[start-1]
+	return !isASCIIWord(prev)
+}
+
+func windowsPathEndBoundary(s string, end int) bool {
+	if end >= len(s) {
+		return true
+	}
+	next := s[end]
+	if next == '\\' {
+		return true
+	}
+	switch next {
+	case '"', '\'', ' ', '\t', '\r', '\n', ';', '|', ',', '>', '*', ')', ']', '}', '?':
+		return true
+	}
+	return false
+}
+
+func isASCIIWord(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 func (c windowsResidualContext) mentionsExe(text string) bool {
 	text = asciiLower(text)

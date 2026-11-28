@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -528,6 +530,49 @@ func TestClosingResidualReviewDropsOnlyItsOwnExplanation(t *testing.T) {
 	}
 	if r.apps.ResidualsOpen || len(r.apps.Residuals) != 0 {
 		t.Fatal("review state survived the close")
+	}
+}
+
+func TestShowResidualsLogsItemDetailsAndCapsLongLists(t *testing.T) {
+	var buf bytes.Buffer
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(prevOut)
+		log.SetFlags(prevFlags)
+	})
+
+	r, _ := testRoot(t)
+	app := core.InstalledApp{ID: "example", Name: "Example"}
+	items := []core.ResidualItem{
+		core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: `D:\Apps\Example`, Bytes: 4096}, core.ResidualInstallDir),
+		core.PossibleResidual(core.ResidualKind{Type: core.ResidualRegistryValue, Root: core.AppHKLM, Path: `SYSTEM\FirewallRules`, Name: "{GUID-1}"}, core.ResidualFirewallRule),
+	}
+	r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: items}, &app)
+	logged := buf.String()
+	for _, want := range []string{
+		"残留扫描：范围=卸载残留 应用=「Example」 共=2 项 默认勾选=1 项",
+		"[1/2] [确定][默认选] 来源=安装目录 类型=目录",
+		`路径=D:\Apps\Example`,
+		"[2/2] [可能][未选] 来源=防火墙规则 类型=注册表值",
+		`路径=HKLM\SYSTEM\FirewallRules → {GUID-1}`,
+	} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("missing %q in residual scan log:\n%s", want, logged)
+		}
+	}
+
+	many := make([]core.ResidualItem, maxResidualLogItems+5)
+	for i := range many {
+		many[i] = core.PossibleResidual(core.ResidualKind{Type: core.ResidualFile, Path: fmt.Sprintf("f-%d", i)}, core.ResidualOther)
+	}
+	lines := formatResidualScanLog(core.ResidualScanResult{AppName: "Orphans", Scope: core.ResidualScopeOrphanLeftovers, Items: many}, nil)
+	if len(lines) != maxResidualLogItems+2 {
+		t.Fatalf("capped log lines = %d, want %d", len(lines), maxResidualLogItems+2)
+	}
+	if !strings.Contains(lines[0], "范围=孤儿残留") || !strings.Contains(lines[len(lines)-1], "其余 5 项已省略") {
+		t.Fatalf("unexpected header/footer: %q / %q", lines[0], lines[len(lines)-1])
 	}
 }
 

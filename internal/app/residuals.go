@@ -26,6 +26,9 @@ func (r *Root) showResiduals(result core.ResidualScanResult, app *core.Installed
 	}
 	r.apps.ResidualSize = core.FmtSize(total)
 	r.residualSummary()
+	for _, line := range formatResidualScanLog(result, selected) {
+		log.Print(line)
+	}
 	r.apps.Occupancy = result.Occupancy
 	// 说人话：勾选不等于一定会删，删除前还会再核一次，任一项不通过就整批不删。
 	r.apps.ResidualNotice = core.NewText(
@@ -38,6 +41,36 @@ func (r *Root) showResiduals(result core.ResidualScanResult, app *core.Installed
 			"These came from a source-install scan: only selected targets frozen at scan time that pass the live ownership and occupancy checks are cleaned.",
 		)
 	}
+}
+
+const maxResidualLogItems = 200
+
+func formatResidualScanLog(result core.ResidualScanResult, selected map[int]struct{}) []string {
+	scope := "卸载残留"
+	if result.Scope == core.ResidualScopeOrphanLeftovers {
+		scope = "孤儿残留"
+	}
+	var total uint64
+	for _, item := range result.Items {
+		total += item.Size()
+	}
+	limit := min(len(result.Items), maxResidualLogItems)
+	lines := make([]string, 0, limit+2)
+	lines = append(lines, fmt.Sprintf("残留扫描：范围=%s 应用=「%s」 共=%d 项 默认勾选=%d 项 总大小=%s",
+		scope, result.AppName, len(result.Items), len(selected), core.FmtSize(total)))
+	for i := 0; i < limit; i++ {
+		item := result.Items[i]
+		pick := "未选"
+		if _, ok := selected[i]; ok {
+			pick = "默认选"
+		}
+		lines = append(lines, fmt.Sprintf("  [%d/%d] [%s][%s] 来源=%s 类型=%s 大小=%s 路径=%s",
+			i+1, len(result.Items), item.Confidence.Label(), pick, item.Source.Label(), item.Kind.KindLabel(), core.FmtSize(item.Size()), item.Kind.DisplayLabel()))
+	}
+	if len(result.Items) > limit {
+		lines = append(lines, fmt.Sprintf("  ... 其余 %d 项已省略", len(result.Items)-limit))
+	}
+	return lines
 }
 
 // closeResiduals drops the review and its explanation together. The explanation

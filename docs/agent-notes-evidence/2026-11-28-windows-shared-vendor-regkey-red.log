@@ -1,0 +1,13 @@
+go test -v ./internal/core -run "TestWindowsResidualNamePolicy|TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys"
+=== RUN   TestWindowsResidualNamePolicy
+    apps_residual_windows_policy_test.go:83: mentions matched non-boundary path "C:\\Program Files\\Foo2\\app.exe"
+    apps_residual_windows_policy_test.go:83: mentions matched non-boundary path "C:\\Program Files\\Foo_old\\app.exe"
+    apps_residual_windows_policy_test.go:83: mentions matched non-boundary path "C:\\Program Files\\Foo.bak\\app.exe"
+    apps_residual_windows_policy_test.go:83: mentions matched non-boundary path "my_c:\\Program Files\\Foo\\app.exe"
+--- FAIL: TestWindowsResidualNamePolicy (0.00s)
+=== RUN   TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys
+    apps_residual_windows_policy_test.go:148: vendor registry keys = [HKCU\Software\AMD\HKIDs HKCU\Software\AMD\SingleHit HKCU\Software\Microsoft\SomeHistory HKCU\Software\SomeThirdPartyTool\GameTracker HKCU\Software\Tencent], want [HKCU\Software\Tencent\Androws]
+--- FAIL: TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	1.183s
+FAIL

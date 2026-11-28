@@ -45,32 +45,32 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 			}
 		}
 		if c.install != "" {
-			mentions := func(path string) bool {
-				for _, text := range r.Values(root.Label(), path) {
-					if c.mentions(text) {
-						return true
-					}
+			ownsKey := func(path string) bool {
+				vals := r.Values(root.Label(), path)
+				if !windowsRegistryValuesMention(vals, c) {
+					return false
 				}
-				return false
+				return !windowsRegistryKeyHasForeignProgram(vals, c)
 			}
 			for n, name := range r.Subkeys(root.Label(), base) {
 				if n >= 1500 || ctx.Err() != nil {
 					break
 				}
-				if strings.EqualFold(name, "WOW6432Node") {
+				if windowsResidualBlockedVendorNamespace(name, c) {
 					continue
 				}
 				p := base + `\` + name
-				if mentions(p) {
+				subkeys := r.Subkeys(root.Label(), p)
+				if ownsKey(p) && !windowsResidualVendorParentShared(root, p, name, subkeys, c, r) {
 					key(root, p, ResidualVendorRegKey, Certain)
 					continue
 				}
-				for n, child := range r.Subkeys(root.Label(), p) {
+				for n, child := range subkeys {
 					if n >= 200 || ctx.Err() != nil {
 						break
 					}
 					path := p + `\` + child
-					if mentions(path) {
+					if ownsKey(path) {
 						key(root, path, ResidualVendorRegKey, Certain)
 					}
 				}
@@ -276,4 +276,174 @@ func scanWindowsResidualCOM(ctx context.Context, c windowsResidualContext, r win
 		}
 	}
 	return out
+}
+
+// System and cross-application vendor namespaces under SOFTWARE must never be
+// claimed wholesale by an unrelated app solely because one value mentions its
+// install path (for example HKCU\Software\AMD\HKIDs recording DX/GPU processes).
+var (
+	windowsSystemRegNamespaces = []string{
+		"wow6432node", "microsoft", "windows", "classes", "policies",
+		"clients", "registeredapplications", "odbc", "openssh", "default",
+	}
+	windowsSharedPlatformRegNamespaces = []string{
+		"amd", "ati", "nvidia corporation", "intel", "realtek", "qualcomm",
+		"valve", "google", "apple computer, inc.", "mozilla", "mozillaplugins",
+	}
+)
+
+func windowsResidualBlockedVendorNamespace(name string, c windowsResidualContext) bool {
+	lower := asciiLower(strings.TrimSpace(name))
+	if slices.Contains(windowsSystemRegNamespaces, lower) {
+		return true
+	}
+	if slices.Contains(windowsSharedPlatformRegNamespaces, lower) {
+		return !windowsResidualAppOwnsNamespace(name, c)
+	}
+	return false
+}
+
+func windowsResidualAppOwnsNamespace(name string, c windowsResidualContext) bool {
+	norm := windowsResidualName(name)
+	if norm == "" {
+		return false
+	}
+	if c.publisher != "" && windowsResidualName(c.publisher) == norm {
+		return true
+	}
+	if c.name == norm {
+		return true
+	}
+	for _, field := range strings.Fields(c.token) {
+		if windowsResidualName(field) == norm {
+			return true
+		}
+	}
+	for _, seg := range strings.Split(strings.ReplaceAll(c.install, "/", `\`), `\`) {
+		if windowsResidualName(seg) == norm {
+			return true
+		}
+	}
+	return false
+}
+
+func windowsRegistryValuesMention(values map[string]string, c windowsResidualContext) bool {
+	for _, text := range values {
+		if c.mentions(text) {
+			return true
+		}
+	}
+	return false
+}
+
+func windowsResidualVendorParentShared(root AppRegRoot, parent, name string, subkeys []string, c windowsResidualContext, r windowsResidualReader) bool {
+	if len(subkeys) == 0 {
+		return false
+	}
+	// A multi-product vendor parent (e.g. Software\Tencent with sibling subkeys)
+	// cannot be deleted wholesale when the parent name only matches the publisher.
+	if c.publisher != "" && windowsResidualName(name) == windowsResidualName(c.publisher) && !c.matches(name) {
+		return true
+	}
+	for i, child := range subkeys {
+		if i >= 200 {
+			break
+		}
+		if windowsRegistryKeyHasForeignProgram(r.Values(root.Label(), parent+`\`+child), c) {
+			return true
+		}
+	}
+	return false
+}
+
+// windowsRegistryKeyHasForeignProgram reports whether any registry value in the
+// key references an external executable/system/program path or multiple distinct
+// external roots outside c.install, proving the key is shared across programs.
+func windowsRegistryKeyHasForeignProgram(values map[string]string, c windowsResidualContext) bool {
+	foreignRoots := make(map[string]struct{})
+	for _, text := range values {
+		for _, path := range extractWindowsAbsolutePaths(text) {
+			if c.mentions(path) {
+				continue
+			}
+			if windowsPathLooksLikeProgram(path) {
+				return true
+			}
+			root := windowsPathBucket(path)
+			if root != "" {
+				foreignRoots[root] = struct{}{}
+				if len(foreignRoots) >= 2 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func extractWindowsAbsolutePaths(text string) []string {
+	if len(text) < 4 {
+		return nil
+	}
+	norm := strings.ReplaceAll(asciiLower(text), "/", `\`)
+	var out []string
+	for i := 0; i+2 < len(norm); i++ {
+		if norm[i+1] != ':' || norm[i+2] != '\\' {
+			continue
+		}
+		drive := norm[i]
+		if drive < 'a' || drive > 'z' {
+			continue
+		}
+		if i > 0 && isASCIIWord(norm[i-1]) {
+			continue
+		}
+		end := i + 3
+		for end < len(norm) {
+			ch := norm[end]
+			if ch < 0x20 || ch == '"' || ch == '\'' || ch == ';' || ch == '|' || ch == '*' || ch == '<' || ch == '>' || ch == '?' || ch == ',' || ch == '=' {
+				break
+			}
+			end++
+		}
+		candidate := strings.TrimSpace(norm[i:end])
+		if len(candidate) > 3 {
+			out = append(out, candidate)
+		}
+		i = end
+	}
+	return out
+}
+
+func windowsPathLooksLikeProgram(path string) bool {
+	for _, prefix := range []string{`\windows\`, `\program files\`, `\program files (x86)\`, `\windowsapps\`, `\appdata\local\programs\`} {
+		if strings.Contains(path, prefix) {
+			return true
+		}
+	}
+	for _, ext := range []string{".exe", ".dll", ".sys", ".msi", ".bat", ".cmd", ".ps1"} {
+		for offset := 0; offset <= len(path)-len(ext); {
+			idx := strings.Index(path[offset:], ext)
+			if idx < 0 {
+				break
+			}
+			end := offset + idx + len(ext)
+			if end == len(path) || !isASCIIWord(path[end]) {
+				return true
+			}
+			offset = end
+		}
+	}
+	return false
+}
+
+func windowsPathBucket(path string) string {
+	parts := strings.Split(strings.TrimRight(path, `\`), `\`)
+	if len(parts) < 2 {
+		return ""
+	}
+	if len(parts) >= 3 {
+		return parts[0] + `\` + parts[1] + `\` + parts[2]
+	}
+	return parts[0] + `\` + parts[1]
 }
