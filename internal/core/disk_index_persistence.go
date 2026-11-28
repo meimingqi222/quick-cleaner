@@ -84,6 +84,8 @@ func (m *DiskIndex) persistSnapshots(v *volumeIndex) {
 			log.Printf("[disk index] phase=background-rebind duration=%s error=%v", time.Since(started).Round(time.Millisecond), loadErr)
 			if loadErr == nil && loaded.Watermark() == r.watermark {
 				loaded.Scan.ElapsedMS = r.scan.ElapsedMS
+				loaded.Scan.Incomplete = r.scan.Incomplete
+				loaded.Scan.Stale = r.scan.Stale
 				rebound = &loaded.Scan
 			}
 		}

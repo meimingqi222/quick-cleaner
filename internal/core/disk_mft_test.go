@@ -91,7 +91,7 @@ func TestBuildMFTPersistenceSafetyOrphansAndFutureMtime(t *testing.T) {
 	// Use a short synthetic volume mount rather than t.TempDir() so the
 	// hex-encoded cache + coverage filename never approaches the 255-byte
 	// NTFS component limit regardless of the host TEMP path length.
-	vol := VolumeFromDriveLetter('Z')
+	vol := shortTestVolume('Z')
 	root := vol.Mount
 	cacheDir := t.TempDir()
 
@@ -200,7 +200,7 @@ func TestBuildMFTPersistenceSafetyOrphansAndFutureMtime(t *testing.T) {
 // $-prefixed directories such as "$user" must remain visible after reload,
 // while true NTFS reserved metadata names ("$MFT", ".") stay hidden.
 func TestMFTCompactedDollarUserDirRemainsVisible(t *testing.T) {
-	vol := VolumeFromDriveLetter('Y')
+	vol := shortTestVolume('Y')
 	cache, err := NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestMFTCompactedDollarUserDirRemainsVisible(t *testing.T) {
 // FileCount) must remain identical across MFT full scan, v7 cache reload
 // (including mapped rebind), incremental delta reload, and prune.
 func TestMFTHardLinkStatsStableAcrossCacheReloadAndDelta(t *testing.T) {
-	vol := VolumeFromDriveLetter('Q')
+	vol := shortTestVolume('Q')
 	cache, err := NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

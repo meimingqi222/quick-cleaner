@@ -394,8 +394,8 @@ func TestDiskIndexSourceUnavailableFallbackAndError(t *testing.T) {
 	if err != nil || !staleDisk.Stale || staleDisk.FileCount != 1 || !staleDisk.Tree.ntfs {
 		t.Fatalf("cold disk fallback failed: %+v %v", staleDisk, err)
 	}
-	if cached := coldOwner.Peek(vol); cached == nil || cached.Stale {
-		t.Fatalf("cached snapshot stored during cold stale fallback must stay non-stale: %+v", cached)
+	if cached := coldOwner.Peek(vol); cached == nil || !cached.Stale {
+		t.Fatalf("cached snapshot stored during cold stale fallback must stay stale until refreshed: %+v", cached)
 	}
 
 	// Once source becomes available again, Load returns a fresh non-stale snapshot.
@@ -406,6 +406,9 @@ func TestDiskIndexSourceUnavailableFallbackAndError(t *testing.T) {
 	recovered, err := coldOwner.Load(ctx, vol)
 	if err != nil || recovered.Stale {
 		t.Fatalf("recovery after unavailable failed: %+v %v", recovered, err)
+	}
+	if peek := coldOwner.Peek(vol); peek == nil || peek.Stale {
+		t.Fatalf("Peek did not clear Stale after recovery: %+v", peek)
 	}
 	if err := coldOwner.Flush(ctx); err != nil {
 		t.Fatal(err)
@@ -828,7 +831,27 @@ func TestValidateDiskTreeUnusedTombstoneParentPolicy(t *testing.T) {
 	}
 }
 
-func TestDiskIndexPrunePathsPreservesNewerBackgroundReplay(t *testing.T) {
+func shortTestVolume(letter byte) VolumeID {
+	if runtime.GOOS == "windows" {
+		return VolumeFromDriveLetter(letter)
+	}
+	return VolumeFromMountPoint("/" + strings.ToLower(string(letter)))
+}
+
+func cleanupTestDiskIndex(t *testing.T, idx *DiskIndex) {
+	t.Helper()
+	t.Cleanup(func() {
+		idx.Close()
+		_ = idx.Flush(context.Background())
+		for _, v := range idx.snapshotVolumeEntries() {
+			if v.cached != nil && v.cached.Tree != nil && v.cached.Tree.base != nil {
+				v.cached.Tree.base.mapped.close()
+			}
+		}
+	})
+}
+
+func TestDiskIndexPrunePathsKeepsReplay(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	vol := VolumeFromMountPoint(root)
@@ -850,7 +873,7 @@ func TestDiskIndexPrunePathsPreservesNewerBackgroundReplay(t *testing.T) {
 	src.set(root, st)
 
 	idx := NewDiskIndexWithCache(ctx, cache, src)
-	t.Cleanup(idx.Close)
+	cleanupTestDiskIndex(t, idx)
 	initial, err := idx.Load(ctx, vol)
 	if err != nil {
 		t.Fatal(err)
@@ -897,7 +920,7 @@ func TestDiskIndexPrunePathsPreservesNewerBackgroundReplay(t *testing.T) {
 	}
 }
 
-func TestDiskIndexJournalUnavailableStillPerformsFullScan(t *testing.T) {
+func TestDiskIndexNoJournalFullScan(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	vol := VolumeFromMountPoint(root)
@@ -913,7 +936,7 @@ func TestDiskIndexJournalUnavailableStillPerformsFullScan(t *testing.T) {
 	src.set(root, st)
 
 	idx := NewDiskIndexWithCache(ctx, cache, src)
-	t.Cleanup(idx.Close)
+	cleanupTestDiskIndex(t, idx)
 
 	res1, err := idx.Load(ctx, vol)
 	if err != nil {
@@ -940,7 +963,7 @@ func TestDiskIndexJournalUnavailableStillPerformsFullScan(t *testing.T) {
 	}
 }
 
-func TestDiskIndexIncompleteReplayMarksResultUntilCaughtUp(t *testing.T) {
+func TestDiskIndexIncompleteReplay(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	vol := VolumeFromMountPoint(root)
@@ -957,9 +980,26 @@ func TestDiskIndexIncompleteReplayMarksResultUntilCaughtUp(t *testing.T) {
 	src.set(root, st)
 
 	idx := NewDiskIndexWithCache(ctx, cache, src)
-	t.Cleanup(idx.Close)
+	cleanupTestDiskIndex(t, idx)
 	if _, err := idx.Load(ctx, vol); err != nil {
 		t.Fatal(err)
+	}
+
+	// Force the partial replay's background persist to compact and rebind so
+	// we verify compaction rebind preserves Incomplete on Peek.
+	if err := idx.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if base, _ := cache.Paths(vol); base != "" {
+		if peek := idx.Peek(vol); peek != nil && peek.Tree != nil && peek.Tree.base != nil {
+			oldMapped := peek.Tree.base.mapped
+			t.Cleanup(oldMapped.close)
+		}
+		// Rename (not close) keeps any active read-only mapping valid while
+		// forcing the next incremental persist to publish a fresh compacted base.
+		if err := os.Rename(base, base+".moved"); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Source reports Incomplete without advancing past 150 (e.g. cap/EOF hit).
@@ -977,6 +1017,13 @@ func TestDiskIndexIncompleteReplayMarksResultUntilCaughtUp(t *testing.T) {
 	}
 	if !partial.Incomplete || partial.Stale {
 		t.Fatalf("expected Incomplete=true Stale=false, got %+v", partial)
+	}
+	// Waiting for background compaction/rebind must preserve Incomplete on Peek.
+	if err := idx.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if peek := idx.Peek(vol); peek == nil || !peek.Incomplete {
+		t.Fatalf("Flush/rebind cleared Incomplete on Peek: %+v", peek)
 	}
 
 	// Even if a source omits Incomplete=true while stalled behind current (500),
@@ -1062,7 +1109,7 @@ func TestDiskIndexSecurityChangedRescansBlockedSubtreeOnly(t *testing.T) {
 	}
 }
 
-func TestDiskIndexHardLinkChangeTriggersRebuild(t *testing.T) {
+func TestDiskIndexHardLinkRebuild(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	vol := VolumeFromMountPoint(root)
@@ -1078,7 +1125,7 @@ func TestDiskIndexHardLinkChangeTriggersRebuild(t *testing.T) {
 	src.set(root, st)
 
 	idx := NewDiskIndexWithCache(ctx, cache, src)
-	t.Cleanup(idx.Close)
+	cleanupTestDiskIndex(t, idx)
 	if _, err := idx.Load(ctx, vol); err != nil {
 		t.Fatal(err)
 	}
@@ -1092,6 +1139,81 @@ func TestDiskIndexHardLinkChangeTriggersRebuild(t *testing.T) {
 	}
 	if st.fullScans != 2 {
 		t.Fatalf("HardLinkChanged did not trigger rebuild: fullScans=%d", st.fullScans)
+	}
+}
+
+func TestDiskIndexPrunePathsKeepsStale(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	keepPath := filepath.Join(root, "keep.bin")
+	gonePath := filepath.Join(root, "gone.bin")
+	if err := os.WriteFile(keepPath, make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gonePath, make([]byte, 200), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newMultiVolumeTestSource()
+	st := &testVolumeSourceState{watermark: IndexWatermark{Identity: 4, Position: 10}}
+	src.set(root, st)
+
+	idx := NewDiskIndexWithCache(ctx, cache, src)
+	cleanupTestDiskIndex(t, idx)
+	if _, err := idx.Load(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate permission failure on subsequent refresh -> cached snapshot becomes Stale.
+	src.mu.Lock()
+	st.currentErr = ErrSourceUnavailable
+	src.mu.Unlock()
+
+	staleRes, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !staleRes.Stale {
+		t.Fatalf("expected Stale=true after ErrSourceUnavailable, got %+v", staleRes)
+	}
+	if peek := idx.Peek(vol); peek == nil || !peek.Stale {
+		t.Fatalf("Peek did not retain Stale=true: %+v", peek)
+	}
+
+	// PrunePaths must preserve Stale=true until a real refresh succeeds.
+	if err := os.Remove(gonePath); err != nil {
+		t.Fatal(err)
+	}
+	pruned, changed, err := idx.PrunePaths(ctx, vol, []string{gonePath})
+	if err != nil || !changed || pruned == nil {
+		t.Fatalf("PrunePaths = (%v, %v, %v)", pruned, changed, err)
+	}
+	if !pruned.Stale {
+		t.Fatalf("PrunePaths cleared Stale flag: %+v", pruned)
+	}
+	if peek := idx.Peek(vol); peek == nil || !peek.Stale {
+		t.Fatalf("Peek lost Stale after PrunePaths: %+v", peek)
+	}
+
+	// Once privileges/source return, Load clears Stale.
+	src.mu.Lock()
+	st.currentErr = nil
+	st.watermark = IndexWatermark{Identity: 4, Position: 20}
+	st.changes = &IndexChanges{Watermark: st.watermark}
+	src.mu.Unlock()
+	fresh, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Stale {
+		t.Fatalf("successful refresh did not clear Stale: %+v", fresh)
 	}
 }
 
@@ -1142,10 +1264,10 @@ func TestDiskIndexCachePruneOrphansKeepingRespectsDeltaMtimeAndActiveVolumes(t *
 	}
 	// Use short synthetic mounts so hex-encoded cache+coverage filenames never
 	// hit the 255-char NTFS component limit on long TEMP paths.
-	volA := VolumeFromDriveLetter('U')
-	volB := VolumeFromDriveLetter('V')
-	volC := VolumeFromDriveLetter('W')
-	volD := VolumeFromDriveLetter('X')
+	volA := shortTestVolume('U')
+	volB := shortTestVolume('V')
+	volC := shortTestVolume('W')
+	volD := shortTestVolume('X')
 
 	makeTree := func(v VolumeID, name string, size uint64) *SizeTree {
 		return SizeTreeFromSnapshot(v, []TreeSnapshotEntry{

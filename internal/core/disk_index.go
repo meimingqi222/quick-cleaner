@@ -285,11 +285,9 @@ func (m *DiskIndex) Load(ctx context.Context, volume VolumeID) (*ScanResult, err
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			if v.cached == nil {
-				v.cached, v.watermark, v.hasWatermark = previous, prevWM, prevHasWM
-			}
 			stale := *previous
 			stale.Stale = true
+			v.cached, v.watermark, v.hasWatermark = &stale, prevWM, prevHasWM
 			return &stale, nil
 		}
 		return nil, err

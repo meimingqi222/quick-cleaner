@@ -561,6 +561,10 @@ func TestWindowsDiskIndexEndToEndUSNFlow(t *testing.T) {
 	source.changesErr = windows.ERROR_ACCESS_DENIED
 	source.mu.Unlock()
 
+	prevPeek := reloadedOwner.Peek(vol)
+	if prevPeek == nil || prevPeek.Stale {
+		t.Fatalf("expected fresh warm Peek before ErrSourceUnavailable: %+v", prevPeek)
+	}
 	staleWarm, err := reloadedOwner.Load(ctx, vol)
 	if err != nil {
 		t.Fatalf("warm Load under ErrSourceUnavailable failed: %v", err)
@@ -568,8 +572,11 @@ func TestWindowsDiskIndexEndToEndUSNFlow(t *testing.T) {
 	if !staleWarm.Stale || !staleWarm.Tree.ntfs {
 		t.Fatalf("warm stale fallback wrong: Stale=%v ntfs=%v", staleWarm.Stale, staleWarm.Tree.ntfs)
 	}
-	if peek := reloadedOwner.Peek(vol); peek == nil || peek.Stale {
-		t.Fatalf("Peek snapshot mutated to stale: %+v", peek)
+	if prevPeek.Stale {
+		t.Fatalf("previous shared ScanResult was mutated in place: %+v", prevPeek)
+	}
+	if peek := reloadedOwner.Peek(vol); peek == nil || !peek.Stale || peek == prevPeek {
+		t.Fatalf("Peek did not publish a fresh Stale=true snapshot copy: %+v", peek)
 	}
 
 	// Cold owner with only disk cache under access denied also returns Stale: true.
