@@ -605,7 +605,10 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 		r.message("正在关闭勾选的应用，完成后开始清理…", "Closing selected apps before cleanup…")
 	}
 	closeApps := r.closeApps
-	r.start(true, p, func(context.Context) func() {
+	treeSnapshots := r.snapshotLoadedTrees()
+	owner := r.diskOwner
+	diskLoaded, diskVolume, space := r.disk.Loaded, r.disk.Volume, r.volumeSpace
+	r.start(true, p, func(ctx context.Context) func() {
 		var stillRunning []core.Text
 		if len(closing) > 0 {
 			stillRunning = closeApps(closing, p.Cancelled)
@@ -641,6 +644,17 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 			})
 		}
 		report.Merge(core.CleanTargets(ready, p))
+		var prunedTrees map[*core.SizeTree]*core.SizeTree
+		var volTotal, volFree uint64
+		volSpaceOK := false
+		if !p.Cancelled() && len(treeSnapshots) > 0 {
+			// Prune confirmed-gone cleaned paths off the UI thread (P128) inside
+			// the same worker so no second mutation job re-locks busy/quitBlocked.
+			prunedTrees = pruneSnapshotsForCleanedTargets(ctx, p.Cancelled, owner, ready, treeSnapshots)
+			if len(prunedTrees) > 0 && diskLoaded && diskVolume.Mount != "" {
+				volTotal, volFree, volSpaceOK = space(diskVolume)
+			}
+		}
 		return func() {
 			r.junk.Cleaning = false
 			// Cancellation leaves unattempted targets in the snapshot. Do not
@@ -677,7 +691,12 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 			}
 			r.applyJunkCleanResult(readyPaths, report)
 			r.junkSummary()
-			r.pruneCleanedIndexTargets(ready)
+			if len(prunedTrees) > 0 {
+				r.applyPrunedTreeMap(prunedTrees)
+			}
+			if volSpaceOK {
+				r.setVolumeSpace(diskVolume, volTotal, volFree)
+			}
 		}
 	})
 }

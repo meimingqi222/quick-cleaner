@@ -270,16 +270,16 @@ func TestApplyDiskPruneClonesSharedTreeRemembersAndKeepsStale(t *testing.T) {
 	}
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
-	if len(owner.remembered) != 1 || owner.remembered[0].Tree != r.tree || owner.remembered[0].TotalSize != 30 || owner.remembered[0].FileCount != 1 {
-		t.Fatalf("Remember not called with pruned clone: %+v", owner.remembered)
+	if len(owner.remembered) != 1 || owner.remembered[0].Tree != r.tree || owner.remembered[0].TotalSize != 30 || owner.remembered[0].FileCount != 1 || !owner.remembered[0].Stale {
+		t.Fatalf("Remember not called with pruned clone preserving Stale: %+v", owner.remembered)
 	}
 }
 
-// Smart Clean must prune confirmed-gone targets (both OpTree and OpContents
-// children) from Disk Lens and Search trees off the UI thread without mutating
-// the original shared snapshot.
-func TestPruneCleanedIndexTargetsClonesAndUpdatesSearchAndDiskTrees(t *testing.T) {
-	r, q := testRoot(t)
+// Smart Clean prunes confirmed-gone targets (both OpTree and bounded OpContents
+// children) on its cleanup worker without mutating shared snapshots or spawning
+// a second mutation job.
+func TestPruneSnapshotsForCleanedTargetsClonesRemembersAndBoundsProbes(t *testing.T) {
+	r, _ := testRoot(t)
 	dir := t.TempDir()
 	treeTarget := filepath.Join(dir, "build_out")
 	contentsDir := filepath.Join(dir, "cache")
@@ -307,21 +307,21 @@ func TestPruneCleanedIndexTargetsClonesAndUpdatesSearchAndDiskTrees(t *testing.T
 	r.disk.Loaded = true
 	r.tree = orig
 	r.searchTrees[vol.Mount] = orig
-	r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
 
-	r.pruneCleanedIndexTargets([]core.CleanTarget{
+	snapshots := r.snapshotLoadedTrees()
+	pruned := pruneSnapshotsForCleanedTargets(context.Background(), nil, owner, []core.CleanTarget{
 		{Path: treeTarget, Operation: core.Operation{Kind: core.OpTree}},
 		{Path: contentsDir, Operation: core.Operation{Kind: core.OpContents}},
 		{Path: "docker://build-cache", Operation: core.Operation{Kind: core.OpTree}},
-	})
-	// Stat runs off the UI thread; trees are untouched until the worker publishes.
-	if _, found := r.tree.FindNodeByPath(treeTarget); !found {
-		t.Fatal("cleaned targets were pruned synchronously on the UI thread")
+	}, snapshots)
+	// Worker prepared pruned clones without touching Root UI state yet.
+	if r.tree != orig {
+		t.Fatal("worker mutated Root tree before UI apply")
 	}
-	dispatchNext(t, q)
+	r.applyPrunedTreeMap(pruned)
 
 	if r.tree == orig {
-		t.Fatal("pruneCleanedIndexTargets mutated original tree in place")
+		t.Fatal("applyPrunedTreeMap mutated original tree in place")
 	}
 	if _, found := orig.FindNodeByPath(treeTarget); !found {
 		t.Fatal("original shared tree lost treeTarget")
@@ -340,7 +340,26 @@ func TestPruneCleanedIndexTargetsClonesAndUpdatesSearchAndDiskTrees(t *testing.T
 	}
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
-	if len(owner.remembered) != 1 || owner.remembered[0].Tree != r.tree || owner.remembered[0].TotalSize != 10 {
+	if len(owner.remembered) != 1 || owner.remembered[0].Tree != r.tree || owner.remembered[0].TotalSize != 10 || owner.remembered[0].Stale {
 		t.Fatalf("Remember mismatch after junk clean prune: %+v", owner.remembered)
+	}
+
+	// Verify OpContents direct-child probing honors maxCleanedContentChildStats.
+	prevLimit := maxCleanedContentChildStats
+	maxCleanedContentChildStats = 1
+	t.Cleanup(func() { maxCleanedContentChildStats = prevLimit })
+	gone2 := filepath.Join(contentsDir, "extra1.cache")
+	gone3 := filepath.Join(contentsDir, "extra2.cache")
+	boundedTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: contentsDir, IsDir: true},
+		{Path: gone2, Size: 5},
+		{Path: gone3, Size: 6},
+	})
+	gone := collectGoneCleanedPaths(context.Background(), nil, []core.CleanTarget{
+		{Path: contentsDir, Operation: core.Operation{Kind: core.OpContents}},
+	}, []loadedTreeSnapshot{{orig: boundedTree}})
+	if len(gone) != 1 {
+		t.Fatalf("OpContents child probe ignored bound: got %d gone paths, want 1", len(gone))
 	}
 }
