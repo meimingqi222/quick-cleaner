@@ -199,6 +199,10 @@ func IsDevelopmentInstallationPath(path string) bool {
 // for callers, or a scan-local cache: one discovery walk otherwise stats the
 // same ancestor files once per candidate.
 func developmentInstallationPath(path string, stat func(string) (os.FileInfo, error)) bool {
+	return developmentInstallationLexical(path) || developmentInstallationAncestors(path, stat)
+}
+
+func developmentInstallationLexical(path string) bool {
 	n := strings.ReplaceAll(Norm(path), `\`, "/") + "/"
 	for _, part := range strings.Split(n, "/") {
 		if strings.HasSuffix(part, ".app") || part == "appdata" {
@@ -214,6 +218,12 @@ func developmentInstallationPath(path string, stat func(string) (os.FileInfo, er
 		if strings.EqualFold(filepath.Base(a), "node_modules") {
 			return true
 		}
+	}
+	return false
+}
+
+func developmentInstallationAncestors(path string, stat func(string) (os.FileInfo, error)) bool {
+	for a := filepath.Dir(path); a != path; path, a = a, filepath.Dir(a) {
 		for _, m := range []string{"conda-meta", "pipx_metadata.json", "pyvenv.cfg"} {
 			info, err := stat(filepath.Join(a, m))
 			if err == nil && ((m == "conda-meta" && info.IsDir()) || (m != "conda-meta" && info.Mode().IsRegular())) {

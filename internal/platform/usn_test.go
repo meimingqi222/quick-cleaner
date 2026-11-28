@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -227,9 +228,8 @@ func TestUSNReduceCreateModifyDeleteRenameAndNoise(t *testing.T) {
 		100: `C:\Users\Alice`,
 		200: `C:\Users\Alice\Docs`,
 	}
-	resolve := func(frn uint64) (string, bool) {
-		p, ok := live[frn]
-		return p, ok
+	resolve := func(frn uint64) (string, error) {
+		return live[frn], nil
 	}
 
 	records := []USNRecord{
@@ -289,8 +289,8 @@ func TestUSNReduceCreateModifyDeleteRenameAndNoise(t *testing.T) {
 func TestUSNReduceDeletedSubtreeResolvedViaLocalFRNChain(t *testing.T) {
 	info := USNJournalInfo{JournalID: 99, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 500}
 	// None of the deleted directories resolve via OpenFileById anymore; only root FRN 5 (with sequence number) anchors the chain.
-	resolve := func(frn uint64) (string, bool) {
-		return "", false
+	resolve := func(frn uint64) (string, error) {
+		return "", errors.New("file no longer exists")
 	}
 
 	rootFRN := uint64(0x0005000000000005)
@@ -317,13 +317,13 @@ func TestUSNReduceDeletedSubtreeResolvedViaLocalFRNChain(t *testing.T) {
 
 func TestUSNReduceUnresolvedFRNAndCycleFailClosed(t *testing.T) {
 	info := USNJournalInfo{JournalID: 7, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 100}
-	failResolve := func(uint64) (string, bool) { return "", false }
+	failResolve := func(uint64) (string, error) { return "", nil }
 
 	// Missing parent FRN -> UnresolvedFRN.
 	got := ReduceUSNRecords(`C:\`, "", 7, 0, info, []USNRecord{
 		{USN: 10, FileRef: 500, ParentFileRef: 9999, Reason: USNReasonFileCreate, Name: "orphan.txt"},
 	}, failResolve)
-	if !got.RequiresFullScan || got.FullScanReason != "UnresolvedFRN" {
+	if !got.RequiresFullScan || !strings.HasSuffix(got.FullScanReason, "missing parent lineage") {
 		t.Fatalf("missing parent should fail closed: %+v", got)
 	}
 
@@ -332,18 +332,33 @@ func TestUSNReduceUnresolvedFRNAndCycleFailClosed(t *testing.T) {
 		{USN: 10, FileRef: 10, ParentFileRef: 20, Reason: USNReasonFileDelete, FileAttributes: usnFileAttrDirectory, Name: "a"},
 		{USN: 11, FileRef: 20, ParentFileRef: 10, Reason: USNReasonFileDelete, FileAttributes: usnFileAttrDirectory, Name: "b"},
 	}, failResolve)
-	if !got.RequiresFullScan || got.FullScanReason != "UnresolvedFRN" {
+	if !got.RequiresFullScan || !strings.HasSuffix(got.FullScanReason, "parent lineage cycle") {
 		t.Fatalf("FRN cycle should fail closed: %+v", got)
 	}
 
 	// Resolver returning a path outside mount -> fail closed.
 	got = ReduceUSNRecords(`C:\`, "", 7, 0, info, []USNRecord{
 		{USN: 10, FileRef: 500, ParentFileRef: 50, Reason: USNReasonFileCreate, Name: "x.txt"},
-	}, func(frn uint64) (string, bool) {
-		return `D:\OtherVolume`, true
+	}, func(frn uint64) (string, error) {
+		return `D:\OtherVolume`, nil
 	})
-	if !got.RequiresFullScan || got.FullScanReason != "UnresolvedFRN" {
+	if !got.RequiresFullScan || !strings.HasSuffix(got.FullScanReason, "path outside volume") {
 		t.Fatalf("out-of-mount path should fail closed: %+v", got)
+	}
+}
+
+func TestUSNReduceReportsFirstUnresolvedRecord(t *testing.T) {
+	info := USNJournalInfo{JournalID: 7, NextUSN: 100}
+	records := []USNRecord{
+		{USN: 10, FileRef: 500, ParentFileRef: 9999, Reason: USNReasonFileCreate, Name: "private.txt"},
+		{USN: 20, FileRef: 501, ParentFileRef: 9998, Reason: USNReasonFileDelete, Name: "later.txt"},
+	}
+	got := ReduceUSNRecords(`C:\`, "", 7, 0, info, records, func(uint64) (string, error) {
+		return "", errors.New("OpenFileById: access denied")
+	})
+	const want = "UnresolvedFRN usn=10 frn=0x1f4 parent=0x270f flags=0x100: missing parent lineage at frn=0x270f: OpenFileById: access denied"
+	if !got.RequiresFullScan || got.FullScanReason != want {
+		t.Fatalf("expected diagnostic for first unresolved record, got %q", got.FullScanReason)
 	}
 }
 
@@ -355,9 +370,8 @@ func TestUSNReduceFiltersCacheDirAndNTFSMetadata(t *testing.T) {
 		101: `C:\Users\Me\AppData\Local\QuickCleaner\Cache-Neighbor`,
 		102: `C:\$Recycle.Bin`,
 	}
-	resolve := func(frn uint64) (string, bool) {
-		p, ok := live[frn]
-		return p, ok
+	resolve := func(frn uint64) (string, error) {
+		return live[frn], nil
 	}
 
 	records := []USNRecord{
@@ -449,12 +463,90 @@ func TestUSNReadLoopDeliveredWatermarkAndBounds(t *testing.T) {
 		t.Fatalf("deleted entry = (%+v, %v), want JournalWrapped", got, err)
 	}
 
-	// 7. Exceeding record cap returns TooManyUSNRecords.
+	// 7. Exceeding distinct record cap returns TooManyUSNRecords.
+	rec2 := buildUSNV2Record(121, 11, MFTRootRecord, USNReasonFileCreate, 0, "b.txt")
 	got, err = readUSNLoop(context.Background(), info, 100, 1, func(int64) ([]byte, error) {
-		return wrapUSNBuffer(300, rec1, rec1), nil
+		return wrapUSNBuffer(300, rec1, rec2), nil
 	})
 	if err != nil || got.fullScanReason != "TooManyUSNRecords" || got.rawCount != 2 {
 		t.Fatalf("record cap = (%+v, %v), want TooManyUSNRecords", got, err)
+	}
+}
+
+func TestUSNReadLoopCoalescesRepeatedFileWrites(t *testing.T) {
+	info := USNJournalInfo{JournalID: 77, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 500}
+	rootFRN := uint64(0x0005000000000005)
+	var repeated [][]byte
+	for i := 0; i < 40; i++ {
+		reason := USNReasonDataOverwrite
+		if i == 0 {
+			reason = USNReasonFileCreate
+		} else if i == 39 {
+			reason = USNReasonDataExtend | USNReasonClose
+		}
+		repeated = append(repeated, buildUSNV2Record(int64(110+i), 500, rootFRN, reason, 0x20, "build.obj"))
+	}
+	// Root NTFS metadata should also be skipped without consuming maxRecords.
+	repeated = append(repeated, buildUSNV2Record(200, 2, rootFRN, USNReasonDataExtend, 0x20, "$LogFile"))
+
+	got, err := readUSNLoop(context.Background(), info, 100, 2, func(int64) ([]byte, error) {
+		return wrapUSNBuffer(500, repeated...), nil
+	})
+	if err != nil || got.fullScanReason != "" || got.incomplete {
+		t.Fatalf("coalesced repeated writes unexpectedly failed: %+v err=%v", got, err)
+	}
+	if len(got.records) != 1 {
+		t.Fatalf("retained records = %d, want 1 coalesced record: %+v", len(got.records), got.records)
+	}
+	wantReasons := USNReasonFileCreate | USNReasonDataOverwrite | USNReasonDataExtend | USNReasonClose
+	if got.records[0].Reason != wantReasons {
+		t.Fatalf("coalesced Reason = %#x, want %#x", got.records[0].Reason, wantReasons)
+	}
+}
+
+func TestUSNReduceHandlesEphemeralDeletedAndExtendMetadata(t *testing.T) {
+	info := USNJournalInfo{JournalID: 78, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 500}
+	live := map[uint64]string{
+		200: `C:\LiveParent`,
+	}
+	resolve := func(frn uint64) (string, error) {
+		return live[frn], nil
+	}
+
+	// Replay can ignore transient files and known metadata, and use the new
+	// directory event to resolve children when the live lookup fails.
+	records := []USNRecord{
+		{USN: 10, FileRef: 900, ParentFileRef: 8888, Reason: USNReasonFileCreate | USNReasonFileDelete | USNReasonClose, Name: "temp.obj"},
+		{USN: 11, FileRef: 901, ParentFileRef: 8889, Reason: USNReasonDataExtend, Name: "$TxfLogContainer00000000000000000001"},
+		{USN: 12, FileRef: 902, ParentFileRef: 8890, Reason: USNReasonFileDelete, Name: "$Deleted"},
+		{USN: 21, FileRef: 300, ParentFileRef: 200, Reason: USNReasonRenameNewName, FileAttributes: usnFileAttrDirectory, Name: "Moved"},
+		{USN: 22, FileRef: 301, ParentFileRef: 300, Reason: USNReasonFileCreate, Name: "ok.txt"},
+	}
+	// Resolve only live parent 200 (not 300, forcing local lineage fallback).
+	got := ReduceUSNRecords(`C:\`, "", 78, 0, info, records, resolve)
+	if got.RequiresFullScan {
+		t.Fatalf("unexpected full scan: %+v", got)
+	}
+	if !reflect.DeepEqual(got.Paths, []string{`C:\LiveParent\Moved\ok.txt`}) {
+		t.Fatalf("Paths = %v, want [C:\\LiveParent\\Moved\\ok.txt]", got.Paths)
+	}
+
+	// 2. Non-ephemeral file (no FileCreate in batch) with missing parent MUST
+	// still fail closed with UnresolvedFRN so existing tree entries never drift.
+	failGot := ReduceUSNRecords(`C:\`, "", 78, 0, info, []USNRecord{
+		{USN: 30, FileRef: 950, ParentFileRef: 9999, Reason: USNReasonFileDelete | USNReasonClose, Name: "preexisting.dat"},
+	}, resolve)
+	if !failGot.RequiresFullScan || !strings.HasPrefix(failGot.FullScanReason, "UnresolvedFRN") {
+		t.Fatalf("preexisting delete with missing parent must fail closed: %+v", failGot)
+	}
+
+	// The old path may still be present in the index even if the new path resolves.
+	got = ReduceUSNRecords(`C:\`, "", 78, 0, info, []USNRecord{
+		{USN: 20, FileRef: 300, ParentFileRef: 7777, Reason: USNReasonRenameOldName, FileAttributes: usnFileAttrDirectory, Name: "Moved"},
+		{USN: 21, FileRef: 300, ParentFileRef: 200, Reason: USNReasonRenameNewName, FileAttributes: usnFileAttrDirectory, Name: "Moved"},
+	}, resolve)
+	if !got.RequiresFullScan || !strings.Contains(got.FullScanReason, "usn=20") {
+		t.Fatalf("unresolved old rename path must fail closed: %+v", got)
 	}
 }
 
@@ -508,7 +600,7 @@ func TestUSNReadLoopFiltersNoiseFilesPreservesDirLineageAndWatermark(t *testing.
 	}
 
 	// Verify directory lineage survived filtering so ReduceUSNRecords resolves deleted leaf without OpenFileById.
-	reduced := ReduceUSNRecords(`C:\`, "", 55, 100, info, got.records, func(uint64) (string, bool) { return "", false })
+	reduced := ReduceUSNRecords(`C:\`, "", 55, 100, info, got.records, nil)
 	if reduced.RequiresFullScan {
 		t.Fatalf("unexpected full scan after noise filtering: %+v", reduced)
 	}
@@ -548,9 +640,8 @@ func TestUSNReduceCaseOnlyRenameSecurityAndHardLink(t *testing.T) {
 	live := map[uint64]string{
 		100: `C:\Work`,
 	}
-	resolve := func(frn uint64) (string, bool) {
-		p, ok := live[frn]
-		return p, ok
+	resolve := func(frn uint64) (string, error) {
+		return live[frn], nil
 	}
 
 	// P2-1: Case-only rename Foo.txt -> foo.txt must keep the new casing ("foo.txt")

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -296,25 +295,6 @@ func confinedRulePath(root, target string, fileOnly bool, lstat func(string) (os
 		}
 	}
 	return false, nil
-}
-func ruleEvidenceLink(md os.FileInfo) bool {
-	if md.Mode()&os.ModeSymlink != 0 {
-		return true
-	}
-	// Windows junctions and non-symlink reparse points are redirects too.
-	if runtime.GOOS == "windows" {
-		v := reflect.ValueOf(md.Sys())
-		if v.Kind() == reflect.Pointer && !v.IsNil() {
-			v = v.Elem()
-		}
-		if v.Kind() == reflect.Struct {
-			a := v.FieldByName("FileAttributes")
-			if a.IsValid() && a.CanUint() {
-				return a.Uint()&0x400 != 0
-			}
-		}
-	}
-	return false
 }
 func readRuleEvidence(path string) ([]byte, error) {
 	f, e := os.Open(path)

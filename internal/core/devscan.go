@@ -54,12 +54,19 @@ func buildCandidateAllowedWith(path string, marker BuildMarker, stat func(string
 	if stat == nil {
 		stat = os.Stat
 	}
-	if IsProtectedResidualPath(path) || developmentInstallationPath(path, stat) {
+	if IsProtectedResidualPath(path) || developmentInstallationLexical(path) {
 		return false
 	}
 	parent := filepath.Dir(path)
 	switch marker.Dir {
 	case "node_modules", ".next", ".nuxt", ".svelte-kit", ".angular", "dist":
+		if marker.Dir == "dist" {
+			// Check src/ before opening and parsing package.json.
+			md, err := stat(filepath.Join(parent, "src"))
+			if err != nil || !md.IsDir() {
+				return false
+			}
+		}
 		file, err := os.Open(filepath.Join(parent, "package.json"))
 		if err != nil {
 			return false
@@ -84,16 +91,17 @@ func buildCandidateAllowedWith(path string, marker BuildMarker, stat func(string
 			if rawBuild, ok := manifest.Scripts["build"]; !ok || json.Unmarshal(rawBuild, &build) != nil {
 				return false
 			}
-			md, err := stat(filepath.Join(parent, "src"))
-			return err == nil && md.IsDir() && strings.TrimSpace(build) != ""
+			if strings.TrimSpace(build) == "" {
+				return false
+			}
 		}
-		return true
 	case ".venv", "venv":
 		md, err := stat(filepath.Join(path, "pyvenv.cfg"))
-		return err == nil && md.Mode().IsRegular()
-	default:
-		return true
+		if err != nil || !md.Mode().IsRegular() {
+			return false
+		}
 	}
+	return !developmentInstallationAncestors(path, stat)
 }
 
 // treeNamesCacheDirTag is the indexed channel's name check. Rust opens
@@ -444,11 +452,14 @@ func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tre
 				walk(child, depth+1)
 				continue
 			}
-			// Skip empty directories before building paths or queueing disk I/O.
+			// Skip empty or lexically excluded directories before queueing disk I/O.
 			if !tree.Valid(child) || tree.SizeOf(child) == 0 {
 				continue
 			}
 			path := tree.PathOfWith(child, pathCache)
+			if IsProtectedResidualPath(path) || developmentInstallationLexical(path) {
+				continue
+			}
 			norm := Norm(path)
 			if seenPaths[norm] {
 				continue
@@ -750,15 +761,24 @@ func dirActionIfNoMarker(name string, child uint32) indexedDirAction {
 }
 
 func skippedBuildDirBytes(name []byte) bool {
+	if len(name) > 4 && asciiEqFoldBytes(name[len(name)-4:], ".app") {
+		return true
+	}
 	switch len(name) {
 	case 3:
 		return asciiEqFoldBytes(name, ".hg")
 	case 4:
-		return asciiEqFoldBytes(name, ".git") || asciiEqFoldBytes(name, ".svn")
+		return asciiEqFoldBytes(name, ".git") || asciiEqFoldBytes(name, ".svn") || asciiEqFoldBytes(name, ".nvm") || asciiEqFoldBytes(name, ".fnm")
+	case 6:
+		return asciiEqFoldBytes(name, ".volta")
 	case 7:
 		return asciiEqFoldBytes(name, "appdata") || asciiEqFoldBytes(name, "windows")
+	case 9:
+		return asciiEqFoldBytes(name, "anaconda3")
+	case 10:
+		return asciiEqFoldBytes(name, "miniconda3") || asciiEqFoldBytes(name, "miniforge3")
 	case 11:
-		return asciiEqFoldBytes(name, "programdata")
+		return asciiEqFoldBytes(name, "programdata") || asciiEqFoldBytes(name, ".npm-global")
 	case 12:
 		return asciiEqFoldBytes(name, "$recycle.bin") || asciiEqFoldBytes(name, "onedrivetemp")
 	case 13:
@@ -819,15 +839,24 @@ func ntfsMetaDirBytes(_ uint32, name []byte) bool {
 }
 
 func skippedBuildDir(name string) bool {
+	if len(name) > 4 && asciiEqFold(name[len(name)-4:], ".app") {
+		return true
+	}
 	switch len(name) {
 	case 3:
 		return asciiEqFold(name, ".hg")
 	case 4:
-		return asciiEqFold(name, ".git") || asciiEqFold(name, ".svn")
+		return asciiEqFold(name, ".git") || asciiEqFold(name, ".svn") || asciiEqFold(name, ".nvm") || asciiEqFold(name, ".fnm")
+	case 6:
+		return asciiEqFold(name, ".volta")
 	case 7:
 		return asciiEqFold(name, "appdata") || asciiEqFold(name, "windows")
+	case 9:
+		return asciiEqFold(name, "anaconda3")
+	case 10:
+		return asciiEqFold(name, "miniconda3") || asciiEqFold(name, "miniforge3")
 	case 11:
-		return asciiEqFold(name, "programdata")
+		return asciiEqFold(name, "programdata") || asciiEqFold(name, ".npm-global")
 	case 12:
 		return asciiEqFold(name, "$recycle.bin") || asciiEqFold(name, "onedrivetemp")
 	case 13:

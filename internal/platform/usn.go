@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -23,6 +24,10 @@ var (
 
 	errUSNHandleEOF           = errors.New("usn handle eof")
 	errUSNJournalEntryDeleted = errors.New("usn journal entry deleted")
+	errUSNMissingParent       = errors.New("missing parent lineage")
+	errUSNParentCycle         = errors.New("parent lineage cycle")
+	errUSNParentDepth         = errors.New("parent lineage depth exceeded")
+	errUSNOutsideVolume       = errors.New("path outside volume")
 )
 
 // Win32 USN reason bitmask constants (winioctl.h).
@@ -209,6 +214,10 @@ func parseUSNRecordsFiltered(buf []byte, skipNoiseFiles bool) (int64, int, []USN
 		if !ok {
 			return 0, 0, nil, ErrUSNMalformed
 		}
+		if skipNoiseFiles && isUSNRootFRN(rec.ParentFileRef) && isUSNRootMetadataName(name) {
+			p = p[recLen:]
+			continue
+		}
 		rec.Name = name
 		records = append(records, rec)
 		p = p[recLen:]
@@ -224,11 +233,18 @@ type usnReadLoopResult struct {
 	rawCount       int
 }
 
+type usnDedupKey struct {
+	fileRef       uint64
+	parentFileRef uint64
+	name          string
+}
+
 // readUSNLoop advances strictly by delivered USN progress, failing closed on
 // truncated (<8 byte) replies and marking Incomplete instead of jumping past
 // unread [deliveredUSN, info.NextUSN) history when the stream stops early.
-// Pure noise file records do not consume the maxRecords budget, while directory
-// records are always retained so FRN parent chains remain resolvable.
+// Pure noise file records and root NTFS metadata do not consume maxRecords, and
+// repeated writes to the same (FileRef, ParentFileRef, Name) coalesce in place
+// while preserving the union of Reason flags and latest USN sequence.
 func readUSNLoop(
 	ctx context.Context,
 	info USNJournalInfo,
@@ -239,6 +255,7 @@ func readUSNLoop(
 	curUSN := sinceUSN
 	targetUSN := info.NextUSN
 	var allRecords []USNRecord
+	seen := make(map[usnDedupKey]int)
 	totalRaw := 0
 
 	for curUSN < targetUSN {
@@ -267,14 +284,41 @@ func readUSNLoop(
 			return usnReadLoopResult{}, err
 		}
 		totalRaw += batchRaw
-		if len(allRecords)+len(batch) > maxRecords {
-			return usnReadLoopResult{
-				deliveredUSN:   curUSN,
-				fullScanReason: "TooManyUSNRecords",
-				rawCount:       totalRaw,
-			}, nil
+		for _, rec := range batch {
+			if rec.FileRef != 0 {
+				key := usnDedupKey{
+					fileRef:       rec.FileRef,
+					parentFileRef: rec.ParentFileRef,
+					name:          rec.Name,
+				}
+				if pos, ok := seen[key]; ok {
+					allRecords[pos].Reason |= rec.Reason
+					allRecords[pos].FileAttributes |= rec.FileAttributes
+					if rec.USN > allRecords[pos].USN {
+						allRecords[pos].USN = rec.USN
+					}
+					continue
+				}
+				if len(allRecords)+1 > maxRecords {
+					return usnReadLoopResult{
+						deliveredUSN:   curUSN,
+						fullScanReason: "TooManyUSNRecords",
+						rawCount:       totalRaw,
+					}, nil
+				}
+				seen[key] = len(allRecords)
+				allRecords = append(allRecords, rec)
+				continue
+			}
+			if len(allRecords)+1 > maxRecords {
+				return usnReadLoopResult{
+					deliveredUSN:   curUSN,
+					fullScanReason: "TooManyUSNRecords",
+					rawCount:       totalRaw,
+				}, nil
+			}
+			allRecords = append(allRecords, rec)
 		}
-		allRecords = append(allRecords, batch...)
 		progressed := nextUSN > curUSN
 		if progressed {
 			curUSN = nextUSN
@@ -337,7 +381,7 @@ func ReduceUSNRecords(
 	sinceUSN int64,
 	info USNJournalInfo,
 	records []USNRecord,
-	resolvePath func(frn uint64) (string, bool),
+	resolvePath func(frn uint64) (string, error),
 ) *USNChanges {
 	res := &USNChanges{
 		JournalID:     info.JournalID,
@@ -360,79 +404,114 @@ func ReduceUSNRecords(
 		normCache = usnNormalizePath(cacheDir)
 	}
 
-	// Build a local FRN map preferring the earliest observed parent+name so
-	// deleted or renamed subtrees can walk upward even after the parent is gone.
+	// Build local FRN lineage maps (earliest + latest observed parent+name) and
+	// aggregate per-FileRef reasons so deleted/renamed subtrees resolve and
+	// ephemeral create+delete ghosts never trigger false UnresolvedFRN fallbacks.
 	localNodes := make(map[uint64]usnLocalNode, len(records))
+	latestNodes := make(map[uint64]usnLocalNode)
+	refReasons := make(map[uint64]uint32, len(records))
 	for _, rec := range records {
+		if rec.FileRef != 0 {
+			refReasons[rec.FileRef] |= rec.Reason
+		}
 		if rec.FileRef == 0 || !usnValidName(rec.Name) {
 			continue
 		}
+		node := usnLocalNode{
+			parentFileRef: rec.ParentFileRef,
+			name:          rec.Name,
+			isDir:         rec.FileAttributes&usnFileAttrDirectory != 0,
+		}
 		if existing, exists := localNodes[rec.FileRef]; !exists || existing.name == "" {
-			localNodes[rec.FileRef] = usnLocalNode{
-				parentFileRef: rec.ParentFileRef,
-				name:          rec.Name,
-				isDir:         rec.FileAttributes&usnFileAttrDirectory != 0,
-			}
+			localNodes[rec.FileRef] = node
+		} else if existing.parentFileRef != node.parentFileRef || existing.name != node.name {
+			latestNodes[rec.FileRef] = node
 		}
 	}
 
-	parentCache := make(map[uint64]struct {
+	type parentResult struct {
 		path string
-		ok   bool
-	})
-	resolveParent := func(frn uint64) (string, bool) {
-		if cached, ok := parentCache[frn]; ok {
-			return cached.path, cached.ok
-		}
+		err  error
+	}
+	parentCache := make(map[uint64]parentResult)
+	walkParentChain := func(frn uint64, preferLatest bool) (string, error) {
 		var segments []string
 		visited := make(map[uint64]struct{})
 		cur := frn
 		var base string
-		resolved := false
+		parentErr := errUSNParentDepth
 		for depth := 0; depth <= usnMaxParentDepth; depth++ {
 			if isUSNRootFRN(cur) {
 				base = normMount
-				resolved = true
+				parentErr = nil
 				break
 			}
 			if _, seen := visited[cur]; seen {
+				parentErr = errUSNParentCycle
 				break
 			}
 			visited[cur] = struct{}{}
+			var lookupErr error
 			if resolvePath != nil {
-				if p, ok := resolvePath(cur); ok && p != "" {
+				p, err := resolvePath(cur)
+				lookupErr = err
+				if err == nil && p != "" {
 					p = usnNormalizePath(p)
-					if usnPathWithin(p, normMount) {
-						base = p
-						resolved = true
+					if !usnPathWithin(p, normMount) {
+						parentErr = errUSNOutsideVolume
 						break
 					}
+					base = p
+					parentErr = nil
 					break
 				}
 			}
-			node, ok := localNodes[cur]
-			if !ok || !usnValidName(node.name) {
+			var node usnLocalNode
+			var ok bool
+			if preferLatest {
+				node, ok = latestNodes[cur]
+			}
+			if !ok {
+				node, ok = localNodes[cur]
+			}
+			if !ok {
+				parentErr = errUSNMissingParent
+				if lookupErr != nil {
+					parentErr = fmt.Errorf("%s at frn=%#x: %w", errUSNMissingParent, cur, lookupErr)
+				}
 				break
 			}
 			segments = append(segments, node.name)
 			cur = node.parentFileRef
 		}
-		if !resolved {
-			parentCache[frn] = struct {
-				path string
-				ok   bool
-			}{"", false}
-			return "", false
+		if parentErr != nil {
+			return "", parentErr
 		}
 		full := base
 		for i := len(segments) - 1; i >= 0; i-- {
 			full = usnJoinPath(full, segments[i])
 		}
-		parentCache[frn] = struct {
-			path string
-			ok   bool
-		}{full, true}
-		return full, true
+		return full, nil
+	}
+	resolveParent := func(frn uint64) (string, error) {
+		if cached, ok := parentCache[frn]; ok {
+			return cached.path, cached.err
+		}
+		full, err := walkParentChain(frn, false)
+		if err != nil && len(latestNodes) > 0 {
+			if alt, altErr := walkParentChain(frn, true); altErr == nil {
+				full, err = alt, nil
+			}
+		}
+		parentCache[frn] = parentResult{path: full, err: err}
+		return full, err
+	}
+
+	recordFallback := func(rec USNRecord, detail string) *USNChanges {
+		res.RequiresFullScan = true
+		res.FullScanReason = fmt.Sprintf("UnresolvedFRN usn=%d frn=%#x parent=%#x flags=%#x: %s",
+			rec.USN, rec.FileRef, rec.ParentFileRef, rec.Reason, detail)
+		return res
 	}
 
 	type usnPathCandidate struct {
@@ -478,24 +557,29 @@ func ReduceUSNRecords(
 			continue
 		}
 		if !usnValidName(rec.Name) {
-			res.RequiresFullScan = true
-			res.FullScanReason = "UnresolvedFRN"
-			return res
+			return recordFallback(rec, "invalid entry name")
 		}
-		parentPath, ok := resolveParent(rec.ParentFileRef)
-		if !ok {
+		parentPath, err := resolveParent(rec.ParentFileRef)
+		if err != nil {
 			if isUSNExtendMetadataName(rec.Name) {
 				continue
 			}
-			res.RequiresFullScan = true
-			res.FullScanReason = "UnresolvedFRN"
-			return res
+			// A node both created and deleted within this single batch without
+			// moving from an earlier location or altering hard links never
+			// existed in the prior snapshot and no longer exists on disk.
+			if rec.FileRef != 0 {
+				allReasons := refReasons[rec.FileRef]
+				if allReasons&USNReasonFileCreate != 0 &&
+					allReasons&USNReasonFileDelete != 0 &&
+					allReasons&(USNReasonRenameOldName|USNReasonHardLinkChange) == 0 {
+					continue
+				}
+			}
+			return recordFallback(rec, err.Error())
 		}
 		fullPath := usnJoinPath(parentPath, rec.Name)
 		if !usnPathWithin(fullPath, normMount) {
-			res.RequiresFullScan = true
-			res.FullScanReason = "UnresolvedFRN"
-			return res
+			return recordFallback(rec, errUSNOutsideVolume.Error())
 		}
 		if isUSNMetadataPath(fullPath, normMount) {
 			continue
@@ -638,8 +722,12 @@ func isUSNRootMetadataName(name string) bool {
 }
 
 func isUSNExtendMetadataName(name string) bool {
-	switch strings.ToLower(name) {
-	case "$usnjrnl", "$objid", "$quota", "$reparse", "$rmmetadata", "$txf", "$txflog", "$tops":
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "$txflog") {
+		return true
+	}
+	switch lower {
+	case "$usnjrnl", "$objid", "$quota", "$reparse", "$rmmetadata", "$txf", "$tops", "$deleted":
 		return true
 	default:
 		return false
