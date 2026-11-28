@@ -2,7 +2,7 @@
   "name": "quick-cleaner",
   "slug": "quick-cleaner",
   "identifier": "com.quickcleaner.app",
-  "version": "0.0.25",
+  "version": "0.0.26",
   "copyright": "Copyright © 2026 QuickCleaner",
   "icon": "assets/icon-512.png",
   "main": "./cmd/quick-cleaner",
