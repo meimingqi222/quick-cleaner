@@ -330,3 +330,54 @@ func TestDiskPagePromptAndResolvedSelection(t *testing.T) {
 		t.Fatal("selected header must request clear, not select")
 	}
 }
+
+func TestDiskPageStaleBannerLocalization(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		lang    Language
+		partial bool
+		stale   bool
+		want    string
+		absent  string
+	}{
+		{
+			name:   "english-fresh",
+			lang:   English,
+			stale:  false,
+			absent: "Showing cached snapshot (may be outdated) · Administrator privileges required to refresh",
+		},
+		{
+			name:  "english-stale",
+			lang:  English,
+			stale: true,
+			want:  "Showing cached snapshot (may be outdated) · Administrator privileges required to refresh",
+		},
+		{
+			name:    "english-partial-and-stale",
+			lang:    English,
+			partial: true,
+			stale:   true,
+			want:    "Partial index · Showing cached snapshot (may be outdated) · Administrator privileges required to refresh",
+		},
+		{
+			name:  "chinese-stale",
+			lang:  Chinese,
+			stale: true,
+			want:  "当前显示缓存快照（可能已过期）· 需要管理员权限才能刷新索引",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := diskPageFixture()
+			s.Language = tc.lang
+			s.Partial = tc.partial
+			s.Stale = tc.stale
+			tt := diskPageTester(&s, DiskPageActions{})
+			if tc.want != "" && !tt.HasText(tc.want) {
+				t.Fatalf("missing stale banner %q: %v", tc.want, tt.Texts())
+			}
+			if tc.absent != "" && tt.HasText(tc.absent) {
+				t.Fatalf("unexpected stale banner %q: %v", tc.absent, tt.Texts())
+			}
+		})
+	}
+}

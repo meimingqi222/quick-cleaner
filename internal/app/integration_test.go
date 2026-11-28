@@ -47,6 +47,7 @@ func TestUnelevatedSearchWithoutAnIndexAsksForAdmin(t *testing.T) {
 		t.Skip()
 	}
 	r, q := testRoot(t)
+	r.diskOwner = nil
 	r.disk.Volumes = []view.DiskPageVolume{{ID: core.VolumeFromMountPoint(`C:\`)}}
 	r.scanSearch(false)
 	select {
@@ -75,14 +76,6 @@ func TestSearchIndexesMissingVolumesWithoutChangingDiskNavigation(t *testing.T) 
 	diskTree := r.tree
 	r.search.Query = "needle"
 	r.scanSearch(false)
-	if runtime.GOOS == "windows" && !platform.IsElevated() {
-		// $MFT stays unread. The index that already exists is still searched.
-		dispatchNext(t, q)
-		if len(owner.calls) != 0 || !r.search.Ready || r.tree != diskTree || len(r.search.Results) == 0 {
-			t.Fatalf("unelevated search: calls=%v ready=%v hits=%d", owner.calls, r.search.Ready, len(r.search.Results))
-		}
-		return
-	}
 	dispatchNext(t, q)
 	dispatchNext(t, q)
 	if len(owner.calls) != 1 || len(r.search.Results) != 2 || !r.search.Ready || r.tree != diskTree {

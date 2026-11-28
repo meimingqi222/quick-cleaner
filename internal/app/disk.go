@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,21 +73,10 @@ func (r *Root) scanDisk() {
 		started := time.Now()
 		var result *core.ScanResult
 		var err error
-		// Windows: a tree scanned this session (junk prescan, search, an
-		// earlier lens visit) is reused while fresh instead of re-parsing
-		// $MFT. Older trees are stale enough that rows would lie.
-		if owner == nil && time.Since(r.searchTreesAt[v.Mount]) < diskIndexReuseTTL {
-			if cached := r.searchTrees[v.Mount]; cached != nil {
-				log.Printf("磁盘透镜复用会话内索引 %s（%.0fs 前解析）", v.Mount, time.Since(r.searchTreesAt[v.Mount]).Seconds())
-				result = &core.ScanResult{Volume: v, Tree: cached, TotalSize: cached.SizeOf(cached.Root()), FileCount: cached.CountUsedFiles()}
-			}
-		}
-		if result == nil {
-			if owner != nil {
-				result, err = owner.Load(ctx, v)
-			} else {
-				result, err = scanNativeVolume(ctx, v)
-			}
+		if owner != nil {
+			result, err = owner.Load(ctx, v)
+		} else {
+			result, err = scanNativeVolume(ctx, v)
 		}
 		if err == nil {
 			err = ctx.Err()
@@ -98,6 +86,12 @@ func (r *Root) scanDisk() {
 			r.disk.Scanning = false
 			r.search.Indexing = false
 			if err != nil {
+				if errors.Is(err, core.ErrSourceUnavailable) {
+					zh, en := diskSourceUnavailableCopy()
+					r.disk.Error = r.tr(zh, en)
+					r.message(fmt.Sprintf("磁盘分析失败：%s", zh), fmt.Sprintf("Disk analysis failed: %s", en))
+					return
+				}
 				r.disk.Error = err.Error()
 				r.message(fmt.Sprintf("磁盘分析失败：%s", err.Error()), fmt.Sprintf("Disk analysis failed: %s", err.Error()))
 				return
@@ -107,9 +101,11 @@ func (r *Root) scanDisk() {
 				return
 			}
 			r.tree = result.Tree
+			r.treeStale = result.Stale
 			r.searchTrees[v.Mount] = result.Tree
-			r.searchTreesAt[v.Mount] = time.Now()
+			r.searchTreeStale[v.Mount] = result.Stale
 			r.disk.Loaded = true
+			r.disk.Stale = result.Stale
 			r.disk.UniqueSize = result.UniqueSize
 			r.currentNode = r.tree.Root()
 			if savedPath != "" && strings.HasPrefix(savedPath, v.Mount) {
@@ -121,19 +117,50 @@ func (r *Root) scanDisk() {
 			r.disk.Partial = len(r.tree.BlockedSubtrees()) > 0
 			r.rebuildDisk()
 			r.search.Ready = true
+			r.syncSearchStale()
 			r.setSearchQuery(r.search.Query)
-			r.message(
-				fmt.Sprintf("磁盘分析完成：已索引 %d 个文件，占用 %s，耗时 %.1fs", result.FileCount, core.FmtSize(result.TotalSize), elapsed),
-				fmt.Sprintf("Disk analysis complete — %d files indexed, %s used, took %.1fs", result.FileCount, core.FmtSize(result.TotalSize), elapsed),
-			)
+			if result.Stale {
+				r.message(
+					fmt.Sprintf("当前显示 %s 的缓存快照（可能已过期），需要管理员权限才能刷新索引", v.Display()),
+					fmt.Sprintf("Showing cached snapshot for %s (may be outdated); administrator privileges are required to refresh", v.Display()),
+				)
+			} else {
+				r.message(
+					fmt.Sprintf("磁盘分析完成：已索引 %d 个文件，占用 %s，耗时 %.1fs", result.FileCount, core.FmtSize(result.TotalSize), elapsed),
+					fmt.Sprintf("Disk analysis complete — %d files indexed, %s used, took %.1fs", result.FileCount, core.FmtSize(result.TotalSize), elapsed),
+				)
+			}
 		}
 	})
 }
 
-// diskIndexReuseTTL is how old a session-cached volume index may be before
-// the disk lens re-parses it. $MFT drifts constantly; two minutes keeps a
-// second parse off the fast path without showing noticeably stale rows.
-const diskIndexReuseTTL = 2 * time.Minute
+func diskSourceUnavailableCopy() (string, string) {
+	if runtime.GOOS == "windows" {
+		return "需要管理员权限才能扫描此卷，请以管理员身份重新运行", "Administrator privileges are required to scan this volume; please relaunch as administrator"
+	}
+	return "磁盘索引源当前不可用，请检查权限后重试", "Disk index source is currently unavailable; check permissions and retry"
+}
+
+func searchSourceUnavailableCopy() (string, string) {
+	if runtime.GOOS == "windows" {
+		return "文件搜索需要管理员权限才能读取 $MFT，请以管理员身份重新运行", "File search requires administrator privileges to read $MFT. Please relaunch as administrator."
+	}
+	return "文件搜索需要更高权限或可用索引源才能建立索引", "File search requires administrator privileges or an available index source to build the index."
+}
+
+func (r *Root) syncSearchStale() {
+	stale := false
+	for mount := range r.searchTrees {
+		if r.searchTreeStale[mount] {
+			stale = true
+			break
+		}
+	}
+	if len(r.searchTrees) == 0 && r.tree != nil {
+		stale = r.treeStale
+	}
+	r.search.Stale = stale
+}
 
 func (r *Root) rebuildDisk() {
 	if r.tree == nil {
@@ -180,7 +207,9 @@ func (r *Root) diskActions() view.DiskPageActions {
 		}
 		r.disk.Volume = v
 		r.disk.Loaded = false
+		r.disk.Stale = false
 		r.tree = nil
+		r.treeStale = false
 		for _, row := range r.disk.Volumes {
 			if row.ID == v {
 				r.disk.Space = row.Space
@@ -636,32 +665,9 @@ func (r *Root) setSearchQuery(q string) {
 
 // Search owns all indexed volumes, not the currently displayed disk tab.
 // Entering the menu only fills volumes that have no index yet; force (the
-// Scan button) revisits the shared owner on macOS to replay changes.
+// Scan button) revisits the shared owner to replay changes.
 func (r *Root) scanSearch(force bool) {
 	if r.busy() {
-		return
-	}
-	// Unelevated Windows cannot read $MFT. An index that already exists stays
-	// searchable; with none, say why instead of reporting a failed scan.
-	if runtime.GOOS == "windows" && !platform.IsElevated() {
-		if len(r.searchTrees) == 0 {
-			r.message("文件搜索需要管理员权限才能读取 $MFT，请以管理员身份重新运行", "File search requires administrator privileges to read $MFT. Please relaunch as admin")
-			return
-		}
-		r.search.Ready = true
-		r.message("搜索索引就绪", "Search index ready")
-		r.setSearchQuery(r.search.Query)
-		return
-	}
-	var volumes []core.VolumeID
-	for _, row := range r.disk.Volumes {
-		if r.searchTrees[row.ID.Mount] == nil || (force && runtime.GOOS == "darwin") {
-			volumes = append(volumes, row.ID)
-		}
-	}
-	if len(volumes) == 0 {
-		r.search.Ready = len(r.searchTrees) > 0
-		r.setSearchQuery(r.search.Query)
 		return
 	}
 	if r.diskOwner == nil {
@@ -673,10 +679,39 @@ func (r *Root) scanSearch(force bool) {
 		r.diskOwner = owner
 	}
 	owner := r.diskOwner
+	// Without a shared disk owner, unelevated Windows cannot read $MFT or
+	// consult a persisted cache. An existing index stays searchable; with none,
+	// explain why instead of reporting a failed scan.
+	if owner == nil && runtime.GOOS == "windows" && !platform.IsElevated() {
+		if len(r.searchTrees) == 0 {
+			zh, en := searchSourceUnavailableCopy()
+			r.message(zh, en)
+			return
+		}
+		r.search.Ready = true
+		r.syncSearchStale()
+		r.message("搜索索引就绪", "Search index ready")
+		r.setSearchQuery(r.search.Query)
+		return
+	}
+	var volumes []core.VolumeID
+	for _, row := range r.disk.Volumes {
+		if r.searchTrees[row.ID.Mount] == nil || (force && owner != nil) {
+			volumes = append(volumes, row.ID)
+		}
+	}
+	if len(volumes) == 0 {
+		r.search.Ready = len(r.searchTrees) > 0
+		r.syncSearchStale()
+		r.setSearchQuery(r.search.Query)
+		return
+	}
 	r.search.Indexing = true
 	r.start(false, nil, func(ctx context.Context) func() {
 		loaded := map[string]*core.SizeTree{}
+		loadedStale := map[string]bool{}
 		var failures []string
+		unavailableCount := 0
 		for _, volume := range volumes {
 			if ctx.Err() != nil {
 				break
@@ -689,7 +724,11 @@ func (r *Root) scanSearch(force bool) {
 				scan, err = scanNativeVolume(ctx, volume)
 			}
 			if err != nil {
-				failures = append(failures, volume.Mount+": "+err.Error())
+				if errors.Is(err, core.ErrSourceUnavailable) {
+					unavailableCount++
+				} else {
+					failures = append(failures, volume.Mount+": "+err.Error())
+				}
 				continue
 			}
 			if scan == nil || scan.Tree == nil {
@@ -697,16 +736,27 @@ func (r *Root) scanSearch(force bool) {
 				continue
 			}
 			loaded[volume.Mount] = scan.Tree
+			loadedStale[volume.Mount] = scan.Stale
 		}
 		return func() {
 			r.search.Indexing = false
 			for mount, tree := range loaded {
 				r.searchTrees[mount] = tree
-				r.searchTreesAt[mount] = time.Now()
+				r.searchTreeStale[mount] = loadedStale[mount]
 			}
 			r.search.Ready = len(r.searchTrees) > 0
-			if len(failures) != 0 {
+			r.syncSearchStale()
+			switch {
+			case len(failures) != 0:
 				r.failure(fmt.Errorf("incomplete search index: %s", strings.Join(failures, "; ")))
+			case unavailableCount > 0 && len(r.searchTrees) == 0:
+				zh, en := searchSourceUnavailableCopy()
+				r.message(zh, en)
+			case r.search.Ready && r.search.Stale:
+				r.message(
+					"当前使用缓存快照进行搜索（可能已过期），需要管理员权限才能刷新索引",
+					"Searching cached index snapshot (may be outdated); administrator privileges are required to refresh",
+				)
 			}
 			r.setSearchQuery(r.search.Query)
 		}

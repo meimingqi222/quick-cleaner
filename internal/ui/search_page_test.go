@@ -167,3 +167,63 @@ func TestSearchEmptyStatesExplainThemselves(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 }
+
+func TestSearchPageStaleNoticeLocalization(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		lang     Language
+		ready    bool
+		indexing bool
+		stale    bool
+		want     string
+		absent   string
+	}{
+		{
+			name:  "english-stale-ready",
+			lang:  English,
+			ready: true,
+			stale: true,
+			want:  "Cached index (may be outdated) · Run as administrator to refresh",
+		},
+		{
+			name:  "chinese-stale-ready",
+			lang:  Chinese,
+			ready: true,
+			stale: true,
+			want:  "当前为缓存快照（可能已过期）· 需要管理员权限才能刷新索引",
+		},
+		{
+			name:   "not-ready-hides-stale-notice",
+			lang:   English,
+			ready:  false,
+			stale:  true,
+			absent: "Cached index (may be outdated) · Run as administrator to refresh",
+		},
+		{
+			name:     "indexing-hides-stale-notice",
+			lang:     English,
+			ready:    true,
+			indexing: true,
+			stale:    true,
+			absent:   "Cached index (may be outdated) · Run as administrator to refresh",
+		},
+		{
+			name:   "fresh-hides-stale-notice",
+			lang:   English,
+			ready:  true,
+			stale:  false,
+			absent: "Cached index (may be outdated) · Run as administrator to refresh",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := SearchPage{Language: tc.lang, Ready: tc.ready, Indexing: tc.indexing, Stale: tc.stale}
+			tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, SearchPageActions{}) }, 1090, 720)
+			if tc.want != "" && !tt.HasText(tc.want) {
+				t.Fatalf("missing stale notice %q: %v", tc.want, tt.Texts())
+			}
+			if tc.absent != "" && tt.HasText(tc.absent) {
+				t.Fatalf("unexpected stale notice %q: %v", tc.absent, tt.Texts())
+			}
+		})
+	}
+}

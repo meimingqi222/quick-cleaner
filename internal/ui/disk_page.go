@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
@@ -37,24 +38,24 @@ type DiskPageRow struct {
 // or filesystem handle crosses this boundary. Partial/IndexStatus are native
 // acquisition facts, never a completeness guess made from visible rows.
 type DiskPage struct {
-	Language                                     Language
-	Windows, Scanning, Loaded, Cleaning, Partial bool
-	Error, IndexStatus                           string
-	Volume                                       core.VolumeID
-	Volumes                                      []DiskPageVolume
-	Space                                        *DiskPageSpace
-	UniqueSize, CurrentSize                      uint64
-	CurrentName, CurrentPath                     string
-	AtRoot                                       bool
-	Tab                                          DiskTab
-	Crumbs                                       []DiskPageCrumb
-	CrumbsExpanded                               bool
-	Rows                                         []DiskPageRow
-	SelectedCount                                int
-	SelectedSize                                 uint64
-	HeaderSelected, HeaderMixed, CanSelectView   bool
-	CanRequestDelete                             bool
-	ToRecycleBin                                 bool
+	Language                                            Language
+	Windows, Scanning, Loaded, Cleaning, Partial, Stale bool
+	Error, IndexStatus                                  string
+	Volume                                              core.VolumeID
+	Volumes                                             []DiskPageVolume
+	Space                                               *DiskPageSpace
+	UniqueSize, CurrentSize                             uint64
+	CurrentName, CurrentPath                            string
+	AtRoot                                              bool
+	Tab                                                 DiskTab
+	Crumbs                                              []DiskPageCrumb
+	CrumbsExpanded                                      bool
+	Rows                                                []DiskPageRow
+	SelectedCount                                       int
+	SelectedSize                                        uint64
+	HeaderSelected, HeaderMixed, CanSelectView          bool
+	CanRequestDelete                                    bool
+	ToRecycleBin                                        bool
 }
 
 // RequestDelete and RequestDeleteSelected open controller-owned confirmation;
@@ -119,15 +120,18 @@ func (s DiskPage) RenderContent(c *ui.Context, a DiskPageActions) {
 			})
 			return
 		}
-		if s.Partial || s.IndexStatus != "" {
-			label := s.IndexStatus
+		if s.Partial || s.Stale || s.IndexStatus != "" {
+			var parts []string
 			if s.Partial {
-				label = t.partial
-				if s.IndexStatus != "" {
-					label += " · " + s.IndexStatus
-				}
+				parts = append(parts, t.partial)
 			}
-			ui.Text(c, label).FillWidth().FontSize(12).TextColor(caution).Padding(6, 12).Radius(6).Background(cautionContainer)
+			if s.Stale {
+				parts = append(parts, t.stale)
+			}
+			if s.IndexStatus != "" {
+				parts = append(parts, s.IndexStatus)
+			}
+			ui.Text(c, strings.Join(parts, " · ")).FillWidth().FontSize(12).TextColor(caution).Padding(6, 12).Radius(6).Background(cautionContainer)
 		}
 		ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(24).Children(func() {
 			s.lens(c, a)

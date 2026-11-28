@@ -55,13 +55,13 @@ func SortSearchResults(hits []core.SearchHit, group bool, column SearchSortColum
 // SearchPage presents an already bounded, sorted result snapshot. Index work,
 // 120 ms debounce, generation rejection and filesystem actions belong to its owner.
 type SearchPage struct {
-	Language                   Language
-	Ready, Indexing, Searching bool
-	Query                      string
-	Results                    []core.SearchHit
-	GroupByKind                bool
-	SortColumn                 SearchSortColumn
-	Ascending                  bool
+	Language                          Language
+	Ready, Indexing, Searching, Stale bool
+	Query                             string
+	Results                           []core.SearchHit
+	GroupByKind                       bool
+	SortColumn                        SearchSortColumn
+	Ascending                         bool
 }
 
 type SearchPageActions struct {
@@ -110,6 +110,9 @@ func (s SearchPage) RenderContent(c *ui.Context, a SearchPageActions) {
 			ui.Spacer(c)
 			appsPageButton(c, "search-group-kind", t.group, a.ToggleGroupByKind == nil, s.GroupByKind, a.ToggleGroupByKind)
 		})
+		if s.Stale && s.Ready && !s.Indexing {
+			ui.Text(c, t.stale).FillWidth().FontSize(12).TextColor(caution).Padding(6, 12).Radius(6).Background(cautionContainer)
+		}
 		ui.Column(c).Grow(1).MinHeight(0).FillWidth().Gap(0).Radius(12).Border(1, outlineVariant.Alpha(.5)).Clip().Children(func() {
 			if s.Indexing || (s.Searching && len(s.Results) == 0) {
 				ui.Column(c).Fill().Center().Gap(8).Children(func() {

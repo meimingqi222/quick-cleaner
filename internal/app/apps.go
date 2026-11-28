@@ -315,8 +315,12 @@ func (r *Root) requestUninstall(id string) {
 				r.dashboard.AppCount = len(r.installed)
 				r.rebuildApps()
 				r.tree = nil
+				r.treeStale = false
 				r.searchTrees = map[string]*core.SizeTree{}
+				r.searchTreeStale = map[string]bool{}
 				r.disk.Loaded = false
+				r.disk.Stale = false
+				r.syncSearchStale()
 				if !cancelled && scanErr == nil {
 					frozen.Items = remaining
 					var total uint64

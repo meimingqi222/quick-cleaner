@@ -73,7 +73,7 @@ func (r *Root) scanJunk() {
 			indexT0 := time.Now()
 			if result, err := owner.Load(ctx, root); err != nil {
 				log.Printf("整盘索引加载失败，本次垃圾扫描退回遍历通道：%v", err)
-			} else if result != nil && result.Tree != nil {
+			} else if result != nil && result.Tree != nil && !result.Stale {
 				acquiredTree = result.Tree
 				indexes = prioritizeJunkIndex(indexes, acquiredTree)
 			}
@@ -104,20 +104,14 @@ func (r *Root) scanJunk() {
 		var acquire func(context.Context, core.VolumeID) (*core.SizeTree, error)
 		if elevated {
 			acquire = func(ctx context.Context, v core.VolumeID) (*core.SizeTree, error) {
-				var result *core.ScanResult
-				var err error
-				if owner != nil {
-					result, err = owner.Load(ctx, v)
-				} else {
-					result, err = scanNativeVolume(ctx, v)
-				}
-				if err != nil || result == nil {
+				tree, err := acquireFreshVolumeIndex(ctx, owner, v)
+				if err != nil || tree == nil {
 					return nil, err
 				}
 				acquiredMu.Lock()
-				acquiredTrees = append(acquiredTrees, result.Tree)
+				acquiredTrees = append(acquiredTrees, tree)
 				acquiredMu.Unlock()
-				return result.Tree, nil
+				return tree, nil
 			}
 		}
 		plan := core.BeginJunkIndex(ctx, elevated, home, volumes, indexes, targets, acquire)
@@ -217,6 +211,23 @@ func (r *Root) applyReadyJunkBusy() {
 	}
 }
 
+// acquireFreshVolumeIndex loads a volume snapshot for Smart Clean and rejects
+// stale caches so cleanup discovery falls back to live traversal instead of
+// trusting an outdated snapshot.
+func acquireFreshVolumeIndex(ctx context.Context, owner diskOwner, v core.VolumeID) (*core.SizeTree, error) {
+	var result *core.ScanResult
+	var err error
+	if owner != nil {
+		result, err = owner.Load(ctx, v)
+	} else {
+		result, err = scanNativeVolume(ctx, v)
+	}
+	if err != nil || result == nil || result.Tree == nil || result.Stale {
+		return nil, err
+	}
+	return result.Tree, nil
+}
+
 func volumeIndexes(r *Root) []*core.SizeTree {
 	seen := map[*core.SizeTree]bool{}
 	var out []*core.SizeTree
@@ -227,8 +238,13 @@ func volumeIndexes(r *Root) []*core.SizeTree {
 		seen[tree] = true
 		out = append(out, tree)
 	}
-	add(r.tree)
-	for _, tree := range r.searchTrees {
+	if r.tree != nil && !r.treeStale {
+		add(r.tree)
+	}
+	for mount, tree := range r.searchTrees {
+		if r.searchTreeStale[mount] {
+			continue
+		}
 		add(tree)
 	}
 	return out

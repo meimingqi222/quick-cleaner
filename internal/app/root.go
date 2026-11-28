@@ -79,8 +79,9 @@ type Root struct {
 	bundleStillInstalled  func(context.Context, string) (bool, bool)
 	appsLoaded, devLoaded bool
 	tree                  *core.SizeTree
+	treeStale             bool
 	searchTrees           map[string]*core.SizeTree
-	searchTreesAt         map[string]time.Time
+	searchTreeStale       map[string]bool
 	diskOwner             diskOwner
 	currentNode           uint32
 	diskSelected          *core.DiskSelectionState
@@ -135,7 +136,7 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 		save: func(s core.Settings) { s.Save() }, record: core.RecordHistory, diskSelected: core.NewDiskSelectionState(), declutterAuthority: map[string]core.ArbitraryTarget{}}
 	r.appIcons = map[string]*ui.Bitmap{}
 	r.searchTrees = map[string]*core.SizeTree{}
-	r.searchTreesAt = map[string]time.Time{}
+	r.searchTreeStale = map[string]bool{}
 	r.trashSeen = map[string]bool{}
 	r.residualAuthority = appResidualsAllowed
 	r.uninstallApp = uninstallApp
@@ -432,11 +433,12 @@ func (r *Root) Scan() {
 	case view.Disk:
 		r.scanDisk()
 	case view.Search:
-		// A refresh reloads every volume through the shared owner (FSEvents
-		// replay on macOS). Windows drops its copies so all mounts reload.
-		if runtime.GOOS != "darwin" {
+		// A refresh reloads every volume through the shared owner (USN / FSEvents
+		// replay). Without an owner, drop cached trees so all mounts reload.
+		if r.diskOwner == nil {
 			r.searchTrees = map[string]*core.SizeTree{}
-			r.searchTreesAt = map[string]time.Time{}
+			r.searchTreeStale = map[string]bool{}
+			r.syncSearchStale()
 		}
 		r.scanSearch(true)
 	case view.Declutter:
