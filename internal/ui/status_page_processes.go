@@ -72,7 +72,7 @@ func (s *StatusPage) processRows(filtered []core.ProcInfo) []statusProcessRow {
 	return rows
 }
 
-var statusColumnWidths = []float32{0, 72, 80, 64, 74, 58, 82}
+var statusColumnWidths = []float32{0, 72, 80, 64, 74, 58, 104}
 var statusColumnKeys = []StatusSortKey{StatusSortName, StatusSortCPU, StatusSortMemory, StatusSortThreads, StatusSortCPUTime, StatusSortPID, StatusSortUser}
 
 func (s *StatusPage) renderProcesses(c *ui.Context, a StatusPageActions) {
@@ -195,7 +195,7 @@ func processTreeBranch(c *ui.Context, isLast bool, color ui.Color) ui.Element {
 
 func (s *StatusPage) renderProcessRow(c *ui.Context, row statusProcessRow, a StatusPageActions) {
 	p := row.process
-	b := ui.ButtonBase(c).Height(32).FillWidth().Padding(0, 16).Gap(0).Justify(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(outlineVariant.Alpha(.35)).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Height(32).FillWidth().Padding(0, 16).Gap(6).Justify(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(outlineVariant.Alpha(.35)).Cursor(ui.CursorPointer)
 	if row.group == "" && s.SelectedPID != nil && *s.SelectedPID == p.PID {
 		interactiveRow(b, primary.Alpha(.15), primary.Alpha(.15))
 	} else {
@@ -250,7 +250,7 @@ func (s *StatusPage) renderProcessRow(c *ui.Context, row statusProcessRow, a Sta
 			pid = "-"
 		}
 		for i, value := range []string{core.FmtMem(p.MemBytes), fmt.Sprint(p.Threads), core.FmtCPUTime(p.CPUTimeMS), pid, statusString(p.User)} {
-			ui.Text(c, value).Width(statusColumnWidths[i+2]).Shrink(0).Clip().FontSize(12).FixedLineHeight(16).TextAlign(ui.End).TextColor(outline)
+			ui.Text(c, value).Width(statusColumnWidths[i+2]).Shrink(0).Clip().SingleLine().FontSize(12).FixedLineHeight(16).TextAlign(ui.End).TextColor(outline)
 		}
 	})
 	if b.Clicked() {

@@ -67,7 +67,7 @@ func icon(c *ui.Context, view View, fg ui.Color, size float32) {
 	case Search:
 		ui.Box(c).Size(size, size).Shrink(0).Children(func() {
 			ui.Box(c).Size(size*.65, size*.65).Radius(999).Border(2, fg)
-			ui.Box(c).Absolute().Right(1).Bottom(1).Size(size*.45, 2).Radius(999).Background(fg)
+			ui.Box(c).Absolute().Right(1).Bottom(1).Size(size*.45, 2).Radius(999).Background(fg).Rotate(45)
 		})
 	}
 }

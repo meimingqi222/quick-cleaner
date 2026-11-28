@@ -20,6 +20,7 @@ const (
 // cache-release eligibility are supplied by the controller, never inferred here.
 type JunkPage struct {
 	Language                                 Language
+	Platform                                 string
 	Scanned, Scanning, Cleaning, Discovering bool
 	// Preparing covers the short owner-process check before cleanup starts.
 	Preparing           bool
@@ -71,9 +72,20 @@ func (s *JunkPage) busy() bool {
 var junkError = ui.Hex("#ba1a1a")
 var junkErrorContainer = ui.Hex("#ffdad6")
 
+func (s *JunkPage) visibleCategories() []core.CategorySummary {
+	out := make([]core.CategorySummary, 0, len(s.Categories))
+	for _, category := range s.Categories {
+		if category.Category == core.LocalSnapshots && s.Platform != "" && s.Platform != "macos" {
+			continue
+		}
+		out = append(out, category)
+	}
+	return out
+}
+
 func (s *JunkPage) itemCount() int {
 	n := 0
-	for _, category := range s.Categories {
+	for _, category := range s.visibleCategories() {
 		n += len(category.Items)
 	}
 	return n
@@ -133,7 +145,7 @@ func (s *JunkPage) RenderContent(c *ui.Context, actions JunkPageActions) {
 					})
 				} else {
 					ui.Column(c).FillWidth().Gap(8).Padding(0, 0, 80, 0).Children(func() {
-						for _, category := range s.Categories {
+						for _, category := range s.visibleCategories() {
 							s.category(c.Key(string(category.Category)), category, actions)
 						}
 					})

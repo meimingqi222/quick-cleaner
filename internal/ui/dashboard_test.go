@@ -251,3 +251,21 @@ func TestSidebarSettingsAreaMatchesTheRustReference(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardLocalizedStatusFollowsLanguageSwitch(t *testing.T) {
+	s := appui.Dashboard{Language: appui.English, StatusText: "Disk analysis complete", StatusZh: "磁盘分析完成", StatusEn: "Disk analysis complete"}
+	tt := ui.NewTester(func(c *ui.Context) { s.RenderPage(c, appui.Overview, appui.DashboardActions{}, func() {}) }, 1280, 880)
+	if !tt.HasText("Disk analysis complete") || tt.HasText("磁盘分析完成") {
+		t.Fatalf("english status: %v", tt.Texts())
+	}
+	s.Language = appui.Chinese
+	tt.Frame()
+	if !tt.HasText("磁盘分析完成") || tt.HasText("Disk analysis complete") {
+		t.Fatalf("chinese status did not retranslate: %v", tt.Texts())
+	}
+	s.StatusText = "permission denied"
+	tt.Frame()
+	if !tt.HasText("permission denied") {
+		t.Fatalf("unlocalized status was hidden by stale translation pair: %v", tt.Texts())
+	}
+}

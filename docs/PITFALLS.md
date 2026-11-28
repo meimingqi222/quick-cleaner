@@ -1634,3 +1634,12 @@ Note: `2026-11-05-disk-lens-system-volumes.md`
 - **禁止回退**：不能为了「空间诚实」把保护文件重新放进全盘大文件；不能在堆外过滤 top-N；不能把 `IsProtected`（含 worktree `Lstat`）放回大文件热路径；不能按 `/Volumes/` 前缀无条件忽略（会打掉外接盘索引）；不能从索引里砍掉整个 `/System` 或 `/private/var/vm` 来代替大文件过滤。
 - **测试**：`TestDiskWalkMirrorPruningAndDatalessCoverage`、`TestDiskWalkHelperVolumesAndMountsSkipped`、`TestLargestFilesSkipsProtectedWithoutStarvingTheList`、`TestLargestFilesHidesWhitelistSubtreeNotLocalSystemName`、`TestLargestFilesHidesMacPrefixSubtrees`、`TestMacSafetyPolicy`、`TestRebuildDiskLargestFilesOmitsProtected`，红绿证据见 Note。
 
+## P137 Windows 大文件榜不能把安装/ servicing 目录当普通可删大文件
+
+Note: `2026-11-28-windows-ui-polish.md`
+
+- **症状**：Windows「全盘大文件」把 `Program Files` 下的应用资源、`Windows\Installer` 补丁缓存、`Windows\SoftwareDistribution` 更新缓存列成普通大文件，并给出同样的 Delete 按钮；窄窗口还会把密集布局挤坏。
+- **根因**：中央保护位只保护若干精确系统根和 `Windows` 的关键子树，安装/ servicing 目录的子文件没有单独的「系统管理位置」分类；大文件榜的 Windows 隐藏目录也只覆盖部分 `Windows` 子树。
+- **防护**：`core.IsSystemManagedLocation` 单点识别 `Program Files` / `Program Files (x86)` 子树与 `Windows\Installer` / `Windows\SoftwareDistribution`；Disk Lens 行据此标保护并撤掉任意删除授权，`LargestFiles` 的隐藏目录集合按父链跳过这些子树，不能在堆外过滤或在大文件热路径逐项跑 `IsProtected`/`PathOf`。窗口最小尺寸保持 1000×700。
+- **禁止回退**：不要把 `Program Files` 子文件重新交给 Disk Lens 裸删；不要为了开放卸载/包管理通道而改 `IsProtected` 总开关；不要在视图里复制第二份系统路径黑名单；不要把最小窗口尺寸撤掉而不先完成响应式重构。
+- **测试**：`TestWindowsSafetyPolicy`、`TestLargestFilesHidesWindowsManagedSubtrees`，红绿证据见 Note。

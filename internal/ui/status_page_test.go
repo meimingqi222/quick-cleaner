@@ -377,3 +377,9 @@ func TestStatusProcessHierarchyTreeBranch(t *testing.T) {
 		t.Errorf("second (last) child row must be marked as childLast")
 	}
 }
+
+func TestStatusProcessUserColumnFitsWindowsServiceAccounts(t *testing.T) {
+	if statusColumnWidths[len(statusColumnWidths)-1] < 100 {
+		t.Fatalf("user column width %.f cannot fit Windows service account names", statusColumnWidths[len(statusColumnWidths)-1])
+	}
+}

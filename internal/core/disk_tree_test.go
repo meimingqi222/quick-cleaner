@@ -322,3 +322,22 @@ func TestLargestFilesHidesMacPrefixSubtrees(t *testing.T) {
 		t.Fatalf("largest files=%+v, want movie only", got)
 	}
 }
+
+func TestLargestFilesHidesWindowsManagedSubtrees(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows install-location policy")
+	}
+	volume := VolumeFromMountPoint(`C:\`)
+	tree := NewSizeTree(volume, []TreeIndexEntry{
+		{Name: volume.Label, IsDir: true, Used: true},
+		{Parent: 0, Name: "Program Files", IsDir: true, Used: true},
+		{Parent: 1, Name: "Vendor", IsDir: true, Used: true},
+		{Parent: 2, Name: "app.dll", Size: 10000, Used: true},
+		{Parent: 0, Name: "Users", IsDir: true, Used: true},
+		{Parent: 4, Name: "movie.mp4", Size: 100, Used: true},
+	})
+	got := tree.LargestFiles(2)
+	if len(got) != 1 || got[0].Name != "movie.mp4" {
+		t.Fatalf("largest files=%+v, want user movie only", got)
+	}
+}

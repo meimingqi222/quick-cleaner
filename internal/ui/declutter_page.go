@@ -127,7 +127,11 @@ func (s DeclutterPage) RenderContent(c *ui.Context, a DeclutterPageActions) {
 					}
 				}
 			})
-			s.heading(c, s.tr(fmt.Sprintf("heading%d", s.Tab)), s.tr(fmt.Sprintf("sub%d", s.Tab)))
+			subKey := fmt.Sprintf("sub%d", s.Tab)
+			if s.Tab == DeclutterDownloads && s.Platform == "windows" {
+				subKey = "sub4Windows"
+			}
+			s.heading(c, s.tr(fmt.Sprintf("heading%d", s.Tab)), s.tr(subKey))
 			switch s.Tab {
 			case DeclutterDownloads:
 				s.downloads(c, a)
@@ -173,9 +177,15 @@ func (s DeclutterPage) heading(c *ui.Context, title, sub string) {
 }
 
 func (s DeclutterPage) empty(c *ui.Context) {
+	title := s.tr(fmt.Sprintf("empty%d", s.Tab))
+	sub := s.tr(fmt.Sprintf("emptySub%d", s.Tab))
+	if !s.Scanned {
+		title = s.tr("pendingShort")
+		sub = s.tr("scanFirst")
+	}
 	ui.Column(c).FillWidth().Padding(40).Center().Gap(8).Children(func() {
-		ui.Text(c, s.tr(fmt.Sprintf("empty%d", s.Tab))).FontSize(16).Bold()
-		ui.Text(c, s.tr(fmt.Sprintf("emptySub%d", s.Tab))).FontSize(12).TextColor(outline)
+		ui.Text(c, title).FontSize(16).Bold()
+		ui.Text(c, sub).FontSize(12).TextColor(outline)
 	})
 }
 

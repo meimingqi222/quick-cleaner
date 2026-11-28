@@ -165,7 +165,8 @@ func (r *Root) rebuildDisk() {
 	r.disk.Rows = make([]view.DiskPageRow, 0, len(nodes))
 	for _, n := range nodes {
 		path := t.PathOf(n.Idx)
-		protected := core.IsProtected(path) || core.IsWhitelisted(path) || core.HasWhitelistEntryUnder(path)
+		managed := core.IsSystemManagedLocation(path)
+		protected := managed || core.IsProtected(path) || core.IsWhitelisted(path) || core.HasWhitelistEntryUnder(path)
 		allowed := !protected && n.Idx != t.Root() && t.CoversSubtree(path)
 		r.disk.Rows = append(r.disk.Rows, view.DiskPageRow{Node: n, Path: path, Protected: protected, CanSelect: allowed, CanDelete: allowed, CanEnter: n.IsDir})
 	}

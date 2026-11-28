@@ -505,3 +505,43 @@ func TestResidualGuaranteeIsNotDrawnAsAWarning(t *testing.T) {
 		t.Fatalf("guarantee is drawn above the list as a banner: y=%.0f list=%.0f", rect.Y, list.Y)
 	}
 }
+
+func TestAppsPageMinimumWidthKeepsNameColumnLegible(t *testing.T) {
+	s := appsPageFixture()
+	tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, AppsPageActions{}) }, 1000, 700)
+	if !tt.HasText("Alpha") || !tt.HasText("1 apps") {
+		t.Fatalf("minimum-width apps page compressed primary content away: %v", tt.Texts())
+	}
+	if tt.HasText("Install Date") {
+		t.Fatalf("minimum-width table should drop lower-priority columns instead of crushing the name: %v", tt.Texts())
+	}
+}
+
+func TestAppsColumnIndicesCompactAtMinimumWidth(t *testing.T) {
+	got := appsColumnIndices(1000)
+	want := []int{0, 1, 4}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("compact columns=%v want %v", got, want)
+	}
+}
+
+func TestAppsSearchInputStaysInsideMinimumWidth(t *testing.T) {
+	s := appsPageFixture()
+	tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, AppsPageActions{}) }, 1000, 700)
+	r, ok := tt.Find("Search apps by name or publisher…")
+	if !ok {
+		t.Fatalf("search input missing: %v", tt.Texts())
+	}
+	if r.X < 0 || r.X+r.W > 1000 {
+		t.Fatalf("search input clipped at minimum width: %+v", r)
+	}
+}
+
+func TestAppsSearchWidthCompactsBelowElevenHundred(t *testing.T) {
+	if got := appsSearchWidth(1000); got != 140 {
+		t.Fatalf("compact search width=%v want 140", got)
+	}
+	if got := appsSearchWidth(1280); got != 240 {
+		t.Fatalf("wide search width=%v want 240", got)
+	}
+}
