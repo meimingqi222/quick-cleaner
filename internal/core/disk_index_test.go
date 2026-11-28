@@ -1217,6 +1217,113 @@ func TestDiskIndexPrunePathsKeepsStale(t *testing.T) {
 	}
 }
 
+func TestDiskIndexAutoRebindHook(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	if err := os.WriteFile(filepath.Join(root, "a.bin"), make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newMultiVolumeTestSource()
+	src.set(root, &testVolumeSourceState{watermark: IndexWatermark{Identity: 5, Position: 10}})
+
+	idx := NewDiskIndexWithCache(ctx, cache, src)
+	cleanupTestDiskIndex(t, idx)
+
+	reboundCh := make(chan struct{ oldT, newT *SizeTree }, 1)
+	idx.SetRebindHook(func(v VolumeID, oldTree, newTree *SizeTree) {
+		if v.Mount == vol.Mount {
+			reboundCh <- struct{ oldT, newT *SizeTree }{oldTree, newTree}
+		}
+	})
+
+	initial, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.Tree.IsMapped() {
+		t.Fatal("expected initial full scan to return heap tree")
+	}
+
+	// Without calling Load/Advance/Flush, background persist should auto-adopt
+	// the rebound mapped tree and fire the hook so UI drops the heap tree.
+	select {
+	case ev := <-reboundCh:
+		if ev.oldT != initial.Tree {
+			t.Fatalf("hook oldTree mismatch: got %p, want %p", ev.oldT, initial.Tree)
+		}
+		if !ev.newT.IsMapped() {
+			t.Fatal("hook newTree is not mapped")
+		}
+		if peek := idx.Peek(vol); peek == nil || peek.Tree != ev.newT {
+			t.Fatalf("DiskIndex.Peek did not auto-adopt mapped tree: %+v", peek)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for automatic background rebind hook")
+	}
+}
+
+func TestDiskIndexBackgroundFailureMarksSnapshotStale(t *testing.T) {
+	ctx := context.Background()
+	root := diskCacheVolumeDir(t)
+	vol := VolumeFromMountPoint(root)
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := newMultiVolumeTestSource()
+	wm := IndexWatermark{Position: 10, Identity: 1}
+	source.set(root, &testVolumeSourceState{watermark: wm})
+	owner := NewDiskIndexWithCache(ctx, cache, source)
+	cleanupTestDiskIndex(t, owner)
+	if _, err := owner.Load(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cold := NewDiskIndexWithCache(ctx, cache, source)
+	cleanupTestDiskIndex(t, cold)
+	unverified, err := cold.Cached(ctx, vol)
+	if err != nil || !unverified.Stale {
+		t.Fatalf("cold cache was exposed as verified: %+v, %v", unverified, err)
+	}
+	if advanced, err := cold.Advance(ctx); advanced || err != nil || cold.Peek(vol).Stale {
+		t.Fatalf("background did not verify a current cold cache: %v, %v", advanced, err)
+	}
+	for _, test := range []struct {
+		name  string
+		state *testVolumeSourceState
+		want  error
+	}{
+		{"access lost", &testVolumeSourceState{currentErr: ErrSourceUnavailable}, ErrSourceUnavailable},
+		{"journal reset", &testVolumeSourceState{watermark: IndexWatermark{Position: 1, Identity: 2}}, ErrDiskIndexRebuildNeeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			original := owner.Peek(vol)
+			source.set(root, test.state)
+			if advanced, err := owner.Advance(ctx); advanced || !errors.Is(err, test.want) {
+				t.Fatalf("Advance = %v, %v, want false, %v", advanced, err, test.want)
+			}
+			stale := owner.Peek(vol)
+			if stale == nil || !stale.Stale || stale.Tree != original.Tree || original.Stale {
+				t.Fatalf("failed Advance did not publish a stale copy: before=%v after=%v", original.Stale, stale)
+			}
+			source.set(root, &testVolumeSourceState{watermark: wm})
+			if _, err := owner.Advance(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := owner.Peek(vol); got == nil || got.Stale {
+				t.Fatalf("successful refresh did not clear Stale: %+v", got)
+			}
+		})
+	}
+}
+
 func TestDiskIndexCacheRecoversRetiredBaseAndPreservesOnPrune(t *testing.T) {
 	c, v, _ := diskCacheFixture(t)
 	tree := SizeTreeFromSnapshot(v, []TreeSnapshotEntry{

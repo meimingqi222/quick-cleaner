@@ -676,27 +676,63 @@ func encodeDiskIndex(t *SizeTree, v VolumeID, meta DiskIndexMetadata) ([]byte, e
 func encodeUnorderedDiskIndex(t *SizeTree, v VolumeID, meta DiskIndexMetadata) ([]byte, error) {
 	// Preserve slot/search order when already parent-first. Only acquisition
 	// trees with forward parents require a topological reordering.
-	children := make([][]uint32, t.nodeCount())
+	// Use a flat CSR instead of [][]uint32 to avoid ~150 MB of pointer-bearing
+	// slice allocations during 3M+ node MFT persistence.
+	nSlots := t.nodeCount()
+	var childStart, childAt []uint32
 	ordered := true
-	for i := 0; i < t.nodeCount(); i++ {
-		e := t.slot(uint32(i))
-		if i > 0 && e.Used {
-			children[e.Parent] = append(children[e.Parent], uint32(i))
-			if e.Parent >= uint32(i) {
+	if t.base == nil && len(t.childStart) == nSlots+1 && len(t.childEdits) == 0 {
+		childStart, childAt = t.childStart, t.childAt
+		for i := 1; i < nSlots; i++ {
+			e := &t.entries[i]
+			if e.Used && e.Parent >= uint32(i) {
 				ordered = false
+				break
+			}
+		}
+	} else {
+		counts := make([]uint32, nSlots)
+		var total uint32
+		for i := 1; i < nSlots; i++ {
+			e := t.slotValues(uint32(i))
+			if e.Used {
+				counts[e.Parent]++
+				total++
+				if e.Parent >= uint32(i) {
+					ordered = false
+				}
+			}
+		}
+		childStart = make([]uint32, nSlots+1)
+		var cursor uint32
+		for i, c := range counts {
+			childStart[i] = cursor
+			cursor += c
+		}
+		childStart[nSlots] = cursor
+		childAt = make([]uint32, total)
+		copy(counts, childStart[:nSlots])
+		for i := 1; i < nSlots; i++ {
+			e := t.slotValues(uint32(i))
+			if e.Used {
+				p := e.Parent
+				childAt[counts[p]] = uint32(i)
+				counts[p]++
 			}
 		}
 	}
+
 	stack := []uint32{0}
-	order := make([]uint32, 0, t.nodeCount())
-	remap := make([]uint32, t.nodeCount())
+	order := make([]uint32, 0, nSlots)
+	remap := make([]uint32, nSlots)
 	for len(stack) > 0 {
 		idx := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		remap[idx] = uint32(len(order))
 		order = append(order, idx)
-		for j := len(children[idx]) - 1; j >= 0; j-- {
-			stack = append(stack, children[idx][j])
+		start, stop := childStart[idx], childStart[idx+1]
+		for j := int(stop) - 1; j >= int(start); j-- {
+			stack = append(stack, childAt[j])
 		}
 	}
 	if ordered {
@@ -711,18 +747,20 @@ func encodeUnorderedDiskIndex(t *SizeTree, v VolumeID, meta DiskIndexMetadata) (
 	for i, idx := range order {
 		offsets[i] = cacheIntern(&pool, names, t.slot(idx).Name)
 	}
+	names = nil
 	n := len(order)
 	b, eo, cs, ca, err := allocateDiskIndex(v, meta, pool, n)
+	pool = nil
 	if err != nil {
 		return nil, err
 	}
 	cursor := 0
 	for i, idx := range order {
-		e := t.slot(idx)
+		e := t.slotValues(idx)
 		e.Parent = remap[e.Parent]
 		cacheWriteRecord(b[eo+i*24:eo+(i+1)*24], e, offsets[i])
 		cachePut32(b, cs+i*4, uint32(cursor))
-		for _, c := range children[idx] {
+		for _, c := range childAt[childStart[idx]:childStart[idx+1]] {
 			cachePut32(b, ca+cursor*4, remap[c])
 			cursor++
 		}

@@ -96,22 +96,64 @@ func (m *DiskIndex) persistSnapshots(v *volumeIndex) {
 		}
 		p.Lock()
 		p.completed, p.err = r.sequence, err
-		p.original, p.rebound, p.watermark = r.scan, rebound, r.watermark
+		if rebound != nil {
+			p.original, p.rebound, p.watermark = r.scan, rebound, r.watermark
+		} else {
+			p.original, p.rebound = nil, nil
+		}
 		close(p.changed)
 		p.changed = make(chan struct{})
 		p.Unlock()
+		if rebound != nil {
+			m.tryAdoptPersisted(v)
+		}
+		if err == nil && (!r.incremental || result.Compacted) {
+			ReleaseMemoryToOS()
+		}
 	}
+}
+
+// tryAdoptPersisted opportunistically swaps v.cached to a freshly rebound
+// mapped base right after background persistence finishes so heap-resident
+// full-scan trees can be reclaimed immediately instead of waiting for the next
+// Load or 15-minute Advance tick.
+func (m *DiskIndex) tryAdoptPersisted(v *volumeIndex) {
+	select {
+	case v.gate <- struct{}{}:
+		defer func() { <-v.gate }()
+	default:
+		return
+	}
+	m.adoptPersisted(v)
 }
 
 // adoptPersisted is called only with the volume gate held. A completed older
 // save cannot replace newer in-memory edits or move the event watermark back.
 func (m *DiskIndex) adoptPersisted(v *volumeIndex) {
+	var oldTree, newTree *SizeTree
+	var vol VolumeID
 	p := &v.persist
 	p.Lock()
-	defer p.Unlock()
 	if p.rebound != nil && v.cached == p.original && v.watermark == p.watermark {
+		if p.original != nil {
+			oldTree = p.original.Tree
+		}
+		newTree = p.rebound.Tree
+		vol = v.volume
 		v.cached = p.rebound
 		p.original, p.rebound = nil, nil
+	}
+	p.Unlock()
+	if oldTree != nil && newTree != nil && oldTree != newTree {
+		m.rebindMu.Lock()
+		hook := m.onRebind
+		m.rebindMu.Unlock()
+		if hook != nil {
+			go hook(vol, oldTree, newTree)
+		}
+		if !oldTree.IsMapped() && newTree.IsMapped() {
+			ReleaseMemoryToOS()
+		}
 	}
 }
 

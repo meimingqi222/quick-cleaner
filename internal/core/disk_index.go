@@ -68,17 +68,29 @@ type volumeIndex struct {
 }
 
 // DiskIndex shares immutable per-volume snapshots across scan, search and disk
-// views. Consumers must clone before mutation, then Remember the replacement.
+// views. PrunePaths updates the current snapshot under its volume gate.
 // Background refresh can replay history but cannot initiate a full-volume rebuild.
 type DiskIndex struct {
-	cache   *DiskIndexCache
-	writer  diskIndexWriter
-	source  DiskIndexSource
-	ctx     context.Context
-	cancel  context.CancelFunc
-	ticker  sync.Once
-	mu      sync.Mutex
-	volumes map[string]*volumeIndex
+	cache    *DiskIndexCache
+	writer   diskIndexWriter
+	source   DiskIndexSource
+	ctx      context.Context
+	cancel   context.CancelFunc
+	ticker   sync.Once
+	mu       sync.Mutex
+	volumes  map[string]*volumeIndex
+	rebindMu sync.Mutex
+	onRebind func(volume VolumeID, oldTree, newTree *SizeTree)
+}
+
+// SetRebindHook registers a callback invoked after a persisted base rebind
+// replaces a volume's cached tree (for example, swapping a multi-hundred-MB
+// heap MFT tree for its zero-heap mapped view). Callers must not block inside
+// fn or re-enter the volume gate synchronously.
+func (m *DiskIndex) SetRebindHook(fn func(volume VolumeID, oldTree, newTree *SizeTree)) {
+	m.rebindMu.Lock()
+	m.onRebind = fn
+	m.rebindMu.Unlock()
 }
 
 // NewDiskIndexWithCache creates a multi-volume disk index owner backed by the
@@ -232,7 +244,7 @@ func (m *DiskIndex) Cached(ctx context.Context, volume VolumeID) (*ScanResult, e
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	v.cached, v.watermark, v.hasWatermark = &loaded.Scan, loaded.Watermark(), true
+	v.cached, v.watermark, v.hasWatermark = staleDiskSnapshot(&loaded.Scan), loaded.Watermark(), true
 	m.startTicker()
 	return v.cached, nil
 }
@@ -285,10 +297,9 @@ func (m *DiskIndex) Load(ctx context.Context, volume VolumeID) (*ScanResult, err
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			stale := *previous
-			stale.Stale = true
-			v.cached, v.watermark, v.hasWatermark = &stale, prevWM, prevHasWM
-			return &stale, nil
+			v.cached, v.watermark, v.hasWatermark = staleDiskSnapshot(previous), prevWM, prevHasWM
+			m.startTicker()
+			return v.cached, nil
 		}
 		return nil, err
 	}
@@ -367,6 +378,9 @@ func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex) (bool, er
 	}
 	scan, wm, hasWM, err := m.refresh(ctx, v, v.cached, v.watermark, true)
 	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			v.cached = staleDiskSnapshot(v.cached)
+		}
 		return false, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -375,6 +389,15 @@ func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex) (bool, er
 	advanced := wm != v.watermark
 	v.cached, v.watermark, v.hasWatermark = scan, wm, hasWM
 	return advanced, nil
+}
+
+func staleDiskSnapshot(scan *ScanResult) *ScanResult {
+	if scan.Stale {
+		return scan
+	}
+	stale := *scan
+	stale.Stale = true
+	return &stale
 }
 
 // PrunePaths clones the volume's current cached snapshot inside v.gate and
@@ -407,25 +430,16 @@ func (m *DiskIndex) PrunePaths(ctx context.Context, volume VolumeID, gone []stri
 	if v.cached == nil || v.cached.Tree == nil {
 		return nil, false, nil
 	}
-	var hitIDs []uint32
-	for _, path := range gone {
-		if idx, ok := v.cached.Tree.FindNodeByPath(path); ok && idx != v.cached.Tree.Root() {
-			hitIDs = append(hitIDs, idx)
-		}
-	}
-	if len(hitIDs) == 0 {
+	updated, needsRebuild := v.cached.PruneGonePaths(gone)
+	if updated == v.cached {
 		return v.cached, false, nil
 	}
-	clone := v.cached.Tree.Clone()
-	for _, idx := range hitIDs {
-		if clone.Valid(idx) && idx != clone.Root() {
-			clone.RemoveSubtreeInplace(idx)
-		}
+	if needsRebuild {
+		// The pruned view is for display. Continuing replay from it could
+		// checkpoint a missing hard-link record under an otherwise valid USN.
+		v.hasWatermark = false
 	}
-	updated := *v.cached
-	updated.Tree = clone
-	refreshDiskScanTotals(&updated)
-	v.cached = &updated
+	v.cached = updated
 	return v.cached, true, nil
 }
 
@@ -449,7 +463,7 @@ func (m *DiskIndex) Remember(ctx context.Context, scan *ScanResult) error {
 		return err
 	}
 	m.adoptPersisted(v)
-	if v.cached == nil {
+	if scan.Tree.prunedHardLinks != nil || v.cached == nil || v.cached.Tree != scan.Tree {
 		v.watermark = IndexWatermark{}
 		v.hasWatermark = false
 	}
@@ -600,7 +614,7 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 		copyScan.Stale = false
 		refreshed = &copyScan
 	}
-	if refreshed != original || wm != since {
+	if refreshed.Tree != original.Tree || wm != since {
 		m.queuePersistence(v, refreshed, wm, true)
 	}
 	return refreshed, wm, true, nil
@@ -773,17 +787,18 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 	for _, root := range roots {
 		rescanned.add(root)
 	}
-	// Cross-directory NTFS hard links share one file record across multiple
-	// ancestor chains, and v7 caches do not retain extraParents. A size change
-	// or deletion on a cross-directory hard-linked file cannot be applied safely
-	// to a single parent path without drifting the other parent directories.
+	// NTFS directory totals can include links missing from the tree's navigable
+	// paths. Reconcile deletions and subtree replacement before editing those totals.
+	var removed []uint32
 	for _, change := range files {
 		if rescanned.contains(change.path) {
 			continue
 		}
 		if change.removed {
-			if idx, ok := original.Tree.FindNodeByPath(change.path); ok && len(original.Tree.extraParents[idx]) > 0 {
-				return ScanResult{}, ErrDiskIndexRebuildNeeded
+			if original.Tree.ntfs {
+				if idx, ok := original.Tree.FindNodeByPath(change.path); ok {
+					removed = append(removed, idx)
+				}
 			}
 			continue
 		}
@@ -865,6 +880,14 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		if result.err != nil {
 			return ScanResult{}, result.err
 		}
+		if original.Tree.ntfs {
+			if idx, ok := original.Tree.FindNodeByPath(roots[i]); ok {
+				removed = append(removed, idx)
+			}
+		}
+	}
+	if original.Tree.pruneTouchesKnownHardLinks(removed) {
+		return ScanResult{}, ErrDiskIndexRebuildNeeded
 	}
 	if denied > 0 {
 		log.Printf("[disk index] unreadable subtrees retained=%d", denied)
@@ -986,11 +1009,10 @@ func diskIndexCoversChildren(mount string, roots []string) bool {
 }
 
 func refreshDiskScanTotals(scan *ScanResult) {
-	scan.TotalSize = scan.Tree.SizeOf(0)
-	scan.FileCount = scan.Tree.FileCountOf(0)
+	stats := scan.Tree.volumeStats()
+	scan.TotalSize, scan.FileCount = stats.TotalSize, stats.FileCount
 	scan.DirCount = scan.Tree.CountUsedDirs()
 	scan.RecordsRead = saturatingAdd(scan.FileCount, scan.DirCount)
 	scan.RecordsExpected = scan.RecordsRead
-	scan.UniqueFiles = scan.Tree.CountUsedFiles()
-	scan.UniqueSize = scan.Tree.UniqueFileSize()
+	scan.UniqueFiles, scan.UniqueSize = stats.UniqueFiles, stats.UniqueSize
 }

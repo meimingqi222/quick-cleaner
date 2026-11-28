@@ -35,7 +35,7 @@ func (r *Root) scanJunk() {
 	// walks live if it fails.
 	if (runtime.GOOS == "darwin" || elevated) && r.diskOwner == nil {
 		if owner, err := newDiskOwner(r.ctx); err == nil {
-			r.diskOwner = owner
+			r.attachDiskOwner(owner)
 		} else {
 			log.Printf("磁盘索引不可用，垃圾扫描退回遍历通道：%v", err)
 		}
@@ -138,6 +138,7 @@ func (r *Root) scanJunk() {
 			}
 			r.junkSummary()
 			r.applyReadyJunkBusy()
+			core.ReleaseMemoryToOS()
 			r.message(fmt.Sprintf("扫描完成，共发现 %s 可清理", r.dashboard.Cleanable), fmt.Sprintf("Scan complete — %s cleanable", r.dashboard.Cleanable))
 		}
 	})
@@ -644,7 +645,7 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 			})
 		}
 		report.Merge(core.CleanTargets(ready, p))
-		var prunedTrees map[*core.SizeTree]prunedTreeReplacement
+		var prunedTrees map[*core.SizeTree]*core.ScanResult
 		var volTotal, volFree uint64
 		volSpaceOK := false
 		if !p.Cancelled() && len(treeSnapshots) > 0 {

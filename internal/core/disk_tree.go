@@ -87,6 +87,8 @@ type SizeTree struct {
 	// extraParents records hard-link parents that are not the selected FILE_NAME parent.
 	// RecomputeAggregates must add them back; the selected parent alone under-counts.
 	extraParents map[uint32][]uint32
+	// Last measured volume totals when a display-only prune could not resolve links.
+	prunedHardLinks *diskVolumeStats
 	// base is the mapped v7 file a loaded index keeps instead of a second heap
 	// copy. Nil for trees built in memory. Reads consult it; writes land in
 	// overrides so the mapping stays shared and read-only.
@@ -147,16 +149,17 @@ func heapEdge(entries []treeSlot, i int) (uint32, bool) {
 // Clone owns independent mutable slots, edges and coverage metadata.
 func (t *SizeTree) Clone() *SizeTree {
 	out := &SizeTree{
-		volume:       t.volume,
-		entries:      append([]treeSlot(nil), t.entries...),
-		childStart:   t.childStart,
-		childAt:      t.childAt,
-		childNames:   make(map[uint32]map[string]uint32),
-		blocked:      append([]string(nil), t.blocked...),
-		ntfs:         t.ntfs,
-		extraParents: cloneExtraParents(t.extraParents),
-		base:         t.base,
-		baseCount:    t.baseCount,
+		volume:          t.volume,
+		entries:         append([]treeSlot(nil), t.entries...),
+		childStart:      t.childStart,
+		childAt:         t.childAt,
+		childNames:      make(map[uint32]map[string]uint32),
+		blocked:         append([]string(nil), t.blocked...),
+		ntfs:            t.ntfs,
+		extraParents:    cloneExtraParents(t.extraParents),
+		prunedHardLinks: t.prunedHardLinks,
+		base:            t.base,
+		baseCount:       t.baseCount,
 	}
 	if len(t.overrides) > 0 {
 		out.overrides = make(map[uint32]treeSlot, len(t.overrides))
@@ -198,6 +201,7 @@ func SizeTreeFromSnapshot(volume VolumeID, snapshot []TreeSnapshotEntry) *SizeTr
 }
 func (t *SizeTree) Volume() VolumeID { return t.volume }
 func (t *SizeTree) Root() uint32     { return 0 }
+func (t *SizeTree) IsMapped() bool   { return t != nil && t.base != nil }
 func (t *SizeTree) Valid(idx uint32) bool {
 	return uint64(idx) < uint64(t.nodeCount()) && t.nodeFlags(idx)&cacheUsedBit != 0
 }
@@ -1015,6 +1019,9 @@ func (t *SizeTree) CountUsedFiles() uint64 {
 // each hard-linked MFT file record once, unlike root SizeOf(0) which includes
 // extra hard-link parent totals).
 func (t *SizeTree) UniqueFileSize() uint64 {
+	if t.prunedHardLinks != nil {
+		return t.prunedHardLinks.UniqueSize
+	}
 	if t.base != nil {
 		baseTotal := t.base.uniqueFileSize()
 		var added, removed uint64
@@ -1049,6 +1056,22 @@ func (t *SizeTree) UniqueFileSize() uint64 {
 		}
 	}
 	return total
+}
+
+// volumeStats includes the last measured volume totals after a display-only
+// prune whose changes to NTFS hard-link accounting could not be resolved.
+func (t *SizeTree) volumeStats() diskVolumeStats {
+	if t.prunedHardLinks != nil {
+		return *t.prunedHardLinks
+	}
+	return diskVolumeStats{
+		TotalSize: t.SizeOf(0), FileCount: t.FileCountOf(0),
+		UniqueSize: t.UniqueFileSize(), UniqueFiles: t.CountUsedFiles(),
+	}
+}
+
+type diskVolumeStats struct {
+	TotalSize, FileCount, UniqueSize, UniqueFiles uint64
 }
 
 func (t *SizeTree) countUsed(directory bool) uint64 {
@@ -1704,14 +1727,112 @@ type ScanResult struct {
 	Spill        *platform.MacWalkSpill
 	SpillRoot    string
 	SpillBlocked []string
-	// Stale is true when the live index source was unavailable and Load fell
-	// back to a previously persisted or in-memory snapshot.
+	// Stale is true when a snapshot is usable for display but needs a
+	// successful refresh before it can establish current coverage.
 	Stale bool
 	// Incomplete is true when bounded incremental replay stopped before
 	// catching up to the live journal/event head. The delivered watermark is
 	// preserved for subsequent resume, but callers requiring fresh snapshots
 	// must not treat an incomplete replay as current.
 	Incomplete bool
+}
+
+// PruneGonePaths returns a display snapshot with confirmed-gone paths removed.
+// The boolean reports whether the result needs fresh acquisition before replay.
+func (s *ScanResult) PruneGonePaths(gone []string) (*ScanResult, bool) {
+	if s.Tree == nil {
+		return s, false
+	}
+	tree := s.Tree
+	var ids []uint32
+	var missingParents []uint32
+	for _, path := range gone {
+		if id, ok := tree.FindNodeByPath(path); ok && id != tree.Root() {
+			ids = append(ids, id)
+		} else if tree.ntfs && diskIndexPathWithin(path, tree.volume.Mount) && diskIndexPathKey(path) != diskIndexPathKey(tree.volume.Mount) {
+			if parent, ok := tree.FindNodeByPath(filepath.Dir(path)); ok && tree.IsDir(parent) {
+				missingParents = append(missingParents, parent)
+			}
+		}
+	}
+	uncertain := tree.pruneMayAffectHardLinks(ids, missingParents)
+	if len(ids) == 0 && (!uncertain || tree.prunedHardLinks != nil) {
+		return s, false
+	}
+	clone := tree.Clone()
+	for _, id := range ids {
+		clone.RemoveSubtreeInplace(id)
+	}
+	if uncertain && clone.prunedHardLinks == nil {
+		last := tree.volumeStats()
+		clone.prunedHardLinks = &last
+	}
+	updated := *s
+	updated.Tree = clone
+	refreshDiskScanTotals(&updated)
+	updated.Stale = updated.Stale || uncertain
+	return &updated, uncertain
+}
+
+func (t *SizeTree) pruneMayAffectHardLinks(ids, missingParents []uint32) bool {
+	if !t.ntfs || (len(ids) == 0 && len(missingParents) == 0) {
+		return false
+	}
+	if t.prunedHardLinks != nil {
+		return true
+	}
+	// v7 stores directory aggregates without the link-to-parent associations.
+	if len(t.extraParents) == 0 {
+		return t.FileCountOf(0) != t.CountUsedFiles()
+	}
+	if len(missingParents) > 0 {
+		parents := make(map[uint32]bool, len(missingParents))
+		for _, parent := range missingParents {
+			parents[parent] = true
+		}
+		for _, links := range t.extraParents {
+			for _, parent := range links {
+				if parents[parent] {
+					return true
+				}
+			}
+		}
+	}
+	return t.pruneTouchesKnownHardLinks(ids)
+}
+
+func (t *SizeTree) pruneTouchesKnownHardLinks(ids []uint32) bool {
+	if len(t.extraParents) == 0 || len(ids) == 0 {
+		return false
+	}
+	removed := make(map[uint32]bool, len(ids))
+	for _, id := range ids {
+		removed[id] = true
+	}
+	underRemoved := func(id uint32) bool {
+		for range t.nodeCount() {
+			if removed[id] {
+				return true
+			}
+			parent, ok := t.ParentOf(id)
+			if !ok {
+				return false
+			}
+			id = parent
+		}
+		return true
+	}
+	for file, parents := range t.extraParents {
+		if underRemoved(file) {
+			return true
+		}
+		for _, parent := range parents {
+			if underRemoved(parent) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *ScanResult) RemovePath(path string) {

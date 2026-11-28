@@ -11,8 +11,12 @@ func prioritizeJunkIndex(trees []*core.SizeTree, fresh *core.SizeTree) []*core.S
 }
 
 func (r *Root) rememberJunkIndex(tree *core.SizeTree) {
-	mount := tree.Volume().MountPoint()
-	r.searchTrees[mount] = tree
+	if tree == nil {
+		return
+	}
+	vol := tree.Volume()
+	mount := vol.MountPoint()
+	r.searchTrees[mount] = r.preferMappedTree(vol, tree, false)
 	if r.searchTreeStale != nil {
 		r.searchTreeStale[mount] = false
 	}

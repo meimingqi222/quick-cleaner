@@ -60,6 +60,9 @@ func TestDiskDeletePrunesTreeAndKeepsPosition(t *testing.T) {
 	if r.currentNode != subIdx {
 		t.Fatal("position moved after a partial delete")
 	}
+	if r.disk.UniqueSize != 2 {
+		t.Fatalf("displayed indexed size = %d, want 2", r.disk.UniqueSize)
+	}
 	if r.disk.Space.Free != 55 {
 		t.Fatalf("free space = %d, want 55", r.disk.Space.Free)
 	}
@@ -74,6 +77,24 @@ func TestDiskDeletePrunesTreeAndKeepsPosition(t *testing.T) {
 	}
 	if r.currentNode != r.tree.Root() {
 		t.Fatal("position did not fall back to the surviving ancestor")
+	}
+}
+
+func TestDiskPruneKeepsDanglingSymlink(t *testing.T) {
+	r, q := testRoot(t)
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(dir, "missing.dat"), link); err != nil {
+		t.Skipf("symlink setup unavailable: %v", err)
+	}
+	vol := core.VolumeFromMountPoint(dir)
+	r.tree = core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: link}})
+	r.disk.Volume = vol
+	r.disk.Loaded = true
+	r.pruneDiskPaths([]string{link})
+	dispatchNext(t, q)
+	if _, found := r.tree.FindNodeByPath(link); !found {
+		t.Fatal("prune removed a dangling symlink that still exists")
 	}
 }
 
@@ -385,13 +406,11 @@ func (o *pruningDiskOwner) PrunePaths(_ context.Context, _ core.VolumeID, gone [
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.pruned++
-	clone, changed := pruneSizeTreeClone(o.latest.Tree, gone)
-	if !changed {
+	updated, _ := o.latest.PruneGonePaths(gone)
+	if updated == o.latest {
 		return o.latest, false, nil
 	}
-	updated := *o.latest
-	updated.Tree = clone
-	o.latest = &updated
+	o.latest = updated
 	return o.latest, true, nil
 }
 
@@ -439,5 +458,69 @@ func TestPruneDiskPathsUsesPrunePathsAndPreservesNewerOwnerSnapshot(t *testing.T
 	}
 	if _, ok := owner.latest.Tree.FindNodeByPath(bgNew); !ok {
 		t.Fatal("owner snapshot lost bg-new.bin")
+	}
+}
+
+type hookableDiskOwner struct {
+	hook func(core.VolumeID, *core.SizeTree, *core.SizeTree)
+}
+
+func (o *hookableDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+	return nil, nil
+}
+func (o *hookableDiskOwner) Close() {}
+func (o *hookableDiskOwner) SetRebindHook(fn func(core.VolumeID, *core.SizeTree, *core.SizeTree)) {
+	o.hook = fn
+}
+
+func TestSwapReboundTreeReplacesHeapTreeAndPreservesPath(t *testing.T) {
+	r, q := testRoot(t)
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "projects")
+	leaf := filepath.Join(sub, "app.bin")
+	vol := core.VolumeFromMountPoint(dir)
+
+	// Build two trees with different slot ordering for "projects" to verify
+	// path-based re-anchoring of r.currentNode after v7 compaction rebind.
+	heapTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: sub, IsDir: true},
+		{Path: leaf, Size: 512},
+	})
+	reboundTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: filepath.Join(dir, "aaa-extra.bin"), Size: 10},
+		{Path: sub, IsDir: true},
+		{Path: leaf, Size: 512},
+	})
+
+	owner := &hookableDiskOwner{}
+	r.attachDiskOwner(owner)
+	r.disk.Volume = vol
+	r.disk.Loaded = true
+	r.tree = heapTree
+	r.searchTrees[vol.Mount] = heapTree
+	subIdx, ok := heapTree.FindNodeByPath(sub)
+	if !ok {
+		t.Fatal("projects dir missing from heapTree")
+	}
+	r.currentNode = subIdx
+	r.rebuildDisk()
+
+	if owner.hook == nil {
+		t.Fatal("attachDiskOwner did not register rebind hook")
+	}
+	owner.hook(vol, heapTree, reboundTree)
+	dispatchNext(t, q)
+
+	if r.tree != reboundTree || r.searchTrees[vol.Mount] != reboundTree {
+		t.Fatal("rebind hook did not swap r.tree and r.searchTrees to reboundTree")
+	}
+	wantSubIdx, _ := reboundTree.FindNodeByPath(sub)
+	if r.currentNode != wantSubIdx || r.disk.CurrentPath != sub {
+		t.Fatalf("currentNode not re-anchored after rebind: node=%d (want %d) path=%q", r.currentNode, wantSubIdx, r.disk.CurrentPath)
+	}
+	if len(r.disk.Rows) != 1 || r.disk.Rows[0].Path != leaf {
+		t.Fatalf("disk rows not rebuilt after rebind: %+v", r.disk.Rows)
 	}
 }

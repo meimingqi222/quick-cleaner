@@ -39,6 +39,10 @@ type flushDiskOwner interface {
 	Flush(context.Context) error
 }
 
+type rebindableDiskOwner interface {
+	SetRebindHook(func(core.VolumeID, *core.SizeTree, *core.SizeTree))
+}
+
 var diskOwnerFlushTimeout = 1500 * time.Millisecond
 
 type Root struct {
@@ -85,7 +89,9 @@ type Root struct {
 	cleanResiduals        func(context.Context, []core.ResidualItem, *core.CleanProgress) core.CleanReport
 	verifyResiduals       func(context.Context, []core.ResidualItem) ([]core.ResidualItem, error)
 	cleanArbitrary        func([]core.ArbitraryTarget, core.Disposal, *core.CleanProgress) core.CleanReport
+	listVolumes           func() []core.VolumeID
 	volumeSpace           func(core.VolumeID) (total, free uint64, ok bool)
+	systemMount           func() string
 	searchDone            chan struct{}
 	searchHeld            bool
 	measureDevStorage     func([]string) (core.AssetStorageSize, []core.AssetStorageSize)
@@ -159,7 +165,9 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	r.cleanResiduals = cleanResiduals
 	r.verifyResiduals = verifyResiduals
 	r.cleanArbitrary = core.CleanArbitraryItems
+	r.listVolumes = platform.ListVolumes
 	r.volumeSpace = platform.GetVolumeSpace
+	r.systemMount = systemVolumeMount
 	r.measureDevStorage = core.MeasureBatchStorage
 	r.runningOwnerBusy = core.RunningOwnerBusy
 	r.findRunningApps = core.FindRunningApps
@@ -167,7 +175,7 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 		return core.CloseRunningAppsForCleanup(apps, 4*time.Second, cancelled)
 	}
 	owner, _ := newDiskOwner(ctx)
-	r.diskOwner = owner
+	r.attachDiskOwner(owner)
 	r.scanAppResiduals = func(ctx context.Context, app core.InstalledApp) (core.ResidualScanResult, error) {
 		return scanAppResiduals(withAvailableSizes(ctx, owner, nil), app)
 	}

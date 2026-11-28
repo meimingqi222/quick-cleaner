@@ -80,6 +80,7 @@ func (r *Root) scanDeclutter() {
 			r.declutter.ScanElapsedSecs = &elapsed
 			r.declutterAuthority = authority
 			r.filterLarge()
+			core.ReleaseMemoryToOS()
 		}
 	})
 }
@@ -436,7 +437,7 @@ func (r *Root) snapshotDeclutterIndex(home string) (*core.SizeTree, diskOwner, [
 		consider(tree, r.searchTreeStale[mount])
 	}
 	if best != nil {
-		return best, nil, nil, stale
+		return best, r.diskOwner, nil, stale
 	}
 	volumes := make([]core.VolumeID, 0, len(r.disk.Volumes))
 	for _, row := range r.disk.Volumes {
@@ -450,6 +451,13 @@ func (r *Root) snapshotDeclutterIndex(home string) (*core.SizeTree, diskOwner, [
 // always rejected so Declutter falls back cleanly to live walk.
 func resolveDeclutterTree(home string, tree *core.SizeTree, owner diskOwner, volumes []core.VolumeID, stale map[string]bool) *core.SizeTree {
 	if tree != nil {
+		if peek, ok := owner.(peekDiskOwner); ok {
+			scan := peek.Peek(tree.Volume())
+			if scan == nil || scan.Tree == nil || scan.Stale || scan.Incomplete {
+				return nil
+			}
+			return scan.Tree
+		}
 		return tree
 	}
 	peek, ok := owner.(peekDiskOwner)
