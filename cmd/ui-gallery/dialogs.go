@@ -21,7 +21,6 @@ func dialogFixture(shell *appui.Dashboard, kind string) (func(*ui.Context), erro
 		}
 		if kind == "uninstall" {
 			s.Kind = appui.ConfirmUninstall
-			s.AppData = true
 			s.Title = core.NewText("确认卸载 Example Editor", "Uninstall Example Editor")
 			s.Detail = core.NewText("调用官方卸载程序，不会退回到直接删除。", "Uses the official uninstaller, never a deletion fallback.")
 		}
@@ -38,7 +37,8 @@ func dialogFixture(shell *appui.Dashboard, kind string) (func(*ui.Context), erro
 		switch kind {
 		case "downloading":
 			status.Kind = core.UpdateDownloading
-			status.Progress.Percent = 42
+			total := uint64(48 << 20)
+			status.Progress = core.DownloadProgress{Percent: 42, Transferred: total * 42 / 100, Total: &total}
 		case "ready":
 			status.Kind = core.UpdateDownloaded
 		case "error":

@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -136,7 +137,13 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		err = png.Encode(f, ui.Render(view, *width, *height, float32(*scale)))
+		// ui.Render draws one frame, which catches enter animations such as the
+		// dialog fade at opacity 0; settle them before capturing.
+		tt := ui.NewTester(view, *width, *height)
+		tt.SetScale(float32(*scale))
+		tt.Advance(time.Second)
+		tt.Frame()
+		err = png.Encode(f, tt.Image())
 		if closeErr := f.Close(); err == nil {
 			err = closeErr
 		}
