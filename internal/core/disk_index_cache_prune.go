@@ -23,10 +23,30 @@ import (
 // The active mount's live base/delta and referenced coverage files are never
 // removed. Unknown devices are not coverage.
 func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
+	return c.PruneOrphansKeeping(keep)
+}
+
+// PruneOrphansKeeping behaves like PruneOrphans while protecting every volume
+// in keep as live and measuring other volumes' staleness from the newest
+// modification time across their full base+delta+coverage group.
+func (c *DiskIndexCache) PruneOrphansKeeping(keep ...VolumeID) (int, error) {
 	diskIndexWrites.Lock()
 	defer diskIndexWrites.Unlock()
-	if !filepath.IsAbs(keep.Mount) || filepath.Clean(keep.Mount) != keep.Mount || strings.ContainsRune(keep.Mount, 0) {
+	if len(keep) == 0 {
 		return 0, cacheInvalid("invalid active mount")
+	}
+	keepKeys := make(map[string]struct{}, len(keep))
+	keepVolumes := make([]VolumeID, 0, len(keep))
+	for _, v := range keep {
+		if !filepath.IsAbs(v.Mount) || filepath.Clean(v.Mount) != v.Mount || strings.ContainsRune(v.Mount, 0) {
+			return 0, cacheInvalid("invalid active mount")
+		}
+		key := diskIndexPathKey(v.Mount)
+		if _, dup := keepKeys[key]; dup {
+			continue
+		}
+		keepKeys[key] = struct{}{}
+		keepVolumes = append(keepVolumes, v)
 	}
 	rootInfo, err := os.Lstat(c.root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -64,9 +84,13 @@ func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
-		if _, isRetired := diskIndexRetiredName(name); isRetired {
-			if err := pruneSingleRegularFile(dir, name, true); err != nil {
-				failures = append(failures, err)
+		if formal, isRetired := diskIndexRetiredName(name); isRetired {
+			// Never prune a retired backup unless its formal replacement exists:
+			// otherwise a crash mid-replace on Windows would lose the last good base.
+			if formalInfo, e := dir.Lstat(formal); e == nil && formalInfo.Mode().IsRegular() && !platform.DevEnvStorageIsReparse(formalInfo) {
+				if err := pruneSingleRegularFile(dir, name, true); err != nil {
+					failures = append(failures, err)
+				}
 			}
 			continue
 		}
@@ -99,7 +123,11 @@ func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 			continue
 		}
 		mount, ok := diskIndexMountFromName(name)
-		if !ok || mount == keep.Mount {
+		if !ok {
+			continue
+		}
+		mountKey := diskIndexPathKey(mount)
+		if _, kept := keepKeys[mountKey]; kept {
 			continue
 		}
 		path := filepath.Join(c.root, name)
@@ -111,16 +139,12 @@ func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 		if !info.Mode().IsRegular() || platform.DevEnvStorageIsReparse(info) {
 			continue
 		}
-		stale := now.Sub(info.ModTime()) > 30*24*time.Hour
-		covered := mount != keep.Mount && pathWithin(mount, keep.Mount) && diskIndexSamePhysicalDevice(mount, keep.Mount)
-		if !stale && !covered {
-			continue
-		}
 		deltaName := strings.TrimSuffix(name, ".bin") + ".delta.bin"
 		group := []struct {
 			path string
 			info os.FileInfo
 		}{{path, info}}
+		latestMod := info.ModTime()
 		safe := true
 		for _, companion := range entries {
 			n := companion.Name()
@@ -138,12 +162,26 @@ func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 				safe = false
 				break
 			}
+			if i.ModTime().After(latestMod) {
+				latestMod = i.ModTime()
+			}
 			group = append(group, struct {
 				path string
 				info os.FileInfo
 			}{p, i})
 		}
 		if !safe {
+			continue
+		}
+		stale := now.Sub(latestMod) > 30*24*time.Hour
+		covered := false
+		for _, k := range keepVolumes {
+			if mountKey != diskIndexPathKey(k.Mount) && pathWithin(mount, k.Mount) && diskIndexSamePhysicalDevice(mount, k.Mount) {
+				covered = true
+				break
+			}
+		}
+		if !stale && !covered {
 			continue
 		}
 		// Recheck identity before unlinking; never open or recursively traverse
@@ -166,7 +204,9 @@ func (c *DiskIndexCache) PruneOrphans(keep VolumeID) (int, error) {
 			}
 		}
 	}
-	failures = append(failures, c.pruneActiveCoverage(dir, entries, keep)...)
+	for _, v := range keepVolumes {
+		failures = append(failures, c.pruneActiveCoverage(dir, entries, v)...)
+	}
 	return removed, errors.Join(failures...)
 }
 
@@ -175,6 +215,12 @@ func (c *DiskIndexCache) pruneActiveCoverage(dir *os.Root, entries []os.DirEntry
 	baseName, deltaName := filepath.Base(basePath), filepath.Base(deltaPath)
 	baseChecksum, baseKnown, baseHasSidecar := readActiveIndexCoverageChecksum(dir, baseName, false)
 	deltaChecksum, deltaKnown, deltaHasSidecar := readActiveIndexCoverageChecksum(dir, deltaName, true)
+	if baseKnown && !baseHasSidecar && hasRetiredFileFor(entries, baseName) {
+		baseKnown = false
+	}
+	if deltaKnown && !deltaHasSidecar && hasRetiredFileFor(entries, deltaName) {
+		deltaKnown = false
+	}
 	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
@@ -192,6 +238,20 @@ func (c *DiskIndexCache) pruneActiveCoverage(dir *os.Root, entries []os.DirEntry
 		}
 	}
 	return failures
+}
+
+func hasRetiredFileFor(entries []os.DirEntry, formalName string) bool {
+	prefix := formalName + ".retired-"
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if formal, ok := diskIndexRetiredName(name); ok && formal == formalName {
+			return true
+		}
+	}
+	return false
 }
 
 func pruneSingleRegularFile(dir *os.Root, name string, ignoreMappedBusy bool) error {

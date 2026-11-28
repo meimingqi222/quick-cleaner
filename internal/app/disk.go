@@ -100,12 +100,13 @@ func (r *Root) scanDisk() {
 				r.disk.Error = "Native index returned no tree"
 				return
 			}
+			stale := result.Stale || result.Incomplete
 			r.tree = result.Tree
-			r.treeStale = result.Stale
+			r.treeStale = stale
 			r.searchTrees[v.Mount] = result.Tree
-			r.searchTreeStale[v.Mount] = result.Stale
+			r.searchTreeStale[v.Mount] = stale
 			r.disk.Loaded = true
-			r.disk.Stale = result.Stale
+			r.disk.Stale = stale
 			r.disk.UniqueSize = result.UniqueSize
 			r.currentNode = r.tree.Root()
 			if savedPath != "" && strings.HasPrefix(savedPath, v.Mount) {
@@ -123,6 +124,11 @@ func (r *Root) scanDisk() {
 				r.message(
 					fmt.Sprintf("当前显示 %s 的缓存快照（可能已过期），需要管理员权限才能刷新索引", v.Display()),
 					fmt.Sprintf("Showing cached snapshot for %s (may be outdated); administrator privileges are required to refresh", v.Display()),
+				)
+			} else if result.Incomplete {
+				r.message(
+					fmt.Sprintf("%s 变更事件过多，当前索引尚未完全追平，再次扫描可继续更新", v.Display()),
+					fmt.Sprintf("Too many pending changes on %s; index is only partially caught up—scan again to finish updating", v.Display()),
 				)
 			} else {
 				r.message(
@@ -420,17 +426,14 @@ func (r *Root) pruneDiskPaths(paths []string) {
 				gone = append(gone, path)
 			}
 		}
-		// Clone, prune, recount dirs, and publish Remember off the UI thread so
-		// large heap trees or an active background Advance cannot stall rendering.
-		clone, changed := pruneSizeTreeClone(orig, gone)
-		if changed {
-			rememberPrunedScan(ctx, owner, scanResultForTree(clone, origStale))
-		}
+		// Prune inside DiskIndex's volume gate when available so stale UI
+		// snapshots never overwrite a newer background-replayed tree/watermark.
+		clone, cloneStale, changed := pruneOwnerOrClone(ctx, owner, orig, origStale, gone)
 		total, free, ok := space(volume)
 		return func() {
 			if changed && r.tree == orig {
 				chain := ancestorChain(orig, r.currentNode)
-				r.replacePrunedTree(orig, clone)
+				r.replacePrunedTree(orig, clone, cloneStale)
 				r.restoreCurrentNode(chain)
 				r.diskSelected.Clear()
 				r.rebuildDisk()
@@ -617,12 +620,44 @@ func (r *Root) treeStaleFor(orig *core.SizeTree) bool {
 	return false
 }
 
-func (r *Root) replacePrunedTree(orig, clone *core.SizeTree) (diskChanged, anyChanged bool) {
+func pruneOwnerOrClone(ctx context.Context, owner diskOwner, orig *core.SizeTree, origStale bool, gone []string) (*core.SizeTree, bool, bool) {
+	if orig == nil || len(gone) == 0 {
+		return orig, origStale, false
+	}
+	if po, ok := owner.(pruneDiskOwner); ok {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		bounded, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		res, ownerChanged, err := po.PrunePaths(bounded, orig.Volume(), gone)
+		cancel()
+		if err == nil && res != nil && res.Tree != nil {
+			resStale := res.Stale || res.Incomplete
+			if ownerChanged || res.Tree != orig {
+				return res.Tree, resStale, true
+			}
+			return orig, origStale, false
+		}
+		// Never overwrite DiskIndex via Remember when PrunePaths timed out or
+		// the volume is not tracked by owner; prune the UI copy locally only.
+		clone, changed := pruneSizeTreeClone(orig, gone)
+		return clone, origStale, changed
+	}
+	clone, changed := pruneSizeTreeClone(orig, gone)
+	if changed {
+		rememberPrunedScan(ctx, owner, scanResultForTree(clone, origStale))
+	}
+	return clone, origStale, changed
+}
+
+func (r *Root) replacePrunedTree(orig, clone *core.SizeTree, stale bool) (diskChanged, anyChanged bool) {
 	if orig == nil || clone == nil || orig == clone {
 		return false, false
 	}
 	if r.tree == orig {
 		r.tree = clone
+		r.treeStale = stale
+		r.disk.Stale = stale
 		diskChanged = true
 		anyChanged = true
 	}
@@ -631,6 +666,9 @@ func (r *Root) replacePrunedTree(orig, clone *core.SizeTree) (diskChanged, anyCh
 		for k, existing := range r.searchTrees {
 			if existing == orig {
 				r.searchTrees[k] = clone
+				if r.searchTreeStale != nil {
+					r.searchTreeStale[k] = stale
+				}
 				replaced = true
 				anyChanged = true
 			}
@@ -647,34 +685,99 @@ func (r *Root) replacePrunedTree(orig, clone *core.SizeTree) (diskChanged, anyCh
 			}
 		}
 	}
+	if anyChanged {
+		r.syncSearchStale()
+	}
 	return diskChanged, anyChanged
 }
 
-// pruneLoadedTrees clones and prunes every loaded tree (r.tree and
-// r.searchTrees) that matches any path in gone, updating references and
-// notifying diskOwner via Remember. Existing stale flags are preserved both in
-// Root and in the remembered ScanResult.
+type prunedTreeReplacement struct {
+	tree  *core.SizeTree
+	stale bool
+}
+
+// pruneLoadedTrees prunes every loaded tree (r.tree and r.searchTrees) that
+// matches any path in gone, preferring DiskIndex.PrunePaths so newer
+// background-replayed snapshots and watermarks are never overwritten.
 func (r *Root) pruneLoadedTrees(gone []string) bool {
 	if len(gone) == 0 {
 		return false
 	}
 	snapshots := r.snapshotLoadedTrees()
-	pruned := make(map[*core.SizeTree]*core.SizeTree)
-	for _, snap := range snapshots {
-		clone, changed := pruneSizeTreeClone(snap.orig, gone)
-		if !changed {
-			continue
-		}
-		rememberPrunedScan(r.ctx, r.diskOwner, scanResultForTree(clone, snap.stale))
-		pruned[snap.orig] = clone
-	}
+	pruned := pruneSnapshotSet(r.ctx, nil, r.diskOwner, snapshots, gone)
 	diskTreeChanged := false
-	for orig, clone := range pruned {
-		if dc, _ := r.replacePrunedTree(orig, clone); dc {
+	for orig, rep := range pruned {
+		if dc, _ := r.replacePrunedTree(orig, rep.tree, rep.stale); dc {
 			diskTreeChanged = true
 		}
 	}
 	return diskTreeChanged
+}
+
+func pruneSnapshotSet(
+	ctx context.Context,
+	cancelled func() bool,
+	owner diskOwner,
+	snapshots []loadedTreeSnapshot,
+	gone []string,
+) map[*core.SizeTree]prunedTreeReplacement {
+	if len(gone) == 0 || len(snapshots) == 0 {
+		return nil
+	}
+	type volumePruneOutcome struct {
+		tree    *core.SizeTree
+		stale   bool
+		handled bool
+	}
+	perVolume := make(map[string]volumePruneOutcome)
+	pruned := make(map[*core.SizeTree]prunedTreeReplacement)
+	for _, snap := range snapshots {
+		if ctx != nil && ctx.Err() != nil || (cancelled != nil && cancelled()) {
+			break
+		}
+		if po, ok := owner.(pruneDiskOwner); ok {
+			mountKey := normMount(snap.orig.Volume().MountPoint())
+			outcome, seen := perVolume[mountKey]
+			if !seen {
+				c := ctx
+				if c == nil {
+					c = context.Background()
+				}
+				bounded, cancel := context.WithTimeout(c, 250*time.Millisecond)
+				res, ownerChanged, err := po.PrunePaths(bounded, snap.orig.Volume(), gone)
+				cancel()
+				if err == nil && res != nil && res.Tree != nil {
+					outcome = volumePruneOutcome{
+						tree:    res.Tree,
+						stale:   res.Stale || res.Incomplete,
+						handled: ownerChanged || res.Tree != snap.orig,
+					}
+				}
+				perVolume[mountKey] = outcome
+			}
+			if outcome.tree != nil {
+				if outcome.handled || outcome.tree != snap.orig {
+					pruned[snap.orig] = prunedTreeReplacement{tree: outcome.tree, stale: outcome.stale}
+				}
+				continue
+			}
+			clone, changed := pruneSizeTreeClone(snap.orig, gone)
+			if changed {
+				pruned[snap.orig] = prunedTreeReplacement{tree: clone, stale: snap.stale}
+			}
+			continue
+		}
+		clone, changed := pruneSizeTreeClone(snap.orig, gone)
+		if !changed {
+			continue
+		}
+		rememberPrunedScan(ctx, owner, scanResultForTree(clone, snap.stale))
+		pruned[snap.orig] = prunedTreeReplacement{tree: clone, stale: snap.stale}
+	}
+	if len(pruned) == 0 {
+		return nil
+	}
+	return pruned
 }
 
 type loadedTreeSnapshot struct {
@@ -707,15 +810,15 @@ func (r *Root) snapshotLoadedTrees() []loadedTreeSnapshot {
 var maxCleanedContentChildStats = 4096
 
 // pruneSnapshotsForCleanedTargets runs entirely on a worker goroutine: it stats
-// cleaned filesystem targets (and bounded indexed children for OpContents),
-// clones any affected snapshots, and publishes replacements to owner.Remember.
+// cleaned filesystem targets (and bounded indexed children for OpContents) and
+// prunes affected snapshots via DiskIndex.PrunePaths (or local clone fallback).
 func pruneSnapshotsForCleanedTargets(
 	ctx context.Context,
 	cancelled func() bool,
 	owner diskOwner,
 	targets []core.CleanTarget,
 	snapshots []loadedTreeSnapshot,
-) map[*core.SizeTree]*core.SizeTree {
+) map[*core.SizeTree]prunedTreeReplacement {
 	if len(targets) == 0 || len(snapshots) == 0 {
 		return nil
 	}
@@ -723,32 +826,17 @@ func pruneSnapshotsForCleanedTargets(
 	if len(gone) == 0 {
 		return nil
 	}
-	pruned := make(map[*core.SizeTree]*core.SizeTree)
-	for _, snap := range snapshots {
-		if ctx.Err() != nil || (cancelled != nil && cancelled()) {
-			break
-		}
-		clone, changed := pruneSizeTreeClone(snap.orig, gone)
-		if !changed {
-			continue
-		}
-		rememberPrunedScan(ctx, owner, scanResultForTree(clone, snap.stale))
-		pruned[snap.orig] = clone
-	}
-	if len(pruned) == 0 {
-		return nil
-	}
-	return pruned
+	return pruneSnapshotSet(ctx, cancelled, owner, snapshots, gone)
 }
 
-func (r *Root) applyPrunedTreeMap(pruned map[*core.SizeTree]*core.SizeTree) {
+func (r *Root) applyPrunedTreeMap(pruned map[*core.SizeTree]prunedTreeReplacement) {
 	if len(pruned) == 0 {
 		return
 	}
 	chain := ancestorChain(r.tree, r.currentNode)
 	diskChanged, anyChanged := false, false
-	for orig, clone := range pruned {
-		dc, ac := r.replacePrunedTree(orig, clone)
+	for orig, rep := range pruned {
+		dc, ac := r.replacePrunedTree(orig, rep.tree, rep.stale)
 		diskChanged = diskChanged || dc
 		anyChanged = anyChanged || ac
 	}
@@ -1055,7 +1143,7 @@ func (r *Root) scanSearch(force bool) {
 				continue
 			}
 			loaded[volume.Mount] = scan.Tree
-			loadedStale[volume.Mount] = scan.Stale
+			loadedStale[volume.Mount] = scan.Stale || scan.Incomplete
 		}
 		return func() {
 			r.search.Indexing = false

@@ -112,14 +112,22 @@ func (c *DiskIndexCache) Load(volume VolumeID) (*LoadedDiskIndex, error) {
 
 func (c *DiskIndexCache) load(volume VolumeID) (*LoadedDiskIndex, error) {
 	base, delta := c.Paths(volume)
-	mapped, mapErr := mapDiskIndex(base)
+	out, err := c.loadBase(base, base, delta, volume)
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		return out, err
+	}
+	return c.recoverRetiredBase(base, delta, volume)
+}
+
+func (c *DiskIndexCache) loadBase(loadPath, formalBase, delta string, volume VolumeID) (*LoadedDiskIndex, error) {
+	mapped, mapErr := mapDiskIndex(loadPath)
 	defer runtime.KeepAlive(mapped)
 	var b []byte
 	var err error
 	if mapErr == nil {
 		b = mapped.bytes()
 	} else {
-		b, err = readDiskIndexRegular(base)
+		b, err = readDiskIndexRegular(loadPath)
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +142,7 @@ func (c *DiskIndexCache) load(volume VolumeID) (*LoadedDiskIndex, error) {
 	if mapped != nil {
 		mapped.releasePages()
 	}
-	baseIdentity, err := restoreDiskIndexCoverage(base, b, decoded.tree, decoded.checksum, decoded.meta.LastEventID, false)
+	baseIdentity, err := restoreDiskIndexCoverage(formalBase, b, decoded.tree, decoded.checksum, decoded.meta.LastEventID, false)
 	if err != nil {
 		if mapErr == nil {
 			mapped.close()
@@ -179,6 +187,56 @@ func (c *DiskIndexCache) load(volume VolumeID) (*LoadedDiskIndex, error) {
 	n := meta.FileCount + meta.DirCount
 	out.Scan = ScanResult{Volume: volume, Tree: tree, TotalSize: meta.TotalSize, FileCount: meta.FileCount, DirCount: meta.DirCount, RecordsRead: n, RecordsExpected: n, UniqueSize: meta.TotalSize, UniqueFiles: meta.FileCount}
 	return out, nil
+}
+
+// recoverRetiredBase restores the newest valid retired base when a crash
+// happened between renaming the active base aside and publishing its replacement
+// on Windows.
+func (c *DiskIndexCache) recoverRetiredBase(base, delta string, volume VolumeID) (*LoadedDiskIndex, error) {
+	dir := filepath.Dir(base)
+	baseName := filepath.Base(base)
+	prefix := baseName + ".retired-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, os.ErrNotExist
+	}
+	bestPath := ""
+	var bestEvent, bestScannedAt uint64
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		formal, ok := diskIndexRetiredName(name)
+		if !ok || formal != baseName {
+			continue
+		}
+		cand := filepath.Join(dir, name)
+		b, readErr := readDiskIndexRegular(cand)
+		if readErr != nil {
+			continue
+		}
+		decoded, decErr := decodeDiskIndex(b, volume)
+		if decErr != nil {
+			continue
+		}
+		if _, covErr := restoreDiskIndexCoverage(base, b, decoded.tree, decoded.checksum, decoded.meta.LastEventID, false); covErr != nil {
+			continue
+		}
+		if bestPath == "" || decoded.meta.LastEventID > bestEvent || (decoded.meta.LastEventID == bestEvent && decoded.meta.ScannedAt > bestScannedAt) {
+			bestPath = cand
+			bestEvent = decoded.meta.LastEventID
+			bestScannedAt = decoded.meta.ScannedAt
+		}
+	}
+	if bestPath == "" {
+		return nil, os.ErrNotExist
+	}
+	if renameErr := os.Rename(bestPath, base); renameErr == nil {
+		_ = syncDiskIndexDirectory(base)
+		return c.loadBase(base, base, delta, volume)
+	}
+	return c.loadBase(bestPath, base, delta, volume)
 }
 
 // Save atomically publishes a compact Rust-v7 base and invalidates its delta.
@@ -343,6 +401,10 @@ func replaceDiskIndexFile(tmp, path string) error {
 }
 
 func cleanupUnlockedRetiredFor(path string) {
+	formalInfo, statErr := os.Lstat(path)
+	if statErr != nil || !formalInfo.Mode().IsRegular() || platform.DevEnvStorageIsReparse(formalInfo) {
+		return
+	}
 	dir := filepath.Dir(path)
 	prefix := filepath.Base(path) + ".retired-"
 	entries, err := os.ReadDir(dir)

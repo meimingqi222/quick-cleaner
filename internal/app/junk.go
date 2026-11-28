@@ -258,7 +258,7 @@ func acquireFreshVolumeIndex(ctx context.Context, owner diskOwner, v core.Volume
 	} else {
 		result, err = scanNativeVolume(ctx, v)
 	}
-	if err != nil || result == nil || result.Tree == nil || result.Stale {
+	if err != nil || result == nil || result.Tree == nil || result.Stale || result.Incomplete {
 		return nil, err
 	}
 	return result.Tree, nil
@@ -644,7 +644,7 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 			})
 		}
 		report.Merge(core.CleanTargets(ready, p))
-		var prunedTrees map[*core.SizeTree]*core.SizeTree
+		var prunedTrees map[*core.SizeTree]prunedTreeReplacement
 		var volTotal, volFree uint64
 		volSpaceOK := false
 		if !p.Cancelled() && len(treeSnapshots) > 0 {

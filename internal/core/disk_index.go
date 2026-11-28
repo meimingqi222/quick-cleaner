@@ -21,6 +21,9 @@ import (
 var (
 	ErrDiskIndexRebuildNeeded = errors.New("disk index needs an interactive rebuild")
 	ErrSourceUnavailable      = errors.New("disk index source unavailable")
+	// ErrJournalUnavailable signals that the live change journal (e.g. NTFS USN)
+	// is inactive or unavailable even though full volume scanning may still work.
+	ErrJournalUnavailable = errors.New("disk index journal unavailable")
 )
 
 type IndexWatermark struct {
@@ -30,11 +33,15 @@ type IndexWatermark struct {
 
 type IndexChanges struct {
 	Paths, MustRescan []string
-	Watermark         IndexWatermark
-	RequiresFullScan  bool
-	FullScanReason    string
-	RawEventCount     int
-	Incomplete        bool
+	// SecurityChanged carries directories that saw ACL/security updates; only
+	// directories overlapping known coverage gaps (blocked) are rescanned.
+	SecurityChanged  []string
+	HardLinkChanged  bool
+	Watermark        IndexWatermark
+	RequiresFullScan bool
+	FullScanReason   string
+	RawEventCount    int
+	Incomplete       bool
 }
 
 type DiskIndexSource interface {
@@ -52,10 +59,12 @@ type diskIndexWriter interface {
 }
 
 type volumeIndex struct {
-	gate      chan struct{}
-	cached    *ScanResult
-	watermark IndexWatermark
-	persist   indexPersistence
+	volume       VolumeID
+	gate         chan struct{}
+	cached       *ScanResult
+	watermark    IndexWatermark
+	hasWatermark bool
+	persist      indexPersistence
 }
 
 // DiskIndex shares immutable per-volume snapshots across scan, search and disk
@@ -120,11 +129,35 @@ func (m *DiskIndex) volumeEntry(volume VolumeID) *volumeIndex {
 		return v
 	}
 	v := &volumeIndex{
+		volume:  volume,
 		gate:    make(chan struct{}, 1),
 		persist: indexPersistence{changed: make(chan struct{})},
 	}
 	m.volumes[key] = v
 	return v
+}
+
+func (m *DiskIndex) knownVolumes(extra VolumeID) []VolumeID {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := make(map[string]struct{}, len(m.volumes)+1)
+	out := make([]VolumeID, 0, len(m.volumes)+1)
+	add := func(vol VolumeID) {
+		if vol.Mount == "" {
+			return
+		}
+		key := diskIndexPathKey(vol.Mount)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, vol)
+	}
+	add(extra)
+	for _, v := range m.volumes {
+		add(v.volume)
+	}
+	return out
 }
 
 func (m *DiskIndex) lookupVolumeEntry(volume VolumeID) *volumeIndex {
@@ -199,7 +232,7 @@ func (m *DiskIndex) Cached(ctx context.Context, volume VolumeID) (*ScanResult, e
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	v.cached, v.watermark = &loaded.Scan, loaded.Watermark()
+	v.cached, v.watermark, v.hasWatermark = &loaded.Scan, loaded.Watermark(), true
 	m.startTicker()
 	return v.cached, nil
 }
@@ -226,24 +259,26 @@ func (m *DiskIndex) Load(ctx context.Context, volume VolumeID) (*ScanResult, err
 	log.Printf("[disk index] phase=wait duration=%s", time.Since(started).Round(time.Millisecond))
 	var previous *ScanResult
 	var prevWM IndexWatermark
+	prevHasWM := false
 	m.adoptPersisted(v)
 	if v.cached != nil {
-		previous, prevWM = v.cached, v.watermark
+		previous, prevWM, prevHasWM = v.cached, v.watermark, v.hasWatermark
 	} else {
 		cacheStarted := time.Now()
 		loaded, err := m.cache.Load(volume)
 		log.Printf("[disk index] phase=cache-read duration=%s error=%v", time.Since(cacheStarted).Round(time.Millisecond), err)
 		if err == nil {
-			previous, prevWM = &loaded.Scan, loaded.Watermark()
+			previous, prevWM, prevHasWM = &loaded.Scan, loaded.Watermark(), true
 		}
 	}
 	var scan *ScanResult
 	var nextWM IndexWatermark
+	var hasWM bool
 	var err error
-	if previous == nil {
-		scan, nextWM, err = m.full(ctx, v, volume)
+	if previous == nil || !prevHasWM {
+		scan, nextWM, hasWM, err = m.full(ctx, v, volume)
 	} else {
-		scan, nextWM, err = m.refresh(ctx, v, previous, prevWM, false)
+		scan, nextWM, hasWM, err = m.refresh(ctx, v, previous, prevWM, false)
 	}
 	if err != nil {
 		if errors.Is(err, ErrSourceUnavailable) && previous != nil {
@@ -251,7 +286,7 @@ func (m *DiskIndex) Load(ctx context.Context, volume VolumeID) (*ScanResult, err
 				return nil, ctxErr
 			}
 			if v.cached == nil {
-				v.cached, v.watermark = previous, prevWM
+				v.cached, v.watermark, v.hasWatermark = previous, prevWM, prevHasWM
 			}
 			stale := *previous
 			stale.Stale = true
@@ -262,7 +297,7 @@ func (m *DiskIndex) Load(ctx context.Context, volume VolumeID) (*ScanResult, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	v.cached, v.watermark = scan, nextWM
+	v.cached, v.watermark, v.hasWatermark = scan, nextWM, hasWM
 	m.startTicker()
 	return scan, nil
 }
@@ -278,7 +313,7 @@ func (m *DiskIndex) startTicker() {
 				case <-m.ctx.Done():
 					return
 				case <-ticker.C:
-					if _, err := m.Advance(m.ctx); err != nil && !errors.Is(err, ErrDiskIndexRebuildNeeded) && !errors.Is(err, ErrSourceUnavailable) && !errors.Is(err, context.Canceled) {
+					if _, err := m.Advance(m.ctx); err != nil && !errors.Is(err, ErrDiskIndexRebuildNeeded) && !errors.Is(err, ErrSourceUnavailable) && !errors.Is(err, ErrJournalUnavailable) && !errors.Is(err, context.Canceled) {
 						log.Printf("[disk index] background replay: %v", err)
 					}
 				}
@@ -329,10 +364,10 @@ func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex) (bool, er
 		return false, err
 	}
 	m.adoptPersisted(v)
-	if v.cached == nil {
+	if v.cached == nil || !v.hasWatermark {
 		return false, nil
 	}
-	scan, wm, err := m.refresh(ctx, v, v.cached, v.watermark, true)
+	scan, wm, hasWM, err := m.refresh(ctx, v, v.cached, v.watermark, true)
 	if err != nil {
 		return false, err
 	}
@@ -340,8 +375,60 @@ func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex) (bool, er
 		return false, err
 	}
 	advanced := wm != v.watermark
-	v.cached, v.watermark = scan, wm
+	v.cached, v.watermark, v.hasWatermark = scan, wm, hasWM
 	return advanced, nil
+}
+
+// PrunePaths clones the volume's current cached snapshot inside v.gate and
+// removes confirmed-gone paths from it while keeping v.watermark strictly bound
+// to the latest replayed tree. This prevents a stale UI snapshot from
+// overwriting a newer background-replayed snapshot with an advanced watermark.
+func (m *DiskIndex) PrunePaths(ctx context.Context, volume VolumeID, gone []string) (*ScanResult, bool, error) {
+	if len(gone) == 0 {
+		return nil, false, nil
+	}
+	v := m.lookupVolumeEntry(volume)
+	if v == nil {
+		return nil, false, nil
+	}
+	select {
+	case v.gate <- struct{}{}:
+		defer func() { <-v.gate }()
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	case <-m.ctx.Done():
+		return nil, false, m.ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if err := m.ctx.Err(); err != nil {
+		return nil, false, m.ctx.Err()
+	}
+	m.adoptPersisted(v)
+	if v.cached == nil || v.cached.Tree == nil {
+		return nil, false, nil
+	}
+	var hitIDs []uint32
+	for _, path := range gone {
+		if idx, ok := v.cached.Tree.FindNodeByPath(path); ok && idx != v.cached.Tree.Root() {
+			hitIDs = append(hitIDs, idx)
+		}
+	}
+	if len(hitIDs) == 0 {
+		return v.cached, false, nil
+	}
+	clone := v.cached.Tree.Clone()
+	for _, idx := range hitIDs {
+		if clone.Valid(idx) && idx != clone.Root() {
+			clone.RemoveSubtreeInplace(idx)
+		}
+	}
+	updated := *v.cached
+	updated.Tree = clone
+	refreshDiskScanTotals(&updated)
+	v.cached = &updated
+	return v.cached, true, nil
 }
 
 func (m *DiskIndex) Remember(ctx context.Context, scan *ScanResult) error {
@@ -366,23 +453,30 @@ func (m *DiskIndex) Remember(ctx context.Context, scan *ScanResult) error {
 	m.adoptPersisted(v)
 	if v.cached == nil {
 		v.watermark = IndexWatermark{}
+		v.hasWatermark = false
 	}
 	v.cached = scan
 	return nil
 }
 
-func (m *DiskIndex) full(ctx context.Context, v *volumeIndex, volume VolumeID) (*ScanResult, IndexWatermark, error) {
+func (m *DiskIndex) full(ctx context.Context, v *volumeIndex, volume VolumeID) (*ScanResult, IndexWatermark, bool, error) {
 	// Capture before walking, so writes during the scan are replayed next time.
+	// If the volume has no active change journal (ErrJournalUnavailable), still
+	// perform the full scan without persisting a replayable watermark.
 	wm, err := m.source.Current(volume)
+	hasWM := true
+	if errors.Is(err, ErrJournalUnavailable) {
+		wm, hasWM, err = IndexWatermark{}, false, nil
+	}
 	if err != nil {
-		return nil, IndexWatermark{}, err
+		return nil, IndexWatermark{}, false, err
 	}
 	scanStarted := time.Now()
-	log.Printf("[disk index] phase=full-scan started")
+	log.Printf("[disk index] phase=full-scan started has_watermark=%v", hasWM)
 	scan, err := m.source.Scan(ctx, volume, false)
 	log.Printf("[disk index] phase=full-scan duration=%s spill=%v error=%v", time.Since(scanStarted).Round(time.Millisecond), scan.Spill != nil, err)
 	if err != nil {
-		return nil, IndexWatermark{}, err
+		return nil, IndexWatermark{}, false, err
 	}
 	persisted := false
 	// A scan past the spill threshold comes back without a tree: the raw records
@@ -394,24 +488,28 @@ func (m *DiskIndex) full(ctx context.Context, v *volumeIndex, volume VolumeID) (
 		built, err := BuildMacWalkSpillIndexWatermark(m.cache, volume, scan.SpillRoot, scan.Spill, scan.SpillBlocked, wm)
 		log.Printf("[disk index] phase=spill-build duration=%s error=%v", time.Since(spillStarted).Round(time.Millisecond), err)
 		if err != nil {
-			return nil, IndexWatermark{}, err
+			return nil, IndexWatermark{}, false, err
 		}
 		built.ElapsedMS = scan.ElapsedMS
 		scan = *built
 		persisted = true
 	}
 	if scan.Tree == nil || !scan.Tree.Valid(0) {
-		return nil, IndexWatermark{}, ErrDiskIndexCorrupt
+		return nil, IndexWatermark{}, false, ErrDiskIndexCorrupt
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, IndexWatermark{}, err
+		return nil, IndexWatermark{}, false, err
 	}
-	if !persisted {
-		m.queuePersistence(v, &scan, wm, false)
-	} else if _, err := m.cache.PruneOrphans(volume); err != nil {
-		log.Printf("[disk index] retired cache pruning: %v", err)
+	scan.Stale = false
+	scan.Incomplete = false
+	if hasWM {
+		if !persisted {
+			m.queuePersistence(v, &scan, wm, false)
+		} else if _, err := m.cache.PruneOrphansKeeping(m.knownVolumes(volume)...); err != nil {
+			log.Printf("[disk index] retired cache pruning: %v", err)
+		}
 	}
-	return &scan, wm, nil
+	return &scan, wm, hasWM, nil
 }
 
 const (
@@ -419,20 +517,23 @@ const (
 	interactiveReplayBudget    = 15 * time.Second
 )
 
-func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanResult, since IndexWatermark, background bool) (*ScanResult, IndexWatermark, error) {
-	rebuild := func(reason string) (*ScanResult, IndexWatermark, error) {
+func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanResult, since IndexWatermark, background bool) (*ScanResult, IndexWatermark, bool, error) {
+	rebuild := func(reason string) (*ScanResult, IndexWatermark, bool, error) {
 		log.Printf("[disk index] phase=rebuild reason=%s background=%v", reason, background)
 		if err := ctx.Err(); err != nil {
-			return nil, since, err
+			return nil, since, true, err
 		}
 		if background {
-			return nil, since, ErrDiskIndexRebuildNeeded
+			return nil, since, true, ErrDiskIndexRebuildNeeded
 		}
 		return m.full(ctx, v, original.Volume)
 	}
 	current, err := m.source.Current(original.Volume)
 	if errors.Is(err, ErrSourceUnavailable) {
-		return nil, since, err
+		return nil, since, true, err
+	}
+	if errors.Is(err, ErrJournalUnavailable) {
+		return rebuild("journal-unavailable")
 	}
 	if err != nil || current.Identity != since.Identity || current.Position < since.Position {
 		return rebuild(fmt.Sprintf("watermark current=%+v since=%+v error=%v", current, since, err))
@@ -448,6 +549,7 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 	deadline := time.Now().Add(interactiveReplayBudget)
 	refreshed := original
 	wm := since
+	stillIncomplete := original.Incomplete
 	for round := 0; round < maxRounds; round++ {
 		if round > 0 && (ctx.Err() != nil || !time.Now().Before(deadline)) {
 			break
@@ -456,21 +558,27 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 		changes, err := m.source.Changes(ctx, original.Volume.Mount, wm, m.cache.Root())
 		log.Printf("[disk index] phase=event-replay round=%d duration=%s error=%v", round, time.Since(replayStarted).Round(time.Millisecond), err)
 		if errors.Is(err, ErrSourceUnavailable) {
-			return nil, since, err
+			return nil, since, true, err
+		}
+		if errors.Is(err, ErrJournalUnavailable) {
+			return rebuild("journal-unavailable")
 		}
 		if err != nil || changes == nil {
 			return rebuild(fmt.Sprintf("replay error=%v", err))
 		}
-		log.Printf("[disk index] events round=%d raw=%d paths=%d rescan=%d incomplete=%v reason=%s since=%+v delivered=%+v", round, changes.RawEventCount, len(changes.Paths), len(changes.MustRescan), changes.Incomplete, changes.FullScanReason, wm, changes.Watermark)
+		log.Printf("[disk index] events round=%d raw=%d paths=%d rescan=%d sec=%d hardlink=%v incomplete=%v reason=%s since=%+v delivered=%+v", round, changes.RawEventCount, len(changes.Paths), len(changes.MustRescan), len(changes.SecurityChanged), changes.HardLinkChanged, changes.Incomplete, changes.FullScanReason, wm, changes.Watermark)
 		if changes.RequiresFullScan || changes.Watermark.Identity != wm.Identity || changes.Watermark.Position < wm.Position {
 			return rebuild("replay " + changes.FullScanReason)
 		}
-		if len(changes.Paths)+len(changes.MustRescan) > 0 {
+		if changes.HardLinkChanged {
+			return rebuild("hard-link-change")
+		}
+		if len(changes.Paths)+len(changes.MustRescan)+len(changes.SecurityChanged) > 0 {
 			refreshStarted := time.Now()
 			updated, err := refreshDiskIndex(ctx, *refreshed, changes, m.source)
 			log.Printf("[disk index] phase=apply-events round=%d duration=%s error=%v", round, time.Since(refreshStarted).Round(time.Millisecond), err)
 			if errors.Is(err, ErrSourceUnavailable) {
-				return nil, since, err
+				return nil, since, true, err
 			}
 			if err != nil {
 				return rebuild(fmt.Sprintf("apply events: %v", err))
@@ -479,17 +587,24 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 		}
 		progressed := changes.Watermark.Position > wm.Position
 		wm = changes.Watermark
+		stillIncomplete = changes.Incomplete
 		if background || !changes.Incomplete || !progressed {
 			break
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, since, err
+		return nil, since, true, err
+	}
+	if refreshed.Incomplete != stillIncomplete || refreshed.Stale {
+		copyScan := *refreshed
+		copyScan.Incomplete = stillIncomplete
+		copyScan.Stale = false
+		refreshed = &copyScan
 	}
 	if refreshed != original || wm != since {
 		m.queuePersistence(v, refreshed, wm, true)
 	}
-	return refreshed, wm, nil
+	return refreshed, wm, true, nil
 }
 
 type lstatOutcome struct {
@@ -560,6 +675,30 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 		}
 		mustSeen[key] = struct{}{}
 		mustRoots = append(mustRoots, path)
+	}
+	// When ACL/security descriptors change on or around a previously blocked
+	// subtree, rescan the blocked root so restored access clears the gap.
+	if len(changes.SecurityChanged) > 0 && len(original.Tree.blocked) > 0 {
+		for _, raw := range changes.SecurityChanged {
+			path := canonicalIndexPath(source, raw)
+			if !diskIndexPathWithin(path, mount) || ignoredIndexPath(source, path, mount) {
+				continue
+			}
+			for _, blocked := range original.Tree.blocked {
+				if !diskIndexPathWithin(blocked, path) && !diskIndexPathWithin(path, blocked) {
+					continue
+				}
+				bKey := diskIndexPathKey(blocked)
+				if bKey == mountKey {
+					return ScanResult{}, ErrDiskIndexRebuildNeeded
+				}
+				if _, dup := mustSeen[bKey]; dup {
+					continue
+				}
+				mustSeen[bKey] = struct{}{}
+				mustRoots = append(mustRoots, blocked)
+			}
+		}
 	}
 	mustRoots = coalesceDiskIndexRoots(mustRoots)
 
@@ -634,6 +773,26 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 	rescanned := make(diskIndexPathSet, len(roots))
 	for _, root := range roots {
 		rescanned.add(root)
+	}
+	// Cross-directory NTFS hard links share one file record across multiple
+	// ancestor chains, and v7 caches do not retain extraParents. A size change
+	// or deletion on a cross-directory hard-linked file cannot be applied safely
+	// to a single parent path without drifting the other parent directories.
+	for _, change := range files {
+		if rescanned.contains(change.path) {
+			continue
+		}
+		if change.removed {
+			if idx, ok := original.Tree.FindNodeByPath(change.path); ok && len(original.Tree.extraParents[idx]) > 0 {
+				return ScanResult{}, ErrDiskIndexRebuildNeeded
+			}
+			continue
+		}
+		if original.Tree.ntfs {
+			if crossDir, known := platform.FileHasCrossDirHardLinks(change.path); crossDir || !known {
+				return ScanResult{}, ErrDiskIndexRebuildNeeded
+			}
+		}
 	}
 	var estimated uint64
 	for _, root := range roots {

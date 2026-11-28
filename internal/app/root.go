@@ -31,6 +31,10 @@ type rememberDiskOwner interface {
 	Remember(context.Context, *core.ScanResult) error
 }
 
+type pruneDiskOwner interface {
+	PrunePaths(context.Context, core.VolumeID, []string) (*core.ScanResult, bool, error)
+}
+
 type flushDiskOwner interface {
 	Flush(context.Context) error
 }

@@ -495,10 +495,13 @@ func (t *SizeTree) hiddenNTFSMetadata(idx uint32) bool {
 	if !t.ntfs || !t.Valid(idx) {
 		return false
 	}
+	// Do not key metadata visibility on slot index < 16: v7 compaction drops
+	// unused MFT slots and renumbers ordinary $-prefixed directories like $user
+	// into low slots. Rely on metadata names instead.
 	return t.matchNodeName(idx, func(name []byte) bool {
-		return (idx < 16 && ((len(name) > 0 && name[0] == '$') || (len(name) == 1 && name[0] == '.'))) || isNTFSMetaNameBytes(name)
+		return (len(name) == 1 && name[0] == '.') || isNTFSMetaNameBytes(name)
 	}, func(name string) bool {
-		return (idx < 16 && (strings.HasPrefix(name, "$") || name == ".")) || IsNTFSMetaName(name)
+		return name == "." || IsNTFSMetaName(name)
 	})
 }
 
@@ -764,6 +767,20 @@ func (t *SizeTree) RemoveSubtree(idx uint32, size, files uint64) {
 			stack = append(stack, child)
 		}
 		slot := t.slot(cur)
+		if !slot.IsDir && len(t.extraParents) > 0 {
+			if extras := t.extraParents[cur]; len(extras) > 0 {
+				fileSize := slot.Size
+				for _, ep := range extras {
+					if ep != slot.Parent && t.Valid(ep) {
+						t.ancestors(ep, func(e *treeSlot) {
+							e.Size = saturatingSub(e.Size, fileSize)
+							e.files = saturatingSub(e.files, 1)
+						})
+					}
+				}
+				delete(t.extraParents, cur)
+			}
+		}
 		slot.Used = false
 		t.setSlot(cur, slot)
 		if old, ok := t.childNames[cur]; ok {
@@ -873,6 +890,11 @@ func (t *SizeTree) UpsertFileWithMtime(path string, size, mtime uint64) bool {
 			slot.Mtime = mtime
 			t.setSlot(idx, slot)
 			t.ancestors(parent, func(e *treeSlot) { e.Size = saturatingAdd(saturatingSub(e.Size, old), size) })
+			for _, ep := range t.extraParents[idx] {
+				if ep != parent && t.Valid(ep) {
+					t.ancestors(ep, func(e *treeSlot) { e.Size = saturatingAdd(saturatingSub(e.Size, old), size) })
+				}
+			}
 			return true
 		}
 		t.RemoveSubtreeInplace(idx)
@@ -1645,6 +1667,11 @@ type ScanResult struct {
 	// Stale is true when the live index source was unavailable and Load fell
 	// back to a previously persisted or in-memory snapshot.
 	Stale bool
+	// Incomplete is true when bounded incremental replay stopped before
+	// catching up to the live journal/event head. The delivered watermark is
+	// preserved for subsequent resume, but callers requiring fresh snapshots
+	// must not treat an incomplete replay as current.
+	Incomplete bool
 }
 
 func (s *ScanResult) RemovePath(path string) {

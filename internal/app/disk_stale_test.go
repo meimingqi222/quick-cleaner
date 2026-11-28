@@ -290,3 +290,47 @@ func TestScanSizesMultiVolumeCachedAndAvailable(t *testing.T) {
 		t.Fatalf("empty volume list did not fall back to '/': got=%d peekCalls=%v", len(gotFallback), owner.peekCalls)
 	}
 }
+
+// P1-3: A bounded incremental replay that exited with Incomplete must be
+// surfaced as stale in Disk Lens / Search and rejected by Smart Clean and
+// Declutter so they fall back to live traversal.
+func TestIncompleteReplayTreatedAsStaleAndRejectedByConsumers(t *testing.T) {
+	r, q := testRoot(t)
+	r.settings.Language = core.English
+	dir := t.TempDir()
+	vol := core.VolumeFromMountPoint(dir)
+	partialTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: filepath.Join(dir, "partial.bin"), Size: 1024},
+	})
+	owner := &stubDiskOwner{
+		results: map[string]*core.ScanResult{
+			vol.Mount: {Volume: vol, Tree: partialTree, TotalSize: 1024, FileCount: 1, Incomplete: true},
+		},
+		peeked: map[string]*core.ScanResult{
+			vol.Mount: {Volume: vol, Tree: partialTree, TotalSize: 1024, FileCount: 1, Incomplete: true},
+		},
+	}
+	r.diskOwner = owner
+	r.disk.Volume = vol
+
+	r.scanDisk()
+	dispatchNext(t, q)
+
+	if !r.disk.Stale || !r.treeStale || !r.searchTreeStale[vol.Mount] || !r.search.Stale {
+		t.Fatalf("incomplete scan did not set stale flags: disk=%v tree=%v searchMap=%v search=%v",
+			r.disk.Stale, r.treeStale, r.searchTreeStale[vol.Mount], r.search.Stale)
+	}
+	if !strings.Contains(strings.ToLower(r.dashboard.StatusText), "partially caught up") {
+		t.Fatalf("unexpected status for incomplete scan: %q", r.dashboard.StatusText)
+	}
+	if got := volumeIndexes(r); len(got) != 0 {
+		t.Fatalf("incomplete tree leaked into volumeIndexes: %d", len(got))
+	}
+	if tree, err := acquireFreshVolumeIndex(context.Background(), owner, vol); err != nil || tree != nil {
+		t.Fatalf("acquireFreshVolumeIndex accepted incomplete snapshot: tree=%v err=%v", tree, err)
+	}
+	if tree := resolveDeclutterTree(filepath.Join(dir, "sub"), nil, owner, []core.VolumeID{vol}, nil); tree != nil {
+		t.Fatalf("resolveDeclutterTree accepted incomplete snapshot: %v", tree)
+	}
+}

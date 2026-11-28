@@ -11,9 +11,13 @@ import (
 
 var (
 	// ErrUSNUnavailable signals that the USN journal cannot be queried or read on
-	// this volume or platform (e.g. non-NTFS, journal inactive, insufficient
-	// privilege, or non-Windows OS).
+	// this volume or platform (e.g. non-NTFS, insufficient privilege, or
+	// non-Windows OS).
 	ErrUSNUnavailable = errors.New("usn journal unavailable")
+	// ErrUSNJournalInactive signals an NTFS volume whose USN change journal is
+	// not active or is being deleted; full MFT scanning remains possible without
+	// persisting a replayable journal watermark.
+	ErrUSNJournalInactive = errors.New("usn journal inactive")
 	// ErrUSNMalformed signals a truncated or invalid USN journal buffer/record.
 	ErrUSNMalformed = errors.New("malformed usn journal record")
 
@@ -100,12 +104,19 @@ type USNRecord struct {
 // USNChanges is the reduced incremental change set produced from a USN batch.
 type USNChanges struct {
 	Paths, MustRescan []string
-	JournalID         uint64
-	NextUSN           int64
-	RequiresFullScan  bool
-	FullScanReason    string
-	RawEventCount     int
-	Incomplete        bool
+	// SecurityChanged carries directories that saw USNReasonSecurityChange so
+	// callers can rescan previously unreadable/blocked subtrees whose ACLs were
+	// restored without rescanning healthy directories.
+	SecurityChanged []string
+	// HardLinkChanged reports that at least one non-metadata entry observed
+	// USNReasonHardLinkChange and cannot be reconciled by single-path updates.
+	HardLinkChanged  bool
+	JournalID        uint64
+	NextUSN          int64
+	RequiresFullScan bool
+	FullScanReason   string
+	RawEventCount    int
+	Incomplete       bool
 }
 
 // ParseUSNRecords parses the output buffer returned by FSCTL_READ_USN_JOURNAL.
@@ -424,15 +435,22 @@ func ReduceUSNRecords(
 		return full, true
 	}
 
-	var paths []string
-	var mustRescan []string
-	for _, rec := range records {
+	type usnPathCandidate struct {
+		path      string
+		renameNew bool
+		seq       int
+	}
+	var paths []usnPathCandidate
+	var mustRescan []usnPathCandidate
+	var securityChanged []usnPathCandidate
+	for seq, rec := range records {
 		isDir := rec.FileAttributes&usnFileAttrDirectory != 0
-		var needPath, needRescan bool
+		var needPath, needRescan, needSecurity bool
 		if isDir {
 			hasRescan := rec.Reason&usnDirRescanMask != 0
 			hasRemove := rec.Reason&usnDirRemoveMask != 0
-			if !hasRescan && !hasRemove {
+			hasSecurity := rec.Reason&USNReasonSecurityChange != 0
+			if !hasRescan && !hasRemove && !hasSecurity {
 				continue
 			}
 			if hasRemove && rec.Reason&USNReasonFileDelete != 0 && rec.Reason&USNReasonRenameNewName == 0 {
@@ -441,8 +459,11 @@ func ReduceUSNRecords(
 				needPath = true
 			} else if hasRescan {
 				needRescan = true
-			} else {
+			} else if hasRemove {
 				needPath = true
+			}
+			if hasSecurity && !needRescan && !needPath {
+				needSecurity = true
 			}
 		} else {
 			if rec.Reason&usnFileRelevantMask == 0 {
@@ -482,16 +503,62 @@ func ReduceUSNRecords(
 		if normCache != "" && usnPathWithin(fullPath, normCache) {
 			continue
 		}
+		if rec.Reason&USNReasonHardLinkChange != 0 {
+			res.HardLinkChanged = true
+		}
+		cand := usnPathCandidate{
+			path:      fullPath,
+			renameNew: rec.Reason&USNReasonRenameNewName != 0,
+			seq:       seq,
+		}
 		if needRescan {
-			mustRescan = append(mustRescan, fullPath)
+			mustRescan = append(mustRescan, cand)
 		}
 		if needPath {
-			paths = append(paths, fullPath)
+			paths = append(paths, cand)
+		}
+		if needSecurity {
+			securityChanged = append(securityChanged, cand)
 		}
 	}
 
-	res.Paths = sortAndCompactUSNPaths(paths)
-	res.MustRescan = sortAndCompactUSNPaths(mustRescan)
+	compactCandidates := func(cands []usnPathCandidate) []string {
+		if len(cands) == 0 {
+			return nil
+		}
+		slices.SortFunc(cands, func(a, b usnPathCandidate) int {
+			if cmp := strings.Compare(strings.ToLower(a.path), strings.ToLower(b.path)); cmp != 0 {
+				return cmp
+			}
+			// Prefer RENAME_NEW_NAME, then latest USN sequence so case-only
+			// renames (Foo.txt -> foo.txt) always retain the new spelling.
+			if a.renameNew != b.renameNew {
+				if a.renameNew {
+					return -1
+				}
+				return 1
+			}
+			if a.seq != b.seq {
+				if a.seq > b.seq {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.path, b.path)
+		})
+		out := make([]string, 0, len(cands))
+		for _, c := range cands {
+			if len(out) > 0 && strings.EqualFold(out[len(out)-1], c.path) {
+				continue
+			}
+			out = append(out, c.path)
+		}
+		return out
+	}
+
+	res.Paths = compactCandidates(paths)
+	res.MustRescan = compactCandidates(mustRescan)
+	res.SecurityChanged = compactCandidates(securityChanged)
 	return res
 }
 
@@ -590,17 +657,4 @@ func isUSNMetadataPath(fullPath, normMount string) bool {
 	}
 	first, _, _ := strings.Cut(rel, `\`)
 	return isUSNRootMetadataName(first)
-}
-
-func sortAndCompactUSNPaths(paths []string) []string {
-	if len(paths) == 0 {
-		return nil
-	}
-	slices.SortFunc(paths, func(a, b string) int {
-		if cmp := strings.Compare(strings.ToLower(a), strings.ToLower(b)); cmp != 0 {
-			return cmp
-		}
-		return strings.Compare(a, b)
-	})
-	return slices.CompactFunc(paths, strings.EqualFold)
 }

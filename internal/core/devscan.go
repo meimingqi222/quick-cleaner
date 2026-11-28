@@ -734,8 +734,8 @@ func stopsWithoutBuildSiblingBytes(name []byte) bool {
 	}
 }
 
-func ntfsMetaDirBytes(idx uint32, name []byte) bool {
-	if idx < 16 && ((len(name) > 0 && name[0] == '$') || (len(name) == 1 && name[0] == '.')) {
+func ntfsMetaDirBytes(_ uint32, name []byte) bool {
+	if len(name) == 1 && name[0] == '.' {
 		return true
 	}
 	if len(name) == 0 {
@@ -803,10 +803,10 @@ func stopsWithoutBuildSibling(name string) bool {
 	}
 }
 
-// ntfsMetaDir matches Rust's MFT walker: early records named like metadata, and
-// the shared meta-name list, are not project trees.
-func ntfsMetaDir(idx uint32, name string) bool {
-	if idx < 16 && (strings.HasPrefix(name, "$") || name == ".") {
+// ntfsMetaDir excludes NTFS metadata directories independently of slot number,
+// since v7 cache compaction renumbers ordinary $-prefixed directories below 16.
+func ntfsMetaDir(_ uint32, name string) bool {
+	if name == "." {
 		return true
 	}
 	if name == "" {

@@ -88,9 +88,12 @@ func TestMFTDomainRefusesInvalidRootAndCancellation(t *testing.T) {
 }
 
 func TestBuildMFTPersistenceSafetyOrphansAndFutureMtime(t *testing.T) {
-	root := t.TempDir()
+	// Use a short synthetic volume mount rather than t.TempDir() so the
+	// hex-encoded cache + coverage filename never approaches the 255-byte
+	// NTFS component limit regardless of the host TEMP path length.
+	vol := VolumeFromDriveLetter('Z')
+	root := vol.Mount
 	cacheDir := t.TempDir()
-	vol := VolumeFromMountPoint(root)
 
 	raw := platform.MFTScanResult{
 		Volume:          vol,
@@ -190,5 +193,56 @@ func TestBuildMFTPersistenceSafetyOrphansAndFutureMtime(t *testing.T) {
 	}
 	if loaded.Scan.Tree.SizeOf(idx) != 2048 || loaded.Scan.Tree.slot(idx).Mtime != math.MaxUint32 {
 		t.Fatalf("reloaded future.bin mismatch: size=%d mtime=%d", loaded.Scan.Tree.SizeOf(idx), loaded.Scan.Tree.slot(idx).Mtime)
+	}
+}
+
+// P2-3: Compaction during v7 cache Save renumbers slots below 16. Ordinary
+// $-prefixed directories such as "$user" must remain visible after reload,
+// while true NTFS reserved metadata names ("$MFT", ".") stay hidden.
+func TestMFTCompactedDollarUserDirRemainsVisible(t *testing.T) {
+	vol := VolumeFromDriveLetter('Y')
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := platform.MFTScanResult{
+		Volume:          vol,
+		RootRecord:      platform.MFTRootRecord,
+		Entries:         make([]platform.MFTEntry, 24),
+		RecordsExpected: 24,
+	}
+	raw.Entries[0] = platform.MFTEntry{Parent: 5, Name: "$MFT", Used: true, Size: 40}
+	raw.Entries[5] = platform.MFTEntry{Parent: 5, Name: ".", Used: true, IsDir: true}
+	raw.Entries[16] = platform.MFTEntry{Parent: 5, Name: "$user", Used: true, IsDir: true}
+	raw.Entries[17] = platform.MFTEntry{Parent: 16, Name: "notes.txt", Used: true, Size: 99}
+
+	got, err := BuildMFTScanResult(context.Background(), raw, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Save(vol, got.Tree, 7); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := cache.Load(vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	tree := loaded.Scan.Tree
+	idx, ok := tree.FindNodeByPath(filepath.Join(vol.Mount, "$user"))
+	if !ok || idx >= 16 {
+		t.Fatalf("expected compacted $user at slot < 16, got idx=%d ok=%v", idx, ok)
+	}
+	children := tree.Children(0)
+	if len(children) != 1 || children[0].Name != "$user" {
+		t.Fatalf("Children(0) = %+v, want [$user] visible and $MFT hidden", children)
+	}
+	if hits := tree.Search("$user", 10); len(hits) != 1 || hits[0].Name != "$user" {
+		t.Fatalf("Search($user) = %+v, want 1 hit", hits)
+	}
+	if hits := tree.Search("$MFT", 10); len(hits) != 0 {
+		t.Fatalf("Search($MFT) = %+v, want 0 hits", hits)
 	}
 }

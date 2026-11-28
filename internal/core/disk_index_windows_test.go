@@ -122,7 +122,6 @@ func TestWindowsDiskIndexMapSourceErr(t *testing.T) {
 		{"access-denied", windows.ERROR_ACCESS_DENIED},
 		{"wrapped-access-denied", &os.PathError{Op: "open", Path: `\\.\C:`, Err: windows.ERROR_ACCESS_DENIED}},
 		{"privilege-not-held", windows.ERROR_PRIVILEGE_NOT_HELD},
-		{"journal-not-active", windows.ERROR_JOURNAL_NOT_ACTIVE},
 		{"invalid-function", windows.ERROR_INVALID_FUNCTION},
 		{"not-supported", windows.ERROR_NOT_SUPPORTED},
 		{"unrecognized-volume", windows.ERROR_UNRECOGNIZED_VOLUME},
@@ -133,6 +132,30 @@ func TestWindowsDiskIndexMapSourceErr(t *testing.T) {
 			mapped := mapWindowsSourceErr(tc.err)
 			if !errors.Is(mapped, ErrSourceUnavailable) {
 				t.Fatalf("mapWindowsSourceErr(%v) = %v, want ErrSourceUnavailable", tc.err, mapped)
+			}
+			if !errors.Is(mapped, tc.err) {
+				t.Fatalf("mapWindowsSourceErr(%v) lost original cause: %v", tc.err, mapped)
+			}
+		})
+	}
+
+	journalCases := []struct {
+		name string
+		err  error
+	}{
+		{"usn-journal-inactive", platform.ErrUSNJournalInactive},
+		{"wrapped-usn-journal-inactive", fmt.Errorf("query: %w", platform.ErrUSNJournalInactive)},
+		{"journal-not-active", windows.ERROR_JOURNAL_NOT_ACTIVE},
+		{"journal-delete-in-progress", windows.ERROR_JOURNAL_DELETE_IN_PROGRESS},
+	}
+	for _, tc := range journalCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mapped := mapWindowsSourceErr(tc.err)
+			if !errors.Is(mapped, ErrJournalUnavailable) {
+				t.Fatalf("mapWindowsSourceErr(%v) = %v, want ErrJournalUnavailable", tc.err, mapped)
+			}
+			if errors.Is(mapped, ErrSourceUnavailable) {
+				t.Fatalf("journal inactive error %v must not map to ErrSourceUnavailable: %v", tc.err, mapped)
 			}
 			if !errors.Is(mapped, tc.err) {
 				t.Fatalf("mapWindowsSourceErr(%v) lost original cause: %v", tc.err, mapped)

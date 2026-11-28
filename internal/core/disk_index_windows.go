@@ -94,8 +94,11 @@ func mapWindowsSourceErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, ErrSourceUnavailable) {
+	if errors.Is(err, ErrSourceUnavailable) || errors.Is(err, ErrJournalUnavailable) {
 		return err
+	}
+	if errors.Is(err, platform.ErrUSNJournalInactive) {
+		return fmt.Errorf("%w: %w", ErrJournalUnavailable, err)
 	}
 	if errors.Is(err, platform.ErrUSNUnavailable) ||
 		errors.Is(err, platform.ErrMFTUnsupported) ||
@@ -105,10 +108,11 @@ func mapWindowsSourceErr(err error) error {
 	var errno windows.Errno
 	if errors.As(err, &errno) {
 		switch errno {
+		case windows.ERROR_JOURNAL_NOT_ACTIVE,
+			windows.ERROR_JOURNAL_DELETE_IN_PROGRESS:
+			return fmt.Errorf("%w: %w", ErrJournalUnavailable, err)
 		case windows.ERROR_ACCESS_DENIED,
 			windows.ERROR_PRIVILEGE_NOT_HELD,
-			windows.ERROR_JOURNAL_NOT_ACTIVE,
-			windows.ERROR_JOURNAL_DELETE_IN_PROGRESS,
 			windows.ERROR_INVALID_FUNCTION,
 			windows.ERROR_NOT_SUPPORTED,
 			windows.ERROR_UNRECOGNIZED_VOLUME,
@@ -139,6 +143,8 @@ func adaptUSNChanges(u *platform.USNChanges) *IndexChanges {
 	return &IndexChanges{
 		Paths:            u.Paths,
 		MustRescan:       u.MustRescan,
+		SecurityChanged:  u.SecurityChanged,
+		HardLinkChanged:  u.HardLinkChanged,
 		Watermark:        IndexWatermark{Position: pos, Identity: u.JournalID},
 		RequiresFullScan: reqFull,
 		FullScanReason:   reason,

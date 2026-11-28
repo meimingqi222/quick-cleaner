@@ -88,7 +88,7 @@ func (m *DiskIndex) persistSnapshots(v *volumeIndex) {
 			}
 		}
 		if err == nil && (!r.incremental || result.Compacted) {
-			if _, pruneErr := m.cache.PruneOrphans(r.scan.Volume); pruneErr != nil {
+			if _, pruneErr := m.cache.PruneOrphansKeeping(m.knownVolumes(r.scan.Volume)...); pruneErr != nil {
 				log.Printf("[disk index] retired cache pruning: %v", pruneErr)
 			}
 		}

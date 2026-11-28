@@ -827,3 +827,365 @@ func TestValidateDiskTreeUnusedTombstoneParentPolicy(t *testing.T) {
 		t.Fatal("validateDiskTree relaxed live-node parent invariant")
 	}
 }
+
+func TestDiskIndexPrunePathsPreservesNewerBackgroundReplay(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	keepPath := filepath.Join(root, "keep.bin")
+	gonePath := filepath.Join(root, "gone.bin")
+	newPath := filepath.Join(root, "new-bg.bin")
+	if err := os.WriteFile(keepPath, make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gonePath, make([]byte, 200), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newMultiVolumeTestSource()
+	st := &testVolumeSourceState{watermark: IndexWatermark{Identity: 1, Position: 10}}
+	src.set(root, st)
+
+	idx := NewDiskIndexWithCache(ctx, cache, src)
+	t.Cleanup(idx.Close)
+	initial, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.FileCount != 2 {
+		t.Fatalf("initial FileCount = %d, want 2", initial.FileCount)
+	}
+
+	// Background Advance adds new-bg.bin and advances watermark to 20.
+	if err := os.WriteFile(newPath, make([]byte, 300), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src.mu.Lock()
+	st.watermark = IndexWatermark{Identity: 1, Position: 20}
+	st.changes = &IndexChanges{
+		Paths:     []string{newPath},
+		Watermark: st.watermark,
+	}
+	src.mu.Unlock()
+	advanced, err := idx.Advance(ctx)
+	if err != nil || !advanced {
+		t.Fatalf("Advance = (%v, %v), want (true, nil)", advanced, err)
+	}
+
+	// User deletes gone.bin while UI still held the pre-Advance snapshot.
+	if err := os.Remove(gonePath); err != nil {
+		t.Fatal(err)
+	}
+	pruned, changed, err := idx.PrunePaths(ctx, vol, []string{gonePath})
+	if err != nil || !changed || pruned == nil {
+		t.Fatalf("PrunePaths = (%v, %v, %v), want changed non-nil", pruned, changed, err)
+	}
+	if _, ok := pruned.Tree.FindNodeByPath(gonePath); ok {
+		t.Fatal("pruned tree still contains gone.bin")
+	}
+	if _, ok := pruned.Tree.FindNodeByPath(newPath); !ok {
+		t.Fatal("PrunePaths lost background-replayed new-bg.bin")
+	}
+	if peek := idx.Peek(vol); peek != pruned {
+		t.Fatal("DiskIndex.Peek did not expose pruned latest snapshot")
+	}
+	if v := idx.lookupVolumeEntry(vol); v == nil || v.watermark.Position != 20 {
+		t.Fatalf("watermark drifted: %+v", v)
+	}
+}
+
+func TestDiskIndexJournalUnavailableStillPerformsFullScan(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	if err := os.WriteFile(filepath.Join(root, "a.bin"), make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newMultiVolumeTestSource()
+	st := &testVolumeSourceState{currentErr: ErrJournalUnavailable}
+	src.set(root, st)
+
+	idx := NewDiskIndexWithCache(ctx, cache, src)
+	t.Cleanup(idx.Close)
+
+	res1, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatalf("Load with inactive journal failed: %v", err)
+	}
+	if res1.Stale || res1.Incomplete || res1.FileCount != 1 {
+		t.Fatalf("unexpected scan result: %+v", res1)
+	}
+	if err := idx.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Load(vol); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("inactive-journal scan must not persist replayable cache, got err=%v", err)
+	}
+
+	// Second Load must perform another full scan rather than trusting an
+	// unwatermarked snapshot as caught up.
+	res2, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatalf("second Load failed: %v", err)
+	}
+	if res2.Stale || st.fullScans != 2 {
+		t.Fatalf("expected 2 full scans without journal, got fullScans=%d stale=%v", st.fullScans, res2.Stale)
+	}
+}
+
+func TestDiskIndexIncompleteReplayMarksResultUntilCaughtUp(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	f1 := filepath.Join(root, "one.bin")
+	if err := os.WriteFile(f1, make([]byte, 50), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newMultiVolumeTestSource()
+	st := &testVolumeSourceState{watermark: IndexWatermark{Identity: 9, Position: 100}}
+	src.set(root, st)
+
+	idx := NewDiskIndexWithCache(ctx, cache, src)
+	t.Cleanup(idx.Close)
+	if _, err := idx.Load(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+
+	// Source reports Incomplete without advancing past 150 (e.g. cap/EOF hit).
+	src.mu.Lock()
+	st.watermark = IndexWatermark{Identity: 9, Position: 500}
+	st.changes = &IndexChanges{
+		Watermark:  IndexWatermark{Identity: 9, Position: 150},
+		Incomplete: true,
+	}
+	src.mu.Unlock()
+
+	partial, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !partial.Incomplete || partial.Stale {
+		t.Fatalf("expected Incomplete=true Stale=false, got %+v", partial)
+	}
+
+	// Once replay finishes without Incomplete, the flag clears.
+	src.mu.Lock()
+	st.changes = &IndexChanges{
+		Watermark:  IndexWatermark{Identity: 9, Position: 500},
+		Incomplete: false,
+	}
+	src.mu.Unlock()
+
+	caughtUp, err := idx.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caughtUp.Incomplete || caughtUp.Stale {
+		t.Fatalf("expected caught-up result, got %+v", caughtUp)
+	}
+}
+
+func TestDiskIndexSecurityChangedRescansBlockedSubtreeOnly(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	blockedDir := filepath.Join(root, "locked")
+	otherDir := filepath.Join(root, "open")
+	if err := os.MkdirAll(blockedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(blockedDir, "revealed.bin")
+	if err := os.WriteFile(secret, make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree := SizeTreeFromSnapshot(vol, []TreeSnapshotEntry{
+		{Path: root, IsDir: true},
+		{Path: blockedDir, IsDir: true},
+		{Path: otherDir, IsDir: true},
+	})
+	tree.SetBlockedSubtrees([]string{blockedDir})
+	orig := ScanResult{Volume: vol, Tree: tree}
+
+	src := newMultiVolumeTestSource()
+	st := &testVolumeSourceState{}
+	src.set(root, st)
+
+	// Unblocked SecurityChanged must NOT trigger any subtree rescan.
+	noRescan, err := refreshDiskIndex(ctx, orig, &IndexChanges{SecurityChanged: []string{otherDir}}, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.subScans != 0 || len(noRescan.Tree.BlockedSubtrees()) != 1 {
+		t.Fatalf("unblocked security change rescanned=%d blocked=%v", st.subScans, noRescan.Tree.BlockedSubtrees())
+	}
+
+	// SecurityChanged on the blocked dir itself rescans it and clears coverage gap.
+	healed, err := refreshDiskIndex(ctx, orig, &IndexChanges{SecurityChanged: []string{blockedDir}}, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.subScans != 1 || len(healed.Tree.BlockedSubtrees()) != 0 {
+		t.Fatalf("blocked security change did not heal gap: subScans=%d blocked=%v", st.subScans, healed.Tree.BlockedSubtrees())
+	}
+	if _, ok := healed.Tree.FindNodeByPath(secret); !ok {
+		t.Fatal("rescanned blocked subtree missing revealed.bin")
+	}
+}
+
+func TestDiskIndexHardLinkChangeTriggersRebuild(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	vol := VolumeFromMountPoint(root)
+	if err := os.WriteFile(filepath.Join(root, "f.bin"), make([]byte, 32), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newMultiVolumeTestSource()
+	st := &testVolumeSourceState{watermark: IndexWatermark{Identity: 3, Position: 10}}
+	src.set(root, st)
+
+	idx := NewDiskIndexWithCache(ctx, cache, src)
+	t.Cleanup(idx.Close)
+	if _, err := idx.Load(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+	src.mu.Lock()
+	st.watermark = IndexWatermark{Identity: 3, Position: 20}
+	st.changes = &IndexChanges{Watermark: st.watermark, HardLinkChanged: true}
+	src.mu.Unlock()
+
+	if _, err := idx.Load(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+	if st.fullScans != 2 {
+		t.Fatalf("HardLinkChanged did not trigger rebuild: fullScans=%d", st.fullScans)
+	}
+}
+
+func TestDiskIndexCacheRecoversRetiredBaseAndPreservesOnPrune(t *testing.T) {
+	c, v, _ := diskCacheFixture(t)
+	tree := SizeTreeFromSnapshot(v, []TreeSnapshotEntry{
+		{Path: v.Mount, IsDir: true},
+		{Path: filepath.Join(v.Mount, "alpha.bin"), Size: 512},
+	})
+	if _, err := c.Save(v, tree, 77); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := c.Paths(v)
+	retired := base + ".retired-0123456789abcdef"
+	if err := os.Rename(base, retired); err != nil {
+		t.Fatal(err)
+	}
+
+	// PruneOrphans must NOT delete the retired backup or its coverage when
+	// the formal base file is missing (simulated Windows mid-replace crash).
+	if _, err := c.PruneOrphans(v); err != nil {
+		t.Fatalf("PruneOrphans failed: %v", err)
+	}
+	if _, err := os.Lstat(retired); err != nil {
+		t.Fatalf("PruneOrphans deleted the only retired backup: %v", err)
+	}
+
+	// Load must recover the retired base and restore the formal base path.
+	loaded, err := c.Load(v)
+	if err != nil {
+		t.Fatalf("Load failed to recover retired base: %v", err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	if loaded.LastEventID != 77 || loaded.TotalSize != 512 {
+		t.Fatalf("recovered index mismatch: %+v", loaded.DiskIndexMetadata)
+	}
+	if _, err := os.Lstat(base); err != nil {
+		t.Fatalf("formal base was not restored on recovery: %v", err)
+	}
+}
+
+func TestDiskIndexCachePruneOrphansKeepingRespectsDeltaMtimeAndActiveVolumes(t *testing.T) {
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use short synthetic mounts so hex-encoded cache+coverage filenames never
+	// hit the 255-char NTFS component limit on long TEMP paths.
+	volA := VolumeFromDriveLetter('U')
+	volB := VolumeFromDriveLetter('V')
+	volC := VolumeFromDriveLetter('W')
+	volD := VolumeFromDriveLetter('X')
+
+	makeTree := func(v VolumeID, name string, size uint64) *SizeTree {
+		return SizeTreeFromSnapshot(v, []TreeSnapshotEntry{
+			{Path: v.Mount, IsDir: true},
+			{Path: filepath.Join(v.Mount, name), Size: size},
+		})
+	}
+	for _, item := range []struct {
+		v VolumeID
+		n string
+	}{
+		{volA, "a.bin"},
+		{volB, "b.bin"},
+		{volC, "c.bin"},
+		{volD, "d.bin"},
+	} {
+		if _, err := cache.Save(item.v, makeTree(item.v, item.n, 100), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// volB gets a fresh delta, then its base is aged >30d: delta keeps volB fresh.
+	treeB2 := makeTree(volB, "b.bin", 200)
+	if _, err := cache.PersistIncremental(volB, treeB2, 2); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-40 * 24 * time.Hour)
+	ageGroup := func(v VolumeID, includeDelta bool) {
+		base, delta := cache.Paths(v)
+		_ = os.Chtimes(base, oldTime, oldTime)
+		entries, _ := os.ReadDir(cache.Root())
+		for _, e := range entries {
+			n := e.Name()
+			if diskIndexCoverageNameFor(n, filepath.Base(base)) || (includeDelta && (n == filepath.Base(delta) || diskIndexCoverageNameFor(n, filepath.Base(delta)))) {
+				_ = os.Chtimes(filepath.Join(cache.Root(), n), oldTime, oldTime)
+			}
+		}
+	}
+	ageGroup(volB, false) // base aged, delta stays fresh
+	ageGroup(volC, true)  // old, but protected in keep list
+	ageGroup(volD, true)  // old orphan, should be removed
+
+	removed, err := cache.PruneOrphansKeeping(volA, volC)
+	if err != nil {
+		t.Fatalf("PruneOrphansKeeping failed: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (only volD)", removed)
+	}
+	for _, kept := range []VolumeID{volA, volB, volC} {
+		base, _ := cache.Paths(kept)
+		if _, err := os.Lstat(base); err != nil {
+			t.Fatalf("expected volume %s to be preserved: %v", kept.Mount, err)
+		}
+	}
+	baseD, _ := cache.Paths(volD)
+	if _, err := os.Lstat(baseD); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected orphan volD to be removed, err=%v", err)
+	}
+}

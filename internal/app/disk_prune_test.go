@@ -363,3 +363,81 @@ func TestPruneSnapshotsForCleanedTargetsClonesRemembersAndBoundsProbes(t *testin
 		t.Fatalf("OpContents child probe ignored bound: got %d gone paths, want 1", len(gone))
 	}
 }
+
+type pruningDiskOwner struct {
+	mu      sync.Mutex
+	latest  *core.ScanResult
+	pruned  int
+	remWarn int
+}
+
+func (o *pruningDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+	return o.latest, nil
+}
+func (o *pruningDiskOwner) Close() {}
+func (o *pruningDiskOwner) Remember(context.Context, *core.ScanResult) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.remWarn++
+	return nil
+}
+func (o *pruningDiskOwner) PrunePaths(_ context.Context, _ core.VolumeID, gone []string) (*core.ScanResult, bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.pruned++
+	clone, changed := pruneSizeTreeClone(o.latest.Tree, gone)
+	if !changed {
+		return o.latest, false, nil
+	}
+	updated := *o.latest
+	updated.Tree = clone
+	o.latest = &updated
+	return o.latest, true, nil
+}
+
+// P1-1: When DiskIndex has advanced in the background with a newer file X,
+// pruning Y from an older UI snapshot must use PrunePaths on the latest owner
+// snapshot instead of overwriting DiskIndex via Remember.
+func TestPruneDiskPathsUsesPrunePathsAndPreservesNewerOwnerSnapshot(t *testing.T) {
+	r, q := testRoot(t)
+	dir := t.TempDir()
+	vol := core.VolumeFromMountPoint(dir)
+	gone := filepath.Join(dir, "gone.bin")
+	bgNew := filepath.Join(dir, "bg-new.bin")
+	if err := os.WriteFile(bgNew, make([]byte, 50), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	uiOld := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: gone, Size: 70},
+	})
+	ownerNew := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+		{Path: dir, IsDir: true},
+		{Path: gone, Size: 70},
+		{Path: bgNew, Size: 50},
+	})
+	owner := &pruningDiskOwner{
+		latest: &core.ScanResult{Volume: vol, Tree: ownerNew, TotalSize: 120, FileCount: 2},
+	}
+	r.diskOwner = owner
+	r.disk.Volume = vol
+	r.disk.Loaded = true
+	r.tree = uiOld
+	r.searchTrees[vol.Mount] = uiOld
+
+	r.pruneDiskPaths([]string{gone})
+	dispatchNext(t, q)
+
+	if owner.remWarn != 0 || owner.pruned != 1 {
+		t.Fatalf("expected PrunePaths=1 Remember=0, got pruned=%d remember=%d", owner.pruned, owner.remWarn)
+	}
+	if _, ok := r.tree.FindNodeByPath(gone); ok {
+		t.Fatal("gone.bin stayed in r.tree")
+	}
+	if _, ok := r.tree.FindNodeByPath(bgNew); !ok {
+		t.Fatal("UI tree lost background-replayed bg-new.bin")
+	}
+	if _, ok := owner.latest.Tree.FindNodeByPath(bgNew); !ok {
+		t.Fatal("owner snapshot lost bg-new.bin")
+	}
+}

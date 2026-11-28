@@ -256,3 +256,42 @@ func TestUSNOpenFileByIDResolvesRealTempFile(t *testing.T) {
 		t.Fatalf("root FRN resolve = (%q, %v), want (%q, true)", rootPath, ok, mount)
 	}
 }
+
+func TestFileHasCrossDirHardLinks(t *testing.T) {
+	root := t.TempDir()
+	dirA := filepath.Join(root, "a")
+	dirB := filepath.Join(root, "b")
+	if err := os.MkdirAll(dirA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dirB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	single := filepath.Join(dirA, "single.bin")
+	if err := os.WriteFile(single, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cross, known := FileHasCrossDirHardLinks(single); cross || !known {
+		t.Fatalf("single-link file = (%v, %v), want (false, true)", cross, known)
+	}
+	if cross, known := FileHasCrossDirHardLinks(filepath.Join(dirA, "missing.bin")); cross || !known {
+		t.Fatalf("missing file = (%v, %v), want (false, true)", cross, known)
+	}
+
+	sameDir := filepath.Join(dirA, "same-dir-link.bin")
+	if err := os.Link(single, sameDir); err != nil {
+		t.Skipf("os.Link unavailable: %v", err)
+	}
+	if cross, known := FileHasCrossDirHardLinks(single); cross || !known {
+		t.Fatalf("same-dir hard link = (%v, %v), want (false, true)", cross, known)
+	}
+
+	crossDir := filepath.Join(dirB, "cross-dir-link.bin")
+	if err := os.Link(single, crossDir); err != nil {
+		t.Fatal(err)
+	}
+	if cross, known := FileHasCrossDirHardLinks(single); !cross || !known {
+		t.Fatalf("cross-dir hard link = (%v, %v), want (true, true)", cross, known)
+	}
+}

@@ -467,7 +467,7 @@ func resolveDeclutterTree(home string, tree *core.SizeTree, owner diskOwner, vol
 			continue
 		}
 		scan := peek.Peek(v)
-		if scan == nil || scan.Tree == nil || scan.Stale {
+		if scan == nil || scan.Tree == nil || scan.Stale || scan.Incomplete {
 			continue
 		}
 		treeKey := normMount(scan.Tree.Volume().MountPoint())

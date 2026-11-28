@@ -43,10 +43,11 @@ func mapUSNError(err error) error {
 	var errno windows.Errno
 	if errors.As(err, &errno) {
 		switch errno {
+		case windows.ERROR_JOURNAL_NOT_ACTIVE,
+			windows.ERROR_JOURNAL_DELETE_IN_PROGRESS:
+			return fmt.Errorf("%w: %v", ErrUSNJournalInactive, err)
 		case windows.ERROR_ACCESS_DENIED,
 			windows.ERROR_PRIVILEGE_NOT_HELD,
-			windows.ERROR_JOURNAL_NOT_ACTIVE,
-			windows.ERROR_JOURNAL_DELETE_IN_PROGRESS,
 			windows.ERROR_INVALID_FUNCTION,
 			windows.ERROR_NOT_SUPPORTED,
 			windows.ERROR_UNRECOGNIZED_VOLUME,

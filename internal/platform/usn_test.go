@@ -542,3 +542,45 @@ func TestUSNReadLoopFiltersNoiseFilesPreservesDirLineageAndWatermark(t *testing.
 		t.Fatalf("malformed noise record err = %v, want ErrUSNMalformed", err)
 	}
 }
+
+func TestUSNReduceCaseOnlyRenameSecurityAndHardLink(t *testing.T) {
+	info := USNJournalInfo{JournalID: 88, FirstUSN: 0, LowestValidUSN: 0, NextUSN: 500}
+	live := map[uint64]string{
+		100: `C:\Work`,
+	}
+	resolve := func(frn uint64) (string, bool) {
+		p, ok := live[frn]
+		return p, ok
+	}
+
+	// P2-1: Case-only rename Foo.txt -> foo.txt must keep the new casing ("foo.txt")
+	// even though ASCII 'F' sorts before 'f'.
+	// P2-2: Directory USNReasonSecurityChange must populate SecurityChanged.
+	records := []USNRecord{
+		{USN: 10, FileRef: 500, ParentFileRef: 100, Reason: USNReasonRenameOldName, Name: "Foo.txt"},
+		{USN: 20, FileRef: 500, ParentFileRef: 100, Reason: USNReasonRenameNewName | USNReasonClose, Name: "foo.txt"},
+		{USN: 30, FileRef: 501, ParentFileRef: 100, Reason: USNReasonSecurityChange, FileAttributes: usnFileAttrDirectory, Name: "LockedDir"},
+		{USN: 31, FileRef: 502, ParentFileRef: 100, Reason: USNReasonSecurityChange, Name: "plain.txt"},
+	}
+	got := ReduceUSNRecords(`C:\`, "", 88, 0, info, records, resolve)
+	if got.RequiresFullScan || got.HardLinkChanged {
+		t.Fatalf("unexpected flags: %+v", got)
+	}
+	wantPaths := []string{`C:\Work\foo.txt`}
+	if !reflect.DeepEqual(got.Paths, wantPaths) {
+		t.Fatalf("case-only rename Paths = %v, want %v", got.Paths, wantPaths)
+	}
+	wantSec := []string{`C:\Work\LockedDir`}
+	if !reflect.DeepEqual(got.SecurityChanged, wantSec) {
+		t.Fatalf("SecurityChanged = %v, want %v", got.SecurityChanged, wantSec)
+	}
+
+	// P1-5: Non-metadata USNReasonHardLinkChange sets HardLinkChanged.
+	hlRecords := []USNRecord{
+		{USN: 40, FileRef: 600, ParentFileRef: 100, Reason: USNReasonHardLinkChange | USNReasonClose, Name: "shared.bin"},
+	}
+	gotHL := ReduceUSNRecords(`C:\`, "", 88, 0, info, hlRecords, resolve)
+	if !gotHL.HardLinkChanged {
+		t.Fatalf("expected HardLinkChanged=true, got %+v", gotHL)
+	}
+}
