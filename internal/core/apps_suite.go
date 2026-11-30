@@ -192,6 +192,7 @@ func suiteOrder(product platform.MSIProduct) int {
 
 func profileSuiteProducts(profile SuiteProfile, products []platform.MSIProduct, exclude map[string]bool) []SuiteProduct {
 	var out []SuiteProduct
+	hasCore := false
 	for _, product := range products {
 		if exclude[strings.ToUpper(product.ProductCode)] {
 			continue
@@ -201,6 +202,7 @@ func profileSuiteProducts(profile SuiteProfile, products []platform.MSIProduct, 
 		switch {
 		case suiteProfileMatches(profile, product):
 			role = SuiteProductCore
+			hasCore = true
 		case suiteSatelliteMatches(profile, product):
 			role = SuiteProductSatellite
 			order = 0
@@ -208,6 +210,9 @@ func profileSuiteProducts(profile SuiteProfile, products []platform.MSIProduct, 
 			continue
 		}
 		out = append(out, SuiteProduct{Product: product, Role: role, Order: order})
+	}
+	if !hasCore {
+		return nil
 	}
 	return out
 }

@@ -245,8 +245,19 @@ func TestBurnDependencyCoverageHidesOnlyOwnedImplementationMSIs(t *testing.T) {
 	}
 }
 
+func TestVisualStudioSatellitesWithoutCoreDoNotCreateSuite(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{VSSDK12}", "Visual Studio 2012 Verification SDK", "12.0.40629", true),
+		vsProduct("{VSSDK14}", "Visual Studio 2012 Verification SDK", "14.0.25420", true),
+	}
+	if suites := suitesWithProducts(BuildSuiteInstallations(products, nil)); len(suites) != 0 {
+		t.Fatalf("satellite-only evidence created host recovery suite: %#v", suites)
+	}
+}
+
 func TestVisualStudioGenerationRejectsForeignYearProducts(t *testing.T) {
 	products := []platform.MSIProduct{
+		vsProduct("{MAIN}", "Microsoft Visual Studio Community 2013", "12.0.40629", true),
 		vsProduct("{RV}", "Microsoft Report Viewer Add-On for Visual Studio 2013", "11.1.3442.2", true),
 	}
 	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
