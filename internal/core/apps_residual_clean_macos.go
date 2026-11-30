@@ -11,6 +11,7 @@ type macResidualCleaner struct {
 	bootout        func(context.Context, string)
 	deactivate     func(context.Context, ResidualKind) CleanResult
 	dispose        func(string, Disposal, *CleanProgress) CleanResult
+	disposeRelaxed func(string, Disposal, *CleanProgress) CleanResult
 }
 
 func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *CleanProgress, spot map[string]SpotCheck, native macResidualCleaner, booted ...map[string]bool) CleanReport {
@@ -76,7 +77,11 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 			}
 			dispose := native.dispose
 			if residualRelaxDatabaseGuard(item, bootedJobs) {
-				dispose = residualDisposeRelaxed
+				if native.disposeRelaxed != nil {
+					dispose = native.disposeRelaxed
+				} else {
+					dispose = residualDisposeRelaxed
+				}
 			}
 			report.Record(path, dispose(path, RecycleBin, progress))
 		case ResidualSystemExtension:

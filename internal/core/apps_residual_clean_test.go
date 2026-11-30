@@ -27,6 +27,17 @@ func macResidualFixtureCleaner(trash string) macResidualCleaner {
 			}
 			return recyclePathWith(path, progress, func(path string) error { return os.Rename(path, filepath.Join(trash, filepath.Base(path))) })
 		},
+		disposeRelaxed: func(path string, disposal Disposal, progress *CleanProgress) CleanResult {
+			if disposal != RecycleBin {
+				return Dispose(path, disposal, progress)
+			}
+			return recyclePathProbing(path, progress,
+				func(path string) error { return os.Rename(path, filepath.Join(trash, filepath.Base(path))) },
+				func(path string) bool {
+					return liveDatabaseWithProbe(path, func(string) (bool, bool) { return false, true }, false)
+				},
+			)
+		},
 	}
 }
 
