@@ -1,0 +1,5 @@
+--- FAIL: TestOrphanedSatelliteGateExcludesExactSharedProducts (0.00s)
+    apps_suite_test.go:223: exact shared product must not freeze unrelated suite residual cleanup
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.027s
+FAIL

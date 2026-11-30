@@ -216,6 +216,14 @@ func TestOrphanedSatelliteGateStillAppliesBesideRecoveredSuiteProducts(t *testin
 	}
 }
 
+func TestOrphanedSatelliteGateExcludesExactSharedProducts(t *testing.T) {
+	suite := &SuiteInstallation{ID: "microsoft-visual-studio-2013", Products: []SuiteProduct{{Product: vsProduct("{SAT-SHARED}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true), Role: SuiteProductShared}}}
+	products := []platform.MSIProduct{vsProduct("{SAT-SHARED}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true)}
+	if suiteOrphanedSatelliteGateNeeded(suite, products) {
+		t.Fatal("exact shared product must not freeze unrelated suite residual cleanup")
+	}
+}
+
 func TestSuiteResidualCleanupIgnoresSharedProducts(t *testing.T) {
 	suite := &SuiteInstallation{Products: []SuiteProduct{
 		{Product: vsProduct("{SHARED}", "shared", "1", true), Role: SuiteProductShared},

@@ -560,7 +560,22 @@ func suiteOrphanedSatellitePresent(products []platform.MSIProduct, suiteID strin
 // suite rows. It deliberately ignores shared MSIs: retained shared runtimes are
 // independent machine components and must not freeze unrelated suite leftovers.
 func suiteOrphanedSatelliteGateNeeded(suite *SuiteInstallation, products []platform.MSIProduct) bool {
-	return suite != nil && suiteOrphanedSatellitePresent(products, suite.ID)
+	if suite == nil {
+		return false
+	}
+	shared := map[string]bool{}
+	for _, product := range suite.Products {
+		if product.Role == SuiteProductShared {
+			shared[strings.ToUpper(product.Product.ProductCode)] = true
+		}
+	}
+	actionable := make([]platform.MSIProduct, 0, len(products))
+	for _, product := range products {
+		if !shared[strings.ToUpper(product.ProductCode)] {
+			actionable = append(actionable, product)
+		}
+	}
+	return suiteOrphanedSatellitePresent(actionable, suite.ID)
 }
 
 func SuiteOrphanedSatelliteRegistered(ctx context.Context, suite *SuiteInstallation) bool {
