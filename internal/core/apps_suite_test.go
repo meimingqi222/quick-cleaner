@@ -18,6 +18,16 @@ func vsProduct(code, name, version string, cached bool) platform.MSIProduct {
 	}
 }
 
+func suitesWithProducts(suites []SuiteInstallation) []SuiteInstallation {
+	out := make([]SuiteInstallation, 0, len(suites))
+	for _, suite := range suites {
+		if len(suite.Products) != 0 {
+			out = append(out, suite)
+		}
+	}
+	return out
+}
+
 func TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily(t *testing.T) {
 	root := t.TempDir()
 	products := []platform.MSIProduct{
@@ -28,7 +38,7 @@ func TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily(t *testing.T) {
 		vsProduct("{VS2013}", "Microsoft Visual Studio Ultimate 2013", "12.0.40660", true),
 	}
 	products[2].InstallLocation = root
-	suites := BuildSuiteInstallations(products, nil)
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
 	if len(suites) != 2 {
 		t.Fatalf("suites=%d, want separate 2012 and 2013 suites", len(suites))
 	}
@@ -67,7 +77,7 @@ func TestVisualStudio2013And2015SuitesStayInSeparateGenerations(t *testing.T) {
 		vsProduct("{VS2015-MAIN}", "Microsoft Visual Studio Community 2015", "14.0.25420", true),
 		vsProduct("{VS2015-DEVENV}", "Microsoft Visual Studio 2015 Devenv", "14.0.25420", true),
 	}
-	suites := BuildSuiteInstallations(products, nil)
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
 	if len(suites) != 2 {
 		t.Fatalf("suites=%d, want VS2013 and VS2015", len(suites))
 	}
@@ -91,7 +101,7 @@ func TestModernVisualStudioDoesNotEnterLegacyMSISuiteRecovery(t *testing.T) {
 		vsProduct("{SETUP-WMI}", "Microsoft Visual Studio Setup WMI Provider", "3.12.2140.44225", true),
 		vsProduct("{SETUP-CONFIG}", "Microsoft Visual Studio Setup Configuration", "3.12.2140.44225", true),
 	}
-	if suites := BuildSuiteInstallations(products, nil); len(suites) != 0 {
+	if suites := suitesWithProducts(BuildSuiteInstallations(products, nil)); len(suites) != 0 {
 		t.Fatalf("modern Visual Studio entered legacy MSI recovery: %#v", suites)
 	}
 }
@@ -121,7 +131,7 @@ func TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing(t *testing
 		{Key: "duplicate", ProductCode: "{FSHARP}", Dependents: []string{bundle}, PerMachine: true},
 		{Key: "not-installed", ProductCode: "{NOT-INSTALLED}", Dependents: []string{bundle}, PerMachine: true},
 	}
-	suites := BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{record}, providers, nil)
+	suites := suitesWithProducts(BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{record}, providers, nil))
 	if len(suites) != 1 {
 		t.Fatalf("suites=%d, want exact burn suite", len(suites))
 	}
@@ -158,7 +168,7 @@ func TestHealthyBurnBundleKeepsOfficialUninstallerInsteadOfSuite(t *testing.T) {
 	record := burnTestRecord("Microsoft Visual Studio Community 2013 with Update 5", "12.0.40629", "{BUNDLE}", cache)
 	products := []platform.MSIProduct{vsProduct("{DEVENV}", "Microsoft Visual Studio 2013 Devenv", "12.0.21005", true)}
 	providers := []platform.BurnDependencyProvider{{Key: "Microsoft.VS.devenv,v12", ProductCode: "{DEVENV}", Dependents: []string{"{BUNDLE}"}, PerMachine: true}}
-	if suites := BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{record}, providers, nil); len(suites) != 0 {
+	if suites := suitesWithProducts(BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{record}, providers, nil)); len(suites) != 0 {
 		t.Fatalf("healthy bundle duplicated as recovery suite: %#v", suites)
 	}
 }
@@ -189,8 +199,12 @@ func TestVisualStudioGenerationRejectsForeignYearProducts(t *testing.T) {
 	products := []platform.MSIProduct{
 		vsProduct("{RV}", "Microsoft Report Viewer Add-On for Visual Studio 2013", "11.1.3442.2", true),
 	}
-	if suites := BuildSuiteInstallations(products, nil); len(suites) != 0 {
-		t.Fatalf("VS2013 report viewer grouped into VS2012: %#v", suites)
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
+	if len(suites) != 1 || suites[0].ID != "microsoft-visual-studio-2013" {
+		t.Fatalf("VS2013 report viewer ownership wrong: %#v", suites)
+	}
+	if suites[0].Products[0].Role != SuiteProductSatellite {
+		t.Fatalf("report viewer role=%v, want satellite", suites[0].Products[0].Role)
 	}
 }
 
@@ -199,7 +213,7 @@ func TestVisualStudio2012SuiteIncompleteWhenAnyCacheInvalid(t *testing.T) {
 		vsProduct("{MAIN}", "Microsoft Visual Studio Ultimate 2012", "11.0.50727", true),
 		vsProduct("{CORE}", "Microsoft Visual Studio 2012 Devenv", "11.0.50727", false),
 	}
-	suites := BuildSuiteInstallations(products, nil)
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
 	if len(suites) != 1 {
 		t.Fatalf("suites=%d, want 1", len(suites))
 	}
@@ -344,5 +358,124 @@ func TestSuiteRecoveryPassesIgnoreDependenciesToMsiexec(t *testing.T) {
 	}
 	if len(args) < 2 || args[0] != "/x" || args[1] != "{A}" {
 		t.Fatalf("msiexec args %v must start with /x and the exact product code", args)
+	}
+}
+
+// After every suite product is uninstalled, leftover install evidence must keep
+// the suite row listed so the user can still trigger residual scanning;
+// otherwise canceling the residual panel strands the leftovers with no way back.
+func TestSuiteRowSurvivesProductRemovalWhenInstallEvidenceRemains(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "Microsoft Visual Studio 11.0")
+	if err := os.MkdirAll(install, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profile := SuiteProfile{
+		ID: "vs-test", Name: "VS Test", Publisher: "Microsoft Corporation", VersionPrefix: "11.",
+		NameTokens: []string{"visual studio"}, InstallDirs: []string{install},
+	}
+	suites := buildSuiteInstallations(nil, []SuiteProfile{profile}, nil)
+	if len(suites) != 1 {
+		t.Fatalf("suites=%d, want 1 residual-pending row", len(suites))
+	}
+	suite := suites[0]
+	if suite.State != SuiteRecoveryUninstalled {
+		t.Fatalf("state=%v, want SuiteRecoveryUninstalled", suite.State)
+	}
+	if suite.CanRecover() {
+		t.Fatal("residual-pending row must not be uninstallable")
+	}
+	if len(suite.InstallLocations) == 0 || filepath.Clean(suite.InstallLocations[0]) != filepath.Clean(install) {
+		t.Fatalf("install locations=%v, want %s", suite.InstallLocations, install)
+	}
+}
+
+func TestSuiteRowGoneWhenNoProductsAndNoEvidence(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent")
+	profile := SuiteProfile{
+		ID: "vs-test", Name: "VS Test", Publisher: "Microsoft Corporation", VersionPrefix: "11.",
+		NameTokens: []string{"visual studio"}, InstallDirs: []string{missing},
+	}
+	if suites := buildSuiteInstallations(nil, []SuiteProfile{profile}, nil); len(suites) != 0 {
+		t.Fatalf("suites=%v, want none without products or evidence", suites)
+	}
+}
+
+// Satellites are healthy generation-mates whose evidence never satisfies the
+// core gate: SQL Compact tools carry "Visual Studio 2012" in the name but a
+// 4.x version, NuGet/WCF tools the same, and PreEmptive ships under its own
+// publisher. They are useless without the host IDE, so the suite must carry
+// them out FIRST through the same verified MSI path — leaving them behind
+// strands permanent garbage, while deleting their files as residuals would
+// manufacture the broken installations this feature exists to eliminate.
+func TestVisualStudio2012SuiteGroupsGenerationAndCuratedSatellites(t *testing.T) {
+	satellite := func(code, name, version, publisher string) platform.MSIProduct {
+		return platform.MSIProduct{
+			ProductCode: code, ProductName: name, Version: version, Publisher: publisher,
+			CachedPackagePresent: true, CachedPackageValid: true,
+		}
+	}
+	products := []platform.MSIProduct{
+		vsProduct("{MAIN}", "Microsoft Visual Studio Ultimate 2012", "11.0.50727", true),
+		satellite("{SQLCTOOLS}", `用于 SQL Server Compact 4.0 的 Microsoft Visual Studio 2012 工具 SP1 简体中文版`, "4.0.8876.1", "Microsoft Corporation"),
+		satellite("{NUGET}", "Microsoft NuGet - Visual Studio 2012", "2.0.30625.9003", "Microsoft Corporation"),
+		satellite("{WCF}", "WCF Data Services Tools for Microsoft Visual Studio 2012", "5.0.50710.0", "Microsoft Corporation"),
+		satellite("{WCFLP}", "WCF Data Services Tools for Visual Studio 11 CHS Language Pack", "5.0.50710.0", "Microsoft Corporation"),
+		satellite("{PREEMPT}", "PreEmptive Analytics Visual Studio Components", "1.0.2180.1", "PreEmptive Solutions"),
+		satellite("{PREEMPTLP}", "PreEmptive Analytics Client zh-Hans Language Pack", "1.0.2180.1", "PreEmptive Solutions"),
+		// Counter-evidence, all real products from the reference machine:
+		satellite("{EF2022}", "Entity Framework 6.5.0 Tools  for Visual Studio 2022", "6.5.0.0", "Microsoft Corporation"),
+		satellite("{VSTO2010}", "Microsoft Visual Studio 2010 Tools for Office Runtime (x64)", "10.0.31130", "Microsoft Corporation"),
+		satellite("{SQLCRUNTIME}", "Microsoft SQL Server Compact 4.0 SP1 x64 简体中文版", "4.0.8876.1", "Microsoft Corporation"),
+		satellite("{WMI2022}", "Microsoft Visual Studio Setup WMI Provider", "3.12.2140.44225", "Microsoft Corporation"),
+	}
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
+	if len(suites) != 1 {
+		t.Fatalf("suites=%d, want 1", len(suites))
+	}
+	suite := suites[0]
+	roles := map[string]SuiteProductRole{}
+	for _, product := range suite.Products {
+		roles[product.Product.ProductCode] = product.Role
+	}
+	for _, code := range []string{"{SQLCTOOLS}", "{NUGET}", "{WCF}", "{WCFLP}", "{PREEMPT}", "{PREEMPTLP}"} {
+		if roles[code] != SuiteProductSatellite {
+			t.Errorf("%s role=%v, want satellite — generation-mates must ride with the suite", code, roles[code])
+		}
+	}
+	for _, code := range []string{"{EF2022}", "{VSTO2010}", "{SQLCRUNTIME}", "{WMI2022}"} {
+		if _, present := roles[code]; present {
+			t.Errorf("%s wrongly grouped: shared runtimes and other generations must stay out", code)
+		}
+	}
+	sequence := suite.RecoveryProducts()
+	if len(sequence) == 0 || sequence[len(sequence)-1].Product.ProductCode != "{MAIN}" {
+		codes := []string{}
+		for _, product := range sequence {
+			codes = append(codes, product.Product.ProductCode)
+		}
+		t.Fatalf("sequence=%v, satellites must run first and the suite core last", codes)
+	}
+	for _, product := range sequence[:len(sequence)-1] {
+		if product.Role != SuiteProductSatellite {
+			t.Fatalf("core product %s ordered before satellites", product.Product.ProductCode)
+		}
+	}
+}
+
+// A satellite that cannot be verified through the same MSI path still blocks
+// the sequence with a typed error: silent skipping would re-create the very
+// leftovers this design exists to prevent.
+func TestSuiteRecoveryUninstallsSatellitesBeforeCore(t *testing.T) {
+	runtime, fake := suiteRuntime(suiteProducts("{SAT}", "{CORE}"))
+	app := suiteTestApp("{CORE}")
+	app.Suite.Products = append([]SuiteProduct{
+		{Order: 0, Role: SuiteProductSatellite, Product: platform.MSIProduct{ProductCode: "{SAT}", ProductName: "PSAT", CachedPackagePresent: true, CachedPackageValid: true}},
+	}, app.Suite.Products...)
+	if err := runSuiteRecoveryUninstaller(app, runtime); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fake.calls, []string{"{SAT}", "{CORE}"}) {
+		t.Fatalf("calls=%v, satellites must uninstall before the suite core", fake.calls)
 	}
 }

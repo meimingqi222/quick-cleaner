@@ -31,7 +31,13 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 			}
 		}
 	} else if app.InstallLocation != nil {
-		push(*app.InstallLocation, ResidualInstallDir, Certain, false)
+		installConfidence := Certain
+		if c.suiteFamilyInstalled {
+			// Registered family products can still own files inside the tree;
+			// deleting it would orphan them into broken installations.
+			installConfidence = Possible
+		}
+		push(*app.InstallLocation, ResidualInstallDir, installConfidence, false)
 		for p := filepath.Dir(*app.InstallLocation); p != filepath.Dir(p); p = filepath.Dir(p) {
 			if ctx.Err() != nil || IsProtectedResidualPath(p) {
 				break
@@ -75,14 +81,19 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 			push(filepath.Join(root, c.token), ResidualAppDataDir, Certain, true)
 			if c.shortToken != "" {
 				// The display name carried a version; the folder usually drops it.
-				push(filepath.Join(root, c.shortToken), ResidualAppDataDir, Certain, true)
+				// A version-stripped family directory is shared across product
+				// generations (Program Files\Microsoft Visual Studio holds 2022
+				// even when scanning 2012), so generation-marked children decide:
+				// matching children are this version's data, other generations
+				// prove the parent is shared and must not be claimed.
+				pushFamilyDirectory(ctx, filepath.Join(root, c.shortToken), c.generations, ResidualAppDataDir, Certain, push)
 			}
 			if IsSafeAppToken(c.publisher) {
 				push(filepath.Join(root, c.publisher, c.token), ResidualAppDataDir, Certain, true)
 			}
 			for _, entry := range windowsResidualEntries(root, 4000) {
 				if entry.IsDir() && !strings.EqualFold(entry.Name(), c.token) && c.matches(entry.Name()) {
-					push(filepath.Join(root, entry.Name()), ResidualLikelyAppDataDir, Possible, true)
+					pushFamilyDirectory(ctx, filepath.Join(root, entry.Name()), c.generations, ResidualLikelyAppDataDir, Possible, push)
 				}
 			}
 		}
@@ -174,4 +185,33 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 
 func windowsResidualSystemFile(path string) bool {
 	return strings.Contains(path, `\windows\system32\`) || strings.Contains(path, `\windows\syswow64\`) || strings.Contains(path, `\windows\winsxs\`)
+}
+
+// pushFamilyDirectory decides what a version-stripped family directory proves.
+// Generation-marked children (dotted numbers like 11.0 or years like 2022) are
+// version evidence: matching generations are this version's data, and any
+// generation child proves the parent itself is shared and never residual.
+func pushFamilyDirectory(ctx context.Context, dir string, generations []string, source ResidualSource, confidence Confidence, push func(string, ResidualSource, Confidence, bool)) {
+	if ctx.Err() != nil {
+		return
+	}
+	entries := windowsResidualEntries(dir, 300)
+	markers := 0
+	var owned []string
+	for _, entry := range entries {
+		if !entry.IsDir() || !windowsResidualGenerationMarker(entry.Name()) {
+			continue
+		}
+		markers++
+		if slices.ContainsFunc(generations, func(g string) bool { return strings.EqualFold(entry.Name(), g) }) {
+			owned = append(owned, filepath.Join(dir, entry.Name()))
+		}
+	}
+	if markers == 0 {
+		push(dir, source, confidence, true)
+		return
+	}
+	for _, child := range owned {
+		push(child, source, confidence, true)
+	}
 }

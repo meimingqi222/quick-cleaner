@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,10 @@ const (
 	SuiteRecoveryUnsupported SuiteRecoveryState = iota
 	SuiteRecoveryMSICache
 	SuiteRecoveryIncomplete
+	// SuiteRecoveryUninstalled marks a suite whose products are all gone while
+	// install evidence remains: the row exists only so residual scanning can
+	// still be triggered; it is never uninstallable again.
+	SuiteRecoveryUninstalled
 )
 
 func (s SuiteRecoveryState) Recoverable() bool { return s == SuiteRecoveryMSICache }
@@ -24,6 +29,9 @@ type SuiteProductRole uint8
 const (
 	SuiteProductCore SuiteProductRole = iota
 	SuiteProductShared
+	// SuiteProductSatellite marks healthy generation-mates. They uninstall
+	// first through the same verified MSI path; they never need recovery.
+	SuiteProductSatellite
 )
 
 type SuiteEvidence uint8
@@ -51,9 +59,11 @@ type SuiteInstallation struct {
 
 func (s SuiteInstallation) RecoveryProducts() []SuiteProduct {
 	out := make([]SuiteProduct, 0, len(s.Products))
-	for _, product := range s.Products {
-		if product.Role == SuiteProductCore {
-			out = append(out, product)
+	for _, role := range []SuiteProductRole{SuiteProductSatellite, SuiteProductCore} {
+		for _, product := range s.Products {
+			if product.Role == role {
+				out = append(out, product)
+			}
 		}
 	}
 	return out
@@ -69,8 +79,15 @@ func (s SuiteInstallation) CanRecover() bool {
 type SuiteProfile struct {
 	ID, Name, Publisher, VersionPrefix string
 	NameTokens                         []string
+	GenerationTokens                   []string
+	Satellites                         []SuiteSatelliteRule
 	InstallDirs                        []string
 	IconRelative                       string
+}
+
+type SuiteSatelliteRule struct {
+	Publisher  string
+	NameTokens []string
 }
 
 func builtInSuiteProfiles() []SuiteProfile {
@@ -91,10 +108,16 @@ func visualStudioLegacyMSIProfiles() []SuiteProfile {
 	}
 	profiles := make([]SuiteProfile, 0, len(generations))
 	for _, generation := range generations {
+		var satellites []SuiteSatelliteRule
+		if generation.year == "2012" {
+			satellites = []SuiteSatelliteRule{{Publisher: "PreEmptive Solutions", NameTokens: []string{"preemptive analytics"}}}
+		}
 		profiles = append(profiles, SuiteProfile{
 			ID: "microsoft-visual-studio-" + generation.year, Name: "Microsoft Visual Studio " + generation.year,
 			Publisher: "Microsoft Corporation", VersionPrefix: generation.versionPrefix,
-			NameTokens: []string{"visual studio", "team foundation server"},
+			NameTokens:       []string{"visual studio", "team foundation server"},
+			GenerationTokens: []string{"visual studio " + generation.year, "visual studio " + strings.TrimSuffix(generation.internalVersion, ".0")},
+			Satellites:       satellites,
 			InstallDirs: []string{
 				`C:\Program Files (x86)\Microsoft Visual Studio ` + generation.internalVersion,
 				`C:\Program Files\Microsoft Visual Studio ` + generation.internalVersion,
@@ -133,6 +156,22 @@ func suiteProfileMatches(profile SuiteProfile, product platform.MSIProduct) bool
 	return suiteProfileMatchesFields(profile, product.ProductName, product.Version, product.Publisher)
 }
 
+func suiteSatelliteMatches(profile SuiteProfile, product platform.MSIProduct) bool {
+	name := asciiLower(product.ProductName)
+	if strings.EqualFold(strings.TrimSpace(product.Publisher), profile.Publisher) &&
+		slices.ContainsFunc(profile.GenerationTokens, func(token string) bool { return strings.Contains(name, token) }) {
+		return true
+	}
+	return slices.ContainsFunc(profile.Satellites, func(rule SuiteSatelliteRule) bool {
+		return strings.EqualFold(strings.TrimSpace(product.Publisher), rule.Publisher) &&
+			slices.ContainsFunc(rule.NameTokens, func(token string) bool { return strings.Contains(name, token) })
+	})
+}
+
+func suiteProfileClaims(profile SuiteProfile, product platform.MSIProduct) bool {
+	return suiteProfileMatches(profile, product) || suiteSatelliteMatches(profile, product)
+}
+
 func suiteOrder(product platform.MSIProduct) int {
 	name := asciiLower(product.ProductName)
 	switch {
@@ -157,9 +196,18 @@ func profileSuiteProducts(profile SuiteProfile, products []platform.MSIProduct, 
 		if exclude[strings.ToUpper(product.ProductCode)] {
 			continue
 		}
-		if suiteProfileMatches(profile, product) {
-			out = append(out, SuiteProduct{Product: product, Role: SuiteProductCore, Order: suiteOrder(product)})
+		role := SuiteProductShared
+		order := suiteOrder(product)
+		switch {
+		case suiteProfileMatches(profile, product):
+			role = SuiteProductCore
+		case suiteSatelliteMatches(profile, product):
+			role = SuiteProductSatellite
+			order = 0
+		default:
+			continue
 		}
+		out = append(out, SuiteProduct{Product: product, Role: role, Order: order})
 	}
 	return out
 }
@@ -249,7 +297,10 @@ func sortSuiteProducts(products []SuiteProduct) {
 func finishSuiteInstallation(profile SuiteProfile, suite *SuiteInstallation, dirExists func(string) bool) {
 	sortSuiteProducts(suite.Products)
 	for _, product := range suite.Products {
-		if suite.Version == "" {
+		if product.Role != SuiteProductCore {
+			continue
+		}
+		if suite.Evidence != SuiteEvidenceBurnDependencies && (suite.Version == "" || product.Product.Version > suite.Version) {
 			suite.Version = product.Product.Version
 		}
 		if product.Product.InstallLocation != "" && dirExists(product.Product.InstallLocation) && !slices.Contains(suite.InstallLocations, product.Product.InstallLocation) {
@@ -288,7 +339,18 @@ func BuildSuiteInstallations(products []platform.MSIProduct, fileExists func(str
 // BuildSuiteInstallationsWithBundles prefers exact WiX Burn dependency evidence
 // when the bundle cache is missing. A healthy cached bundle keeps its official
 // uninstaller and is not duplicated as a recovery suite.
+func buildSuiteInstallations(products []platform.MSIProduct, profiles []SuiteProfile, fileExists func(string) bool) []SuiteInstallation {
+	return buildSuiteInstallationsWithBundles(products, nil, nil, profiles, fileExists)
+}
+
+// BuildSuiteInstallationsWithBundles prefers exact WiX Burn dependency evidence
+// when the bundle cache is missing. A healthy cached bundle keeps its official
+// uninstaller and is not duplicated as a recovery suite.
 func BuildSuiteInstallationsWithBundles(products []platform.MSIProduct, records []platform.AppRecord, providers []platform.BurnDependencyProvider, fileExists func(string) bool) []SuiteInstallation {
+	return buildSuiteInstallationsWithBundles(products, records, providers, builtInSuiteProfiles(), fileExists)
+}
+
+func buildSuiteInstallationsWithBundles(products []platform.MSIProduct, records []platform.AppRecord, providers []platform.BurnDependencyProvider, profiles []SuiteProfile, fileExists func(string) bool) []SuiteInstallation {
 	if fileExists == nil {
 		fileExists = func(path string) bool {
 			info, err := os.Stat(path)
@@ -300,7 +362,7 @@ func BuildSuiteInstallationsWithBundles(products []platform.MSIProduct, records 
 		return err == nil && info.IsDir()
 	}
 	exactClaimed := map[string]bool{}
-	for _, profile := range builtInSuiteProfiles() {
+	for _, profile := range profiles {
 		bundle, hasBundle := bundleRecordForProfile(profile, records)
 		if !hasBundle || bundle.BundleProviderKey == nil {
 			continue
@@ -310,7 +372,7 @@ func BuildSuiteInstallationsWithBundles(products []platform.MSIProduct, records 
 		}
 	}
 	var suites []SuiteInstallation
-	for _, profile := range builtInSuiteProfiles() {
+	for _, profile := range profiles {
 		bundle, hasBundle := bundleRecordForProfile(profile, records)
 		if hasBundle && burnBundleCacheUsable(bundle, fileExists) {
 			continue
@@ -328,6 +390,16 @@ func BuildSuiteInstallationsWithBundles(products []platform.MSIProduct, records 
 			suite.Products = profileSuiteProducts(profile, products, exactClaimed)
 		}
 		if len(suite.Products) == 0 {
+			for _, dir := range profile.InstallDirs {
+				if dirExists(dir) && !slices.Contains(suite.InstallLocations, dir) {
+					suite.InstallLocations = append(suite.InstallLocations, dir)
+				}
+			}
+			if len(suite.InstallLocations) == 0 {
+				continue
+			}
+			suite.State = SuiteRecoveryUninstalled
+			suites = append(suites, suite)
 			continue
 		}
 		finishSuiteInstallation(profile, &suite, dirExists)
@@ -376,7 +448,7 @@ func SuiteApps(products []platform.MSIProduct, records []platform.AppRecord, pro
 		}
 	}
 	for i, product := range products {
-		profileMatch := slices.ContainsFunc(builtInSuiteProfiles(), func(profile SuiteProfile) bool { return suiteProfileMatches(profile, product) })
+		profileMatch := slices.ContainsFunc(builtInSuiteProfiles(), func(profile SuiteProfile) bool { return suiteProfileClaims(profile, product) })
 		if profileMatch || exactCandidates[strings.ToUpper(product.ProductCode)] {
 			products[i] = platform.ValidateMSIProduct(product)
 		}
@@ -433,6 +505,21 @@ func burnBundleCoveredBySuite(record platform.AppRecord, suites []InstalledApp) 
 		if app.Suite.BundleProviderKey != "" && strings.EqualFold(app.Suite.BundleProviderKey, *record.BundleProviderKey) {
 			return true
 		}
+	}
+	return false
+}
+
+// suiteFamilyProductsRegistered reports whether any product the suite profile
+// claims — core or satellite — is still registered with Windows Installer.
+// Residual scanning uses it as the ownership gate for the install tree.
+func suiteFamilyProductsRegistered(ctx context.Context, suiteID string) bool {
+	for _, profile := range builtInSuiteProfiles() {
+		if profile.ID != suiteID {
+			continue
+		}
+		return slices.ContainsFunc(platform.ReadMSIProducts(ctx), func(product platform.MSIProduct) bool {
+			return suiteProfileClaims(profile, product)
+		})
 	}
 	return false
 }

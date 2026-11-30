@@ -1,0 +1,13 @@
+suite row gone, using synthetic app
+items: 1272
+1 | InstallDir | HKLM | C:\Program Files (x86)\Microsoft Visual Studio 11.0 -> 
+1 | AppDataDir | HKLM | C:\ProgramData\Microsoft Visual Studio\11.0 -> 
+1 | AppPathsEntry | HKLM | SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\devenv.exe -> 
+1 | AppPathsEntry | HKLM32 | SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\devenv.exe -> 
+1 | ProgramNameCache | HKCU | Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache -> C:\Program Files (x86)\Microsoft Visual Studio 11.0\Common7\IDE\devenv.exe.ApplicationCompany
+1 | ProgramNameCache | HKCU | Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache -> C:\Program Files (x86)\Microsoft Visual Studio 11.0\Common7\IDE\devenv.exe.FriendlyAppName
+1 | ComClass | HKLM | SOFTWARE\\Classes\TypeLib\{39CF17C6-7B3C-47F0-BCEB-C7B923594B73} -> 
+1 | ComClass | HKLM | SOFTWARE\\Classes\\WOW6432Node\TypeLib\{39CF17C6-7B3C-47F0-BCEB-C7B923594B73} -> 
+0 | LikelyAppDataDir | HKLM | C:\Program Files (x86)\Microsoft Visual Studio 8 -> 
+0 | StartMenuDir | HKLM | C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Microsoft Visual Studio 2012 -> 
+0 | DefaultProgramsEntry | HKLM | SOFTWARE\RegisteredApplications -> VisualStudio.bb1965f1
