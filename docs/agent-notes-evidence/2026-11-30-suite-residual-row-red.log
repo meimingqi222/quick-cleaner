@@ -1,0 +1,8 @@
+=== RUN   TestSuiteRowSurvivesProductRemovalWhenInstallEvidenceRemains
+    apps_suite_test.go:223: suites=0, want 1 residual-pending row
+--- FAIL: TestSuiteRowSurvivesProductRemovalWhenInstallEvidenceRemains (0.00s)
+=== RUN   TestSuiteRowGoneWhenNoProductsAndNoEvidence
+--- PASS: TestSuiteRowGoneWhenNoProductsAndNoEvidence (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.034s
+FAIL

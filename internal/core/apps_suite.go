@@ -15,6 +15,10 @@ const (
 	SuiteRecoveryUnsupported SuiteRecoveryState = iota
 	SuiteRecoveryMSICache
 	SuiteRecoveryIncomplete
+	// SuiteRecoveryUninstalled marks a suite whose products are all gone while
+	// install evidence remains: the row exists only so residual scanning can
+	// still be triggered; it is never uninstallable again.
+	SuiteRecoveryUninstalled
 )
 
 func (s SuiteRecoveryState) Recoverable() bool { return s == SuiteRecoveryMSICache }
@@ -110,6 +114,10 @@ func suiteOrder(product platform.MSIProduct) int {
 // never grants file deletion authority by itself; it only decides which exact
 // MSI product codes may be orchestrated together.
 func BuildSuiteInstallations(products []platform.MSIProduct, fileExists func(string) bool) []SuiteInstallation {
+	return buildSuiteInstallations(products, builtInSuiteProfiles(), fileExists)
+}
+
+func buildSuiteInstallations(products []platform.MSIProduct, profiles []SuiteProfile, fileExists func(string) bool) []SuiteInstallation {
 	if fileExists == nil {
 		fileExists = func(path string) bool {
 			info, err := os.Stat(path)
@@ -121,7 +129,7 @@ func BuildSuiteInstallations(products []platform.MSIProduct, fileExists func(str
 		return err == nil && info.IsDir()
 	}
 	var suites []SuiteInstallation
-	for _, profile := range builtInSuiteProfiles() {
+	for _, profile := range profiles {
 		suite := SuiteInstallation{ID: profile.ID, Name: profile.Name, Publisher: profile.Publisher, State: SuiteRecoveryUnsupported}
 		for _, product := range products {
 			if !suiteProfileMatches(profile, product) {
@@ -130,6 +138,20 @@ func BuildSuiteInstallations(products []platform.MSIProduct, fileExists func(str
 			suite.Products = append(suite.Products, SuiteProduct{Product: product, Role: SuiteProductCore, Order: suiteOrder(product)})
 		}
 		if len(suite.Products) == 0 {
+			// Products uninstalled already does not mean the suite is gone: the
+			// install tree and other evidence can still be on disk. Keeping the
+			// row listed in the uninstalled state is the only way back to
+			// residual scanning after the user dismisses the review panel.
+			for _, dir := range profile.InstallDirs {
+				if dirExists(dir) && !slices.Contains(suite.InstallLocations, dir) {
+					suite.InstallLocations = append(suite.InstallLocations, dir)
+				}
+			}
+			if len(suite.InstallLocations) == 0 {
+				continue
+			}
+			suite.State = SuiteRecoveryUninstalled
+			suites = append(suites, suite)
 			continue
 		}
 		slices.SortFunc(suite.Products, func(a, b SuiteProduct) int {

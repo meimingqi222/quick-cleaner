@@ -204,3 +204,43 @@ func TestSuiteRecoveryPassesIgnoreDependenciesToMsiexec(t *testing.T) {
 		t.Fatalf("msiexec args %v must start with /x and the exact product code", args)
 	}
 }
+
+// After every suite product is uninstalled, leftover install evidence must keep
+// the suite row listed so the user can still trigger residual scanning;
+// otherwise canceling the residual panel strands the leftovers with no way back.
+func TestSuiteRowSurvivesProductRemovalWhenInstallEvidenceRemains(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "Microsoft Visual Studio 11.0")
+	if err := os.MkdirAll(install, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profile := SuiteProfile{
+		ID: "vs-test", Name: "VS Test", Publisher: "Microsoft Corporation", VersionPrefix: "11.",
+		NameTokens: []string{"visual studio"}, InstallDirs: []string{install},
+	}
+	suites := buildSuiteInstallations(nil, []SuiteProfile{profile}, nil)
+	if len(suites) != 1 {
+		t.Fatalf("suites=%d, want 1 residual-pending row", len(suites))
+	}
+	suite := suites[0]
+	if suite.State != SuiteRecoveryUninstalled {
+		t.Fatalf("state=%v, want SuiteRecoveryUninstalled", suite.State)
+	}
+	if suite.CanRecover() {
+		t.Fatal("residual-pending row must not be uninstallable")
+	}
+	if len(suite.InstallLocations) == 0 || filepath.Clean(suite.InstallLocations[0]) != filepath.Clean(install) {
+		t.Fatalf("install locations=%v, want %s", suite.InstallLocations, install)
+	}
+}
+
+func TestSuiteRowGoneWhenNoProductsAndNoEvidence(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent")
+	profile := SuiteProfile{
+		ID: "vs-test", Name: "VS Test", Publisher: "Microsoft Corporation", VersionPrefix: "11.",
+		NameTokens: []string{"visual studio"}, InstallDirs: []string{missing},
+	}
+	if suites := buildSuiteInstallations(nil, []SuiteProfile{profile}, nil); len(suites) != 0 {
+		t.Fatalf("suites=%v, want none without products or evidence", suites)
+	}
+}
