@@ -155,3 +155,27 @@ func isHardLinkAccessOrSharingErr(err error) bool {
 		errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
 		errors.Is(err, windows.ERROR_LOCK_VIOLATION)
 }
+
+// FileHasMultipleLinks reports whether path is a regular file with more than
+// one hard link, regardless of where the other links live. The second return
+// value is false when the file cannot be inspected.
+func FileHasMultipleLinks(path string) (multi bool, known bool) {
+	wide, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false, false
+	}
+	const shareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+	h, err := windows.CreateFile(wide, 0, shareAll, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return false, false
+	}
+	defer windows.CloseHandle(h)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return false, false
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		return false, true
+	}
+	return info.NumberOfLinks > 1, true
+}

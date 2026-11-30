@@ -367,7 +367,7 @@ func TestDiskIndexPruneOnlyOneMFTLink(t *testing.T) {
 	}{{"heap", &scan}, {"cache", &loaded.Scan}} {
 		t.Run(snapshot.name, func(t *testing.T) {
 			alias := filepath.Join(vol.Mount, "b", "unnavigable-alias.bin")
-			if display, needsRebuild := snapshot.scan.PruneGonePaths([]string{alias}); !needsRebuild || !display.Stale || display.UniqueSize != 110 {
+			if display, needsRebuild := snapshot.scan.PruneGonePaths([]string{alias}, PruneProofUnknown); !needsRebuild || !display.Stale || display.UniqueSize != 110 {
 				t.Fatalf("removing an unlisted alias did not invalidate the snapshot: %+v", display)
 			}
 			source := newMultiVolumeTestSource()
@@ -380,7 +380,7 @@ func TestDiskIndexPruneOnlyOneMFTLink(t *testing.T) {
 			v := owner.lookupVolumeEntry(vol)
 			v.watermark, v.hasWatermark = IndexWatermark{Position: 1, Identity: 2}, true
 			gone := filepath.Join(vol.Mount, "a", "primary.bin")
-			got, changed, err := owner.PrunePaths(ctx, vol, []string{gone})
+			got, changed, err := owner.PrunePaths(ctx, vol, []string{gone}, PruneProofUnknown)
 			if err != nil || !changed || got == nil {
 				t.Fatalf("prune changed=%v err=%v", changed, err)
 			}
@@ -397,7 +397,7 @@ func TestDiskIndexPruneOnlyOneMFTLink(t *testing.T) {
 			if _, err := cache.SaveWatermark(vol, got.Tree, v.watermark); !errors.Is(err, ErrDiskIndexIncomplete) {
 				t.Fatalf("display-only tree was accepted for persistence: %v", err)
 			}
-			again, _, err := owner.PrunePaths(ctx, vol, []string{filepath.Join(vol.Mount, "b", "ordinary.bin")})
+			again, _, err := owner.PrunePaths(ctx, vol, []string{filepath.Join(vol.Mount, "b", "ordinary.bin")}, PruneProofUnknown)
 			if err != nil || !again.Stale || again.UniqueSize != 110 {
 				t.Fatalf("second prune lost last measured totals: %+v, %v", again, err)
 			}
@@ -410,6 +410,68 @@ func TestDiskIndexPruneOnlyOneMFTLink(t *testing.T) {
 			}
 			if _, ok := fresh.Tree.FindNodeByPath(filepath.Join(root, "b", "survivor.bin")); !ok {
 				t.Fatal("explicit refresh did not recover the surviving path")
+			}
+		})
+	}
+}
+
+// A v7-cached tree cannot know per-file hard-link associations. Volume-wide
+// hard-link existence (true on every real NTFS volume via WinSxS) must not
+// condemn every prune as uncertain: only positive deletion-time probe evidence
+// justifies the stale marker.
+func TestDiskIndexPruneProofGovernsV7Uncertainty(t *testing.T) {
+	ctx := context.Background()
+	root := diskCacheVolumeDir(t)
+	vol := VolumeFromMountPoint(root)
+	writeTestFile(t, filepath.Join(root, "b", "survivor.bin"), 100)
+	build := func() *ScanResult {
+		raw := platform.MFTScanResult{Volume: vol, RootRecord: 5, Entries: make([]platform.MFTEntry, 10)}
+		raw.Entries[5] = platform.MFTEntry{Used: true, IsDir: true, Name: "."}
+		raw.Entries[6] = platform.MFTEntry{Used: true, IsDir: true, Name: "a", Parent: 5}
+		raw.Entries[7] = platform.MFTEntry{Used: true, IsDir: true, Name: "b", Parent: 5}
+		raw.Entries[8] = platform.MFTEntry{Used: true, Name: "primary.bin", Parent: 6, Size: 100, LinkParents: []uint64{7}}
+		raw.Entries[9] = platform.MFTEntry{Used: true, Name: "ordinary.bin", Parent: 7, Size: 10}
+		scan, err := BuildMFTScanResult(ctx, raw, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache, err := NewDiskIndexCache(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cache.SaveWatermark(vol, scan.Tree, IndexWatermark{Position: 1, Identity: 2}); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := cache.Load(vol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.Scan.Tree.base != nil {
+			t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+		}
+		if len(loaded.Scan.Tree.extraParents) != 0 {
+			t.Fatal("cached tree unexpectedly kept hard-link associations")
+		}
+		return &loaded.Scan
+	}
+	gone := filepath.Join(vol.Mount, "b", "ordinary.bin")
+	for _, tc := range []struct {
+		name      string
+		proof     PruneProof
+		wantStale bool
+	}{
+		{"exact-probe-clears-pessimism", PruneProofExact, false},
+		{"multi-link-evidence-stays-honest", PruneProofMultiLink, true},
+		{"unprobed-legacy-conservative", PruneProofUnknown, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scan := build()
+			updated, _ := scan.PruneGonePaths([]string{gone}, tc.proof)
+			if updated.Stale != tc.wantStale {
+				t.Fatalf("stale = %v, want %v (proof=%d)", updated.Stale, tc.wantStale, tc.proof)
+			}
+			if _, found := updated.Tree.FindNodeByPath(gone); found {
+				t.Fatal("pruned path remains visible")
 			}
 		})
 	}

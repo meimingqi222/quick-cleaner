@@ -14,3 +14,7 @@ func FileHasCrossDirHardLinks(string) (bool, bool) {
 func FileHasCrossDirHardLinksDetail(string) (crossDir bool, known bool, inaccessible bool, err error) {
 	return false, true, false, nil
 }
+
+// FileHasMultipleLinks is the non-Windows counterpart: non-NTFS trees never
+// take the hard-link uncertainty path, so the probe is unnecessary.
+func FileHasMultipleLinks(string) (bool, bool) { return false, true }

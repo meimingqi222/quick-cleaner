@@ -2022,3 +2022,14 @@ Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/core/pla
 - **防护**：`windowsResidualCleanPlan` 用惰性分支，item 带 Rule 时零克隆；回归测试用分配数阈值（<=100）锁定，行为测试抓不住这种浪费。
 - **禁止回退**：不能恢复「先构造 EngineRuleRef 再按条件覆盖」的写法（即使在只执行一次的路径上开销不大，模式会被复制到热路径）；新增 per-item/per-target 路径构造规则引用前必须先查 item/target 是否已携带。
 - **测试**：`TestWindowsResidualCleanPlanReusesItemRuleWithoutClone`，红绿证据见 Note。
+
+## P148 卷级硬链接存在性在 NTFS 上永远为真，不能作为剪枝不确定性的证据
+
+Note: `2026-11-30-prune-stale-hardlink-proof.md`
+Paths: `internal/core/disk_tree.go`, `internal/app/disk.go`
+
+- **症状**：磁盘透镜每删一个文件都弹「索引可能已过期请重新扫描」，重扫后下次删除又弹。
+- **根因**：v7 缓存树不存硬链接关联，`pruneMayAffectHardLinks` 退化为卷级悲观检查；WinSxS 让每个真实 NTFS 卷永远有硬链接，fallback 恒真——它表达的是无知不是不确定。
+- **防护**：不确定性只能由删除时探测证据（`PruneProof`）或树内精确关联（extraParents）建立；探测用 `FileHasMultipleLinks` 只覆盖独立文件目标，目录内容的有界误差静默接受。
+- **禁止回退**：不能恢复「卷上有硬链接则剪枝不可信」的fallback（它对所有真实删除恒触发，纯噪音）；不能把目录目标也纳入预探测（成本与误差不成比例）；不能把 Unknown 证据静默化而不评估垃圾清理流的大规模删除场景。
+- **测试**：`TestDiskIndexPruneProofGovernsV7Uncertainty`，红绿证据见 Note。

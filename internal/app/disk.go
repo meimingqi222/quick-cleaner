@@ -494,12 +494,13 @@ func (r *Root) requestDiskTargets(paths []string, targets []core.ArbitraryTarget
 	}
 	if len(targets) == 0 {
 		if len(gone) > 0 {
-			r.pruneDiskPaths(gone)
+			r.pruneDiskPaths(gone, core.PruneProofUnknown)
 			r.message(fmt.Sprintf("所选 %d 项已不在磁盘上，已从列表移除。", len(gone)), fmt.Sprintf("%d selected items are no longer on disk and were removed from the list.", len(gone)))
 		}
 		return
 	}
-	r.requestArbitraryClean("disk", targets, size, "", func(core.CleanReport) { r.pruneDiskPaths(paths) })
+	proof := diskDeletePruneProof(r.tree, targets)
+	r.requestArbitraryClean("disk", targets, size, "", func(core.CleanReport) { r.pruneDiskPaths(paths, proof) })
 }
 
 // pruneDiskPaths removes the deleted paths from the in-memory index instead
@@ -514,7 +515,7 @@ func (r *Root) requestDiskTargets(paths []string, targets []core.ArbitraryTarget
 // edit is applied; otherwise reader and writer race on the tree slots.
 // Free space is re-read from the system: a path that left for the Trash still
 // occupies the volume, so pruned sizes say nothing about free space.
-func (r *Root) pruneDiskPaths(paths []string) {
+func (r *Root) pruneDiskPaths(paths []string, proof core.PruneProof) {
 	if r.tree == nil || len(paths) == 0 {
 		return
 	}
@@ -540,7 +541,7 @@ func (r *Root) pruneDiskPaths(paths []string) {
 		}
 		// Prune inside DiskIndex's volume gate when available so stale UI
 		// snapshots never overwrite a newer background-replayed tree/watermark.
-		replacement := pruneOwnerOrClone(ctx, owner, orig, origStale, gone)
+		replacement := pruneOwnerOrClone(ctx, owner, orig, origStale, gone, proof)
 		total, free, ok := space(volume)
 		return func() {
 			if replacement != nil && r.tree == orig {
@@ -550,7 +551,7 @@ func (r *Root) pruneDiskPaths(paths []string) {
 				r.diskSelected.Clear()
 				r.rebuildDisk()
 			} else if replacement != nil {
-				r.applyDiskPrune(gone)
+				r.applyDiskPrune(gone, proof)
 			} else {
 				r.diskSelected.Clear()
 				r.rebuildDisk()
@@ -608,7 +609,7 @@ func (r *Root) setVolumeSpace(volume core.VolumeID, total, free uint64) {
 
 // applyDiskPrune removes paths already confirmed gone from disk. Callers go
 // through pruneDiskPaths, which has already stopped every tree reader.
-func (r *Root) applyDiskPrune(gone []string) {
+func (r *Root) applyDiskPrune(gone []string, proof core.PruneProof) {
 	orig := r.tree
 	if orig == nil {
 		return
@@ -616,7 +617,7 @@ func (r *Root) applyDiskPrune(gone []string) {
 	// Record the position's ancestor chain while every node is valid:
 	// ParentOf may refuse an already-removed slot.
 	chain := ancestorChain(orig, r.currentNode)
-	r.pruneLoadedTrees(gone)
+	r.pruneLoadedTrees(gone, proof)
 	r.restoreCurrentNode(chain)
 	r.diskSelected.Clear()
 	r.rebuildDisk()
@@ -690,39 +691,39 @@ func (r *Root) treeStaleFor(orig *core.SizeTree) bool {
 	return false
 }
 
-func pruneOwnerOrClone(ctx context.Context, owner diskOwner, orig *core.SizeTree, origStale bool, gone []string) *core.ScanResult {
+func pruneOwnerOrClone(ctx context.Context, owner diskOwner, orig *core.SizeTree, origStale bool, gone []string, proof core.PruneProof) *core.ScanResult {
 	if orig == nil || len(gone) == 0 {
 		return nil
 	}
 	if po, hasPruner := owner.(pruneDiskOwner); hasPruner {
-		if res := pruneOwnerPaths(ctx, po, orig.Volume(), gone); res != nil {
+		if res := pruneOwnerPaths(ctx, po, orig.Volume(), gone, proof); res != nil {
 			if res.Tree != orig || (res.Stale || res.Incomplete) != origStale {
 				return res
 			}
 			return nil
 		}
 		// A busy owner may already have a newer snapshot. Only edit the UI copy.
-		return pruneLocalSnapshot(ctx, nil, orig, origStale, gone)
+		return pruneLocalSnapshot(ctx, nil, orig, origStale, gone, proof)
 	}
-	return pruneLocalSnapshot(ctx, owner, orig, origStale, gone)
+	return pruneLocalSnapshot(ctx, owner, orig, origStale, gone, proof)
 }
 
-func pruneOwnerPaths(ctx context.Context, owner pruneDiskOwner, volume core.VolumeID, gone []string) *core.ScanResult {
+func pruneOwnerPaths(ctx context.Context, owner pruneDiskOwner, volume core.VolumeID, gone []string, proof core.PruneProof) *core.ScanResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	bounded, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	res, _, err := owner.PrunePaths(bounded, volume, gone)
+	res, _, err := owner.PrunePaths(bounded, volume, gone, proof)
 	if err != nil || res == nil || res.Tree == nil {
 		return nil
 	}
 	return res
 }
 
-func pruneLocalSnapshot(ctx context.Context, owner diskOwner, orig *core.SizeTree, stale bool, gone []string) *core.ScanResult {
+func pruneLocalSnapshot(ctx context.Context, owner diskOwner, orig *core.SizeTree, stale bool, gone []string, proof core.PruneProof) *core.ScanResult {
 	scan := &core.ScanResult{Volume: orig.Volume(), Tree: orig, Stale: stale}
-	updated, needsRebuild := scan.PruneGonePaths(gone)
+	updated, needsRebuild := scan.PruneGonePaths(gone, proof)
 	if updated == scan {
 		return nil
 	}
@@ -778,12 +779,12 @@ func (r *Root) replacePrunedTree(orig *core.SizeTree, updated *core.ScanResult) 
 // pruneLoadedTrees prunes every loaded tree (r.tree and r.searchTrees) that
 // matches any path in gone, preferring DiskIndex.PrunePaths so newer
 // background-replayed snapshots and watermarks are never overwritten.
-func (r *Root) pruneLoadedTrees(gone []string) bool {
+func (r *Root) pruneLoadedTrees(gone []string, proof core.PruneProof) bool {
 	if len(gone) == 0 {
 		return false
 	}
 	snapshots := r.snapshotLoadedTrees()
-	pruned := pruneSnapshotSet(r.ctx, nil, r.diskOwner, snapshots, gone)
+	pruned := pruneSnapshotSet(r.ctx, nil, r.diskOwner, snapshots, gone, proof)
 	diskTreeChanged := false
 	for orig, rep := range pruned {
 		if dc, _ := r.replacePrunedTree(orig, rep); dc {
@@ -799,6 +800,7 @@ func pruneSnapshotSet(
 	owner diskOwner,
 	snapshots []loadedTreeSnapshot,
 	gone []string,
+	proof core.PruneProof,
 ) map[*core.SizeTree]*core.ScanResult {
 	if len(gone) == 0 || len(snapshots) == 0 {
 		return nil
@@ -813,7 +815,7 @@ func pruneSnapshotSet(
 			mountKey := normMount(snap.orig.Volume().MountPoint())
 			result, seen := perVolume[mountKey]
 			if !seen {
-				result = pruneOwnerPaths(ctx, po, snap.orig.Volume(), gone)
+				result = pruneOwnerPaths(ctx, po, snap.orig.Volume(), gone, proof)
 				perVolume[mountKey] = result
 			}
 			if result != nil {
@@ -822,12 +824,12 @@ func pruneSnapshotSet(
 				}
 				continue
 			}
-			if local := pruneLocalSnapshot(ctx, nil, snap.orig, snap.stale, gone); local != nil {
+			if local := pruneLocalSnapshot(ctx, nil, snap.orig, snap.stale, gone, proof); local != nil {
 				pruned[snap.orig] = local
 			}
 			continue
 		}
-		if local := pruneLocalSnapshot(ctx, owner, snap.orig, snap.stale, gone); local != nil {
+		if local := pruneLocalSnapshot(ctx, owner, snap.orig, snap.stale, gone, proof); local != nil {
 			pruned[snap.orig] = local
 		}
 	}
@@ -883,7 +885,7 @@ func pruneSnapshotsForCleanedTargets(
 	if len(gone) == 0 {
 		return nil
 	}
-	return pruneSnapshotSet(ctx, cancelled, owner, snapshots, gone)
+	return pruneSnapshotSet(ctx, cancelled, owner, snapshots, gone, core.PruneProofUnknown)
 }
 
 func (r *Root) applyPrunedTreeMap(pruned map[*core.SizeTree]*core.ScanResult) {
@@ -1274,4 +1276,21 @@ func (r *Root) refreshDiskSelection() {
 	r.disk.HeaderSelected = selectable > 0 && picked == selectable
 	r.disk.HeaderMixed = picked > 0 && picked < selectable
 	r.disk.CanRequestDelete = r.disk.SelectedCount > 0
+}
+
+// diskDeletePruneProof probes standalone file targets for multi-link hard links
+// before deletion. Directory contents are not probed: the bounded accounting
+// error is accepted silently rather than costing a pre-deletion tree walk.
+func diskDeletePruneProof(tree *core.SizeTree, targets []core.ArbitraryTarget) core.PruneProof {
+	proof := core.PruneProofExact
+	for _, target := range targets {
+		id, ok := tree.FindNodeByPath(target.Path)
+		if !ok || tree.IsDir(id) {
+			continue
+		}
+		if multi, known := platform.FileHasMultipleLinks(target.Path); multi || !known {
+			return core.PruneProofMultiLink
+		}
+	}
+	return proof
 }

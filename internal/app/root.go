@@ -32,7 +32,7 @@ type rememberDiskOwner interface {
 }
 
 type pruneDiskOwner interface {
-	PrunePaths(context.Context, core.VolumeID, []string) (*core.ScanResult, bool, error)
+	PrunePaths(context.Context, core.VolumeID, []string, core.PruneProof) (*core.ScanResult, bool, error)
 }
 
 type flushDiskOwner interface {
