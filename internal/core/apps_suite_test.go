@@ -195,6 +195,19 @@ func TestBurnHostSpecificSQLToolsAreNotSharedRuntime(t *testing.T) {
 	}
 }
 
+func TestOrphanedSatelliteGateIgnoresSharedMSI(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{VS-SHARED}", "Microsoft Visual Studio 2013 Devenv", "12.0.40629", true),
+	}
+	if suiteOrphanedSatellitePresent(products, "microsoft-visual-studio-2013") {
+		t.Fatal("core-looking MSI outside an orphaned satellite row must not block suite residual cleanup")
+	}
+	products = append(products, vsProduct("{SAT}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true))
+	if !suiteOrphanedSatellitePresent(products, "microsoft-visual-studio-2013") {
+		t.Fatal("orphaned satellite must block suite residual cleanup")
+	}
+}
+
 func TestSuiteResidualCleanupIgnoresSharedProducts(t *testing.T) {
 	suite := &SuiteInstallation{Products: []SuiteProduct{
 		{Product: vsProduct("{SHARED}", "shared", "1", true), Role: SuiteProductShared},

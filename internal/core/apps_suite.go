@@ -544,6 +544,28 @@ func burnBundleCoveredBySuite(record platform.AppRecord, suites []InstalledApp) 
 	return false
 }
 
+func suiteOrphanedSatellitePresent(products []platform.MSIProduct, suiteID string) bool {
+	for _, profile := range builtInSuiteProfiles() {
+		if profile.ID != suiteID {
+			continue
+		}
+		return slices.ContainsFunc(products, func(product platform.MSIProduct) bool {
+			return suiteSatelliteMatches(profile, product) && !suiteProfileMatches(profile, product) && !burnSharedProductName(product.ProductName)
+		})
+	}
+	return false
+}
+
+// SuiteOrphanedSatelliteRegistered is the hard disposal gate for productless
+// suite rows. It deliberately ignores shared MSIs: retained shared runtimes are
+// independent machine components and must not freeze unrelated suite leftovers.
+func SuiteOrphanedSatelliteRegistered(ctx context.Context, suite *SuiteInstallation) bool {
+	if suite == nil || len(suite.Products) != 0 {
+		return false
+	}
+	return suiteOrphanedSatellitePresent(platform.ReadMSIProducts(ctx), suite.ID)
+}
+
 // SuiteFamilyProductsRegistered reports whether any product the suite profile
 // claims — core or satellite — is still registered with Windows Installer.
 // Residual scanning and disposal use it as the ownership gate for the install tree.
