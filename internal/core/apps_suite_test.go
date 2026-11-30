@@ -108,7 +108,7 @@ func TestModernVisualStudioDoesNotEnterLegacyMSISuiteRecovery(t *testing.T) {
 
 func burnTestRecord(name, version, provider, cache string) platform.AppRecord {
 	return platform.AppRecord{
-		Name: name, Version: version, Publisher: "Microsoft Corporation",
+		Name: name, Version: version, Publisher: "Microsoft Corporation", RegistryRoot: "HKLM",
 		BundleProviderKey: &provider, BundleCachePath: &cache,
 	}
 }
@@ -157,6 +157,56 @@ func TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing(t *testing
 	}
 	if !suite.CanRecover() {
 		t.Fatalf("exact suite is not recoverable: state=%v missing=%v", suite.State, suite.Missing)
+	}
+}
+
+func TestBurnDependencyEvidenceMergesAliasesBeforeOwnershipDecision(t *testing.T) {
+	products := []platform.MSIProduct{vsProduct("{ALIAS}", "Microsoft Visual Studio 2013 Component", "12.0.1", true)}
+	providers := []platform.BurnDependencyProvider{
+		{Key: "alias-a", ProductCode: "{ALIAS}", Dependents: []string{"{TARGET}"}, PerMachine: true},
+		{Key: "alias-b", ProductCode: "{ALIAS}", Dependents: []string{"{OTHER}"}, PerMachine: true},
+	}
+	got := exactBurnSuiteProducts("{TARGET}", products, providers)
+	if len(got) != 1 || got[0].Role != SuiteProductShared {
+		t.Fatalf("roles=%v, want provider aliases merged and product shared", got)
+	}
+}
+
+func TestBurnBundleIdentityRequiresMachineRegistration(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "missing.exe")
+	user := burnTestRecord("Microsoft Visual Studio Community 2013", "12.0.40629", "{BUNDLE}", cache)
+	user.RegistryRoot = "HKCU"
+	products := []platform.MSIProduct{vsProduct("{CORE}", "Microsoft Visual Studio 2013 Devenv", "12.0.1", true)}
+	providers := []platform.BurnDependencyProvider{{Key: "core", ProductCode: "{CORE}", Dependents: []string{"{BUNDLE}"}, PerMachine: true}}
+	suites := suitesWithProducts(BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{user}, providers, nil))
+	for _, suite := range suites {
+		if suite.Evidence == SuiteEvidenceBurnDependencies {
+			t.Fatalf("HKCU registration granted machine Burn authority: %#v", suite)
+		}
+	}
+}
+
+func TestBurnHostSpecificSQLToolsAreNotSharedRuntime(t *testing.T) {
+	if burnSharedProductName(`用于 SQL Server Compact 4.0 的 Microsoft Visual Studio 2012 工具 SP1 简体中文版`) {
+		t.Fatal("Visual Studio SQL Compact tools misclassified as shared runtime")
+	}
+	if !burnSharedProductName("Microsoft SQL Server Compact 4.0 SP1 x64") {
+		t.Fatal("SQL Compact runtime itself must stay protected as shared")
+	}
+}
+
+func TestSuiteResidualCleanupIgnoresSharedProducts(t *testing.T) {
+	suite := &SuiteInstallation{Products: []SuiteProduct{
+		{Product: vsProduct("{SHARED}", "shared", "1", true), Role: SuiteProductShared},
+		{Product: vsProduct("{CORE}", "core", "1", true), Role: SuiteProductCore},
+	}}
+	installed := func(code string) bool { return code == "{SHARED}" }
+	if SuiteResidualCleanupBlocked(suite, installed) {
+		t.Fatal("shared runtime blocked unrelated residual cleanup")
+	}
+	installed = func(code string) bool { return code == "{CORE}" }
+	if !SuiteResidualCleanupBlocked(suite, installed) {
+		t.Fatal("remaining core product must block residual cleanup")
 	}
 }
 

@@ -217,6 +217,9 @@ func bundleRecordForProfile(profile SuiteProfile, records []platform.AppRecord) 
 		if record.BundleProviderKey == nil || record.BundleCachePath == nil {
 			continue
 		}
+		if record.RegistryRoot != "HKLM" && record.RegistryRoot != "HKLM32" {
+			continue
+		}
 		if suiteProfileMatchesFields(profile, record.Name, record.Version, record.Publisher) {
 			return record, true
 		}
@@ -240,7 +243,9 @@ func burnSharedProductName(name string) bool {
 	if strings.Contains(lower, "visual c++") && strings.Contains(lower, "runtime") {
 		return true
 	}
-	return strings.Contains(lower, ".net framework") || strings.Contains(lower, "sql server") || strings.Contains(lower, "portable library") || strings.Contains(lower, "multi-targeting pack")
+	visualStudioTool := strings.Contains(lower, "visual studio") || strings.Contains(lower, "tools for visual studio")
+	sqlShared := strings.Contains(lower, "sql server") && !visualStudioTool
+	return strings.Contains(lower, ".net framework") || sqlShared || strings.Contains(lower, "portable library") || strings.Contains(lower, "multi-targeting pack")
 }
 
 func exactBurnSuiteProducts(bundleProviderKey string, products []platform.MSIProduct, providers []platform.BurnDependencyProvider) []SuiteProduct {
@@ -249,8 +254,9 @@ func exactBurnSuiteProducts(bundleProviderKey string, products []platform.MSIPro
 		byCode[strings.ToUpper(product.ProductCode)] = product
 	}
 	dependentsByCode := map[string][]string{}
+	claimedByTarget := map[string]bool{}
 	for _, provider := range providers {
-		if !provider.PerMachine || !burnDependsOn(provider, bundleProviderKey) {
+		if !provider.PerMachine {
 			continue
 		}
 		code := strings.ToUpper(strings.TrimSpace(provider.ProductCode))
@@ -260,14 +266,20 @@ func exactBurnSuiteProducts(bundleProviderKey string, products []platform.MSIPro
 		if _, installed := byCode[code]; !installed {
 			continue
 		}
+		if burnDependsOn(provider, bundleProviderKey) {
+			claimedByTarget[code] = true
+		}
 		for _, dependent := range provider.Dependents {
 			if !slices.ContainsFunc(dependentsByCode[code], func(existing string) bool { return strings.EqualFold(existing, dependent) }) {
 				dependentsByCode[code] = append(dependentsByCode[code], dependent)
 			}
 		}
 	}
-	out := make([]SuiteProduct, 0, len(dependentsByCode))
+	out := make([]SuiteProduct, 0, len(claimedByTarget))
 	for code, dependents := range dependentsByCode {
+		if !claimedByTarget[code] {
+			continue
+		}
 		product := byCode[code]
 		shared := burnSharedProductName(product.ProductName)
 		for _, dependent := range dependents {
@@ -406,6 +418,24 @@ func buildSuiteInstallationsWithBundles(products []platform.MSIProduct, records 
 		suites = append(suites, suite)
 	}
 	return suites
+}
+
+// SuiteResidualCleanupBlocked reports whether an uninstallable suite member
+// remains registered. Shared products deliberately do not block cleanup: they
+// are independent machine components that recovery must leave installed.
+func SuiteResidualCleanupBlocked(suite *SuiteInstallation, installed func(string) bool) bool {
+	if suite == nil || installed == nil {
+		return true
+	}
+	for _, product := range suite.Products {
+		if product.Role == SuiteProductShared {
+			continue
+		}
+		if installed(product.Product.ProductCode) {
+			return true
+		}
+	}
+	return false
 }
 
 func appFromSuite(suite SuiteInstallation) InstalledApp {
