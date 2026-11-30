@@ -45,6 +45,7 @@ func TestAppRegistrationFacts(t *testing.T) {
 		"DisplayName": " App ", "DisplayVersion": " 1.2 ", "Publisher": " Vendor ",
 		"InstallDate": " 20260102 ", "InstallLocation": `  "C:\App"  `,
 		"DisplayIcon": ` "C:\App\app.exe",0 `, "UninstallString": " " + longCommand + " ", "QuietUninstallString": "  ",
+		"BundleCachePath": `  "C:\ProgramData\Package Cache\{B}\setup.exe"  `, "BundleProviderKey": " {B} ",
 	}, map[string]uint32{"EstimatedSize": ^uint32(0)})
 	for _, root := range []string{"HKLM", "HKLM32", "HKCU"} {
 		app, ok := parseAppRegistration(v, "key", root, "subpath")
@@ -59,6 +60,9 @@ func TestAppRegistrationFacts(t *testing.T) {
 		}
 		if app.UninstallString == nil || *app.UninstallString != strings.TrimSpace(longCommand) || app.QuietUninstallString != nil {
 			t.Fatal("uninstall text altered")
+		}
+		if app.BundleCachePath == nil || *app.BundleCachePath != `C:\ProgramData\Package Cache\{B}\setup.exe` || app.BundleProviderKey == nil || *app.BundleProviderKey != "{B}" {
+			t.Fatal("burn bundle facts lost")
 		}
 		if app.EstimatedSize != uint64(^uint32(0))*1024 || app.LastUsedRaw != 0 || app.UninstallerMissing {
 			t.Fatal("unexpected enrichment")

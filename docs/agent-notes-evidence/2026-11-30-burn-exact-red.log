@@ -1,0 +1,5 @@
+--- FAIL: TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing (0.00s)
+    apps_suite_test.go:126: suites=0, want exact burn suite
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.042s
+FAIL

@@ -26,6 +26,13 @@ const (
 	SuiteProductShared
 )
 
+type SuiteEvidence uint8
+
+const (
+	SuiteEvidenceProfile SuiteEvidence = iota
+	SuiteEvidenceBurnDependencies
+)
+
 type SuiteProduct struct {
 	Product platform.MSIProduct
 	Role    SuiteProductRole
@@ -38,6 +45,8 @@ type SuiteInstallation struct {
 	State                        SuiteRecoveryState
 	InstallLocations             []string
 	Missing                      []string
+	Evidence                     SuiteEvidence
+	BundleProviderKey            string
 }
 
 func (s SuiteInstallation) RecoveryProducts() []SuiteProduct {
@@ -65,27 +74,63 @@ type SuiteProfile struct {
 }
 
 func builtInSuiteProfiles() []SuiteProfile {
-	return []SuiteProfile{{
-		ID: "microsoft-visual-studio-2012", Name: "Microsoft Visual Studio 2012",
-		Publisher: "Microsoft Corporation", VersionPrefix: "11.",
-		NameTokens: []string{"visual studio", "team foundation server"},
-		InstallDirs: []string{
-			`C:\Program Files (x86)\Microsoft Visual Studio 11.0`,
-			`C:\Program Files\Microsoft Visual Studio 11.0`,
-		},
-		IconRelative: `Common7\IDE\devenv.exe`,
-	}}
+	return visualStudioLegacyMSIProfiles()
+}
+
+// visualStudioLegacyMSIProfiles is the audited legacy Burn/MSI matrix. Visual
+// Studio 2017 and later intentionally have no profile here: their IDE is owned
+// by the modern Visual Studio Installer engine, while the only generation-
+// independent MSI products left behind are shared setup support components.
+func visualStudioLegacyMSIProfiles() []SuiteProfile {
+	generations := []struct {
+		year, versionPrefix, internalVersion string
+	}{
+		{year: "2012", versionPrefix: "11.", internalVersion: "11.0"},
+		{year: "2013", versionPrefix: "12.", internalVersion: "12.0"},
+		{year: "2015", versionPrefix: "14.", internalVersion: "14.0"},
+	}
+	profiles := make([]SuiteProfile, 0, len(generations))
+	for _, generation := range generations {
+		profiles = append(profiles, SuiteProfile{
+			ID: "microsoft-visual-studio-" + generation.year, Name: "Microsoft Visual Studio " + generation.year,
+			Publisher: "Microsoft Corporation", VersionPrefix: generation.versionPrefix,
+			NameTokens: []string{"visual studio", "team foundation server"},
+			InstallDirs: []string{
+				`C:\Program Files (x86)\Microsoft Visual Studio ` + generation.internalVersion,
+				`C:\Program Files\Microsoft Visual Studio ` + generation.internalVersion,
+			},
+			IconRelative: `Common7\IDE\devenv.exe`,
+		})
+	}
+	return profiles
+}
+
+func suiteProfileMatchesFields(profile SuiteProfile, name, version, publisher string) bool {
+	if !strings.EqualFold(strings.TrimSpace(publisher), profile.Publisher) {
+		return false
+	}
+	if profile.VersionPrefix != "" && !strings.HasPrefix(version, profile.VersionPrefix) {
+		return false
+	}
+	if suiteNameMentionsOtherGeneration(profile, name) {
+		return false
+	}
+	lowerName := asciiLower(name)
+	return slices.ContainsFunc(profile.NameTokens, func(token string) bool { return strings.Contains(lowerName, token) })
+}
+
+func suiteNameMentionsOtherGeneration(profile SuiteProfile, name string) bool {
+	profileYear := strings.TrimPrefix(profile.ID, "microsoft-visual-studio-")
+	for _, field := range strings.FieldsFunc(name, func(r rune) bool { return r < '0' || r > '9' && r < 'A' || r > 'Z' && r < 'a' || r > 'z' }) {
+		if len(field) == 4 && field >= "2010" && field <= "2026" && field != profileYear {
+			return true
+		}
+	}
+	return false
 }
 
 func suiteProfileMatches(profile SuiteProfile, product platform.MSIProduct) bool {
-	if !strings.EqualFold(strings.TrimSpace(product.Publisher), profile.Publisher) {
-		return false
-	}
-	if profile.VersionPrefix != "" && !strings.HasPrefix(product.Version, profile.VersionPrefix) {
-		return false
-	}
-	name := asciiLower(product.ProductName)
-	return slices.ContainsFunc(profile.NameTokens, func(token string) bool { return strings.Contains(name, token) })
+	return suiteProfileMatchesFields(profile, product.ProductName, product.Version, product.Publisher)
 }
 
 func suiteOrder(product platform.MSIProduct) int {
@@ -97,7 +142,7 @@ func suiteOrder(product platform.MSIProduct) int {
 		return 20
 	case strings.Contains(name, "intellitrace") || strings.Contains(name, "performance") || strings.Contains(name, "xaml") || strings.Contains(name, "designer"):
 		return 30
-	case strings.Contains(name, "ultimate") || strings.Contains(name, "professional") || strings.Contains(name, "premium"):
+	case strings.Contains(name, "ultimate") || strings.Contains(name, "professional") || strings.Contains(name, "premium") || strings.Contains(name, "community") || strings.Contains(name, "enterprise"):
 		return 80
 	case strings.Contains(name, "prerequisites"):
 		return 90
@@ -106,10 +151,144 @@ func suiteOrder(product platform.MSIProduct) int {
 	}
 }
 
+func profileSuiteProducts(profile SuiteProfile, products []platform.MSIProduct, exclude map[string]bool) []SuiteProduct {
+	var out []SuiteProduct
+	for _, product := range products {
+		if exclude[strings.ToUpper(product.ProductCode)] {
+			continue
+		}
+		if suiteProfileMatches(profile, product) {
+			out = append(out, SuiteProduct{Product: product, Role: SuiteProductCore, Order: suiteOrder(product)})
+		}
+	}
+	return out
+}
+
+func bundleRecordForProfile(profile SuiteProfile, records []platform.AppRecord) (platform.AppRecord, bool) {
+	for _, record := range records {
+		if record.BundleProviderKey == nil || record.BundleCachePath == nil {
+			continue
+		}
+		if suiteProfileMatchesFields(profile, record.Name, record.Version, record.Publisher) {
+			return record, true
+		}
+	}
+	return platform.AppRecord{}, false
+}
+
+func burnBundleCacheUsable(record platform.AppRecord, fileExists func(string) bool) bool {
+	if record.BundleCachePath == nil {
+		return false
+	}
+	return fileExists(strings.TrimSpace(*record.BundleCachePath))
+}
+
+func burnDependsOn(provider platform.BurnDependencyProvider, bundleProviderKey string) bool {
+	return slices.ContainsFunc(provider.Dependents, func(dependent string) bool { return strings.EqualFold(dependent, bundleProviderKey) })
+}
+
+func burnSharedProductName(name string) bool {
+	lower := asciiLower(name)
+	if strings.Contains(lower, "visual c++") && strings.Contains(lower, "runtime") {
+		return true
+	}
+	return strings.Contains(lower, ".net framework") || strings.Contains(lower, "sql server") || strings.Contains(lower, "portable library") || strings.Contains(lower, "multi-targeting pack")
+}
+
+func exactBurnSuiteProducts(bundleProviderKey string, products []platform.MSIProduct, providers []platform.BurnDependencyProvider) []SuiteProduct {
+	byCode := make(map[string]platform.MSIProduct, len(products))
+	for _, product := range products {
+		byCode[strings.ToUpper(product.ProductCode)] = product
+	}
+	dependentsByCode := map[string][]string{}
+	for _, provider := range providers {
+		if !provider.PerMachine || !burnDependsOn(provider, bundleProviderKey) {
+			continue
+		}
+		code := strings.ToUpper(strings.TrimSpace(provider.ProductCode))
+		if code == "" || strings.EqualFold(code, bundleProviderKey) {
+			continue
+		}
+		if _, installed := byCode[code]; !installed {
+			continue
+		}
+		for _, dependent := range provider.Dependents {
+			if !slices.ContainsFunc(dependentsByCode[code], func(existing string) bool { return strings.EqualFold(existing, dependent) }) {
+				dependentsByCode[code] = append(dependentsByCode[code], dependent)
+			}
+		}
+	}
+	out := make([]SuiteProduct, 0, len(dependentsByCode))
+	for code, dependents := range dependentsByCode {
+		product := byCode[code]
+		shared := burnSharedProductName(product.ProductName)
+		for _, dependent := range dependents {
+			if !strings.EqualFold(dependent, bundleProviderKey) {
+				shared = true
+				break
+			}
+		}
+		role := SuiteProductCore
+		if shared {
+			role = SuiteProductShared
+		}
+		out = append(out, SuiteProduct{Product: product, Role: role, Order: suiteOrder(product)})
+	}
+	return out
+}
+
+func sortSuiteProducts(products []SuiteProduct) {
+	slices.SortFunc(products, func(a, b SuiteProduct) int {
+		if a.Order != b.Order {
+			return a.Order - b.Order
+		}
+		return strings.Compare(asciiLower(a.Product.ProductName), asciiLower(b.Product.ProductName))
+	})
+}
+
+func finishSuiteInstallation(profile SuiteProfile, suite *SuiteInstallation, dirExists func(string) bool) {
+	sortSuiteProducts(suite.Products)
+	for _, product := range suite.Products {
+		if suite.Version == "" {
+			suite.Version = product.Product.Version
+		}
+		if product.Product.InstallLocation != "" && dirExists(product.Product.InstallLocation) && !slices.Contains(suite.InstallLocations, product.Product.InstallLocation) {
+			suite.InstallLocations = append(suite.InstallLocations, product.Product.InstallLocation)
+		}
+	}
+	for _, dir := range profile.InstallDirs {
+		if dirExists(dir) && !slices.Contains(suite.InstallLocations, dir) {
+			suite.InstallLocations = append(suite.InstallLocations, dir)
+		}
+	}
+	actionable := suite.RecoveryProducts()
+	missing := []string{}
+	valid := len(actionable) > 0
+	for _, product := range actionable {
+		if !product.Product.CachedPackagePresent || !product.Product.CachedPackageValid {
+			valid = false
+			missing = append(missing, product.Product.ProductName+" ("+product.Product.ProductCode+")")
+		}
+	}
+	suite.Missing = missing
+	if valid {
+		suite.State = SuiteRecoveryMSICache
+	} else {
+		suite.State = SuiteRecoveryIncomplete
+	}
+}
+
 // BuildSuiteInstallations groups MSI facts through reviewed profiles. Matching
 // never grants file deletion authority by itself; it only decides which exact
 // MSI product codes may be orchestrated together.
 func BuildSuiteInstallations(products []platform.MSIProduct, fileExists func(string) bool) []SuiteInstallation {
+	return BuildSuiteInstallationsWithBundles(products, nil, nil, fileExists)
+}
+
+// BuildSuiteInstallationsWithBundles prefers exact WiX Burn dependency evidence
+// when the bundle cache is missing. A healthy cached bundle keeps its official
+// uninstaller and is not duplicated as a recovery suite.
+func BuildSuiteInstallationsWithBundles(products []platform.MSIProduct, records []platform.AppRecord, providers []platform.BurnDependencyProvider, fileExists func(string) bool) []SuiteInstallation {
 	if fileExists == nil {
 		fileExists = func(path string) bool {
 			info, err := os.Stat(path)
@@ -120,52 +299,38 @@ func BuildSuiteInstallations(products []platform.MSIProduct, fileExists func(str
 		info, err := os.Stat(path)
 		return err == nil && info.IsDir()
 	}
+	exactClaimed := map[string]bool{}
+	for _, profile := range builtInSuiteProfiles() {
+		bundle, hasBundle := bundleRecordForProfile(profile, records)
+		if !hasBundle || bundle.BundleProviderKey == nil {
+			continue
+		}
+		for _, product := range exactBurnSuiteProducts(strings.TrimSpace(*bundle.BundleProviderKey), products, providers) {
+			exactClaimed[strings.ToUpper(product.Product.ProductCode)] = true
+		}
+	}
 	var suites []SuiteInstallation
 	for _, profile := range builtInSuiteProfiles() {
-		suite := SuiteInstallation{ID: profile.ID, Name: profile.Name, Publisher: profile.Publisher, State: SuiteRecoveryUnsupported}
-		for _, product := range products {
-			if !suiteProfileMatches(profile, product) {
-				continue
+		bundle, hasBundle := bundleRecordForProfile(profile, records)
+		if hasBundle && burnBundleCacheUsable(bundle, fileExists) {
+			continue
+		}
+		suite := SuiteInstallation{ID: profile.ID, Name: profile.Name, Publisher: profile.Publisher, State: SuiteRecoveryUnsupported, Evidence: SuiteEvidenceProfile}
+		if hasBundle {
+			suite.Name, suite.Version = bundle.Name, bundle.Version
+			suite.BundleProviderKey = strings.TrimSpace(*bundle.BundleProviderKey)
+			suite.Products = exactBurnSuiteProducts(suite.BundleProviderKey, products, providers)
+			if len(suite.Products) != 0 {
+				suite.Evidence = SuiteEvidenceBurnDependencies
 			}
-			suite.Products = append(suite.Products, SuiteProduct{Product: product, Role: SuiteProductCore, Order: suiteOrder(product)})
+		}
+		if len(suite.Products) == 0 {
+			suite.Products = profileSuiteProducts(profile, products, exactClaimed)
 		}
 		if len(suite.Products) == 0 {
 			continue
 		}
-		slices.SortFunc(suite.Products, func(a, b SuiteProduct) int {
-			if a.Order != b.Order {
-				return a.Order - b.Order
-			}
-			return strings.Compare(asciiLower(a.Product.ProductName), asciiLower(b.Product.ProductName))
-		})
-		for _, product := range suite.Products {
-			if suite.Version == "" || product.Product.Version > suite.Version {
-				suite.Version = product.Product.Version
-			}
-			if product.Product.InstallLocation != "" && dirExists(product.Product.InstallLocation) && !slices.Contains(suite.InstallLocations, product.Product.InstallLocation) {
-				suite.InstallLocations = append(suite.InstallLocations, product.Product.InstallLocation)
-			}
-		}
-		for _, dir := range profile.InstallDirs {
-			if dirExists(dir) && !slices.Contains(suite.InstallLocations, dir) {
-				suite.InstallLocations = append(suite.InstallLocations, dir)
-			}
-		}
-		actionable := suite.RecoveryProducts()
-		missing := []string{}
-		valid := len(actionable) > 0
-		for _, product := range actionable {
-			if !product.Product.CachedPackagePresent || !product.Product.CachedPackageValid {
-				valid = false
-				missing = append(missing, product.Product.ProductName+" ("+product.Product.ProductCode+")")
-			}
-		}
-		suite.Missing = missing
-		if valid {
-			suite.State = SuiteRecoveryMSICache
-		} else {
-			suite.State = SuiteRecoveryIncomplete
-		}
+		finishSuiteInstallation(profile, &suite, dirExists)
 		suites = append(suites, suite)
 	}
 	return suites
@@ -193,16 +358,81 @@ func appFromSuite(suite SuiteInstallation) InstalledApp {
 	return app
 }
 
-func SuiteApps(products []platform.MSIProduct) []InstalledApp {
+func SuiteApps(products []platform.MSIProduct, records []platform.AppRecord, providers []platform.BurnDependencyProvider) []InstalledApp {
+	exactCandidates := map[string]bool{}
+	fileExists := func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Mode().IsRegular()
+	}
+	for _, profile := range builtInSuiteProfiles() {
+		bundle, ok := bundleRecordForProfile(profile, records)
+		if !ok || bundle.BundleProviderKey == nil || burnBundleCacheUsable(bundle, fileExists) {
+			continue
+		}
+		for _, provider := range providers {
+			if provider.PerMachine && burnDependsOn(provider, *bundle.BundleProviderKey) && provider.ProductCode != "" {
+				exactCandidates[strings.ToUpper(provider.ProductCode)] = true
+			}
+		}
+	}
 	for i, product := range products {
-		if slices.ContainsFunc(builtInSuiteProfiles(), func(profile SuiteProfile) bool { return suiteProfileMatches(profile, product) }) {
+		profileMatch := slices.ContainsFunc(builtInSuiteProfiles(), func(profile SuiteProfile) bool { return suiteProfileMatches(profile, product) })
+		if profileMatch || exactCandidates[strings.ToUpper(product.ProductCode)] {
 			products[i] = platform.ValidateMSIProduct(product)
 		}
 	}
-	suites := BuildSuiteInstallations(products, nil)
+	suites := BuildSuiteInstallationsWithBundles(products, records, providers, nil)
 	apps := make([]InstalledApp, 0, len(suites))
 	for _, suite := range suites {
 		apps = append(apps, appFromSuite(suite))
 	}
 	return apps
+}
+
+func burnOwnedProductCode(provider platform.BurnDependencyProvider, bundleProviderKey string) (string, bool) {
+	code := strings.ToUpper(strings.TrimSpace(provider.ProductCode))
+	if code == "" || strings.EqualFold(code, bundleProviderKey) || burnSharedProductName(provider.DisplayName) {
+		return "", false
+	}
+	for _, dependent := range provider.Dependents {
+		if !strings.EqualFold(dependent, bundleProviderKey) {
+			return "", false
+		}
+	}
+	return code, burnDependsOn(provider, bundleProviderKey)
+}
+
+func burnOwnedProductCoverage(records []platform.AppRecord, providers []platform.BurnDependencyProvider) map[string]bool {
+	covered := map[string]bool{}
+	for _, profile := range builtInSuiteProfiles() {
+		bundle, ok := bundleRecordForProfile(profile, records)
+		if !ok || bundle.BundleProviderKey == nil {
+			continue
+		}
+		bundleKey := strings.TrimSpace(*bundle.BundleProviderKey)
+		for _, provider := range providers {
+			if !provider.PerMachine {
+				continue
+			}
+			if code, owned := burnOwnedProductCode(provider, bundleKey); owned {
+				covered[code] = true
+			}
+		}
+	}
+	return covered
+}
+
+func burnBundleCoveredBySuite(record platform.AppRecord, suites []InstalledApp) bool {
+	if record.BundleProviderKey == nil {
+		return false
+	}
+	for _, app := range suites {
+		if app.Suite == nil {
+			continue
+		}
+		if app.Suite.BundleProviderKey != "" && strings.EqualFold(app.Suite.BundleProviderKey, *record.BundleProviderKey) {
+			return true
+		}
+	}
+	return false
 }
