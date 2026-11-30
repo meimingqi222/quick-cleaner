@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -73,5 +74,62 @@ func TestResidualShortNameDropsTrailingVersion(t *testing.T) {
 		if got := windowsResidualShortName(tc.name); got != tc.want {
 			t.Fatalf("short name of %q = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Real-machine VS2012 case 2026-11-30: the version-stripped family token
+// "Microsoft Visual Studio" matched C:\Program Files\Microsoft Visual Studio
+// (containing only VS2022's "2022" folder) as a Certain residual.
+func TestWindowsResidualFamilyDirectoryFollowsGenerationEvidence(t *testing.T) {
+	root := t.TempDir()
+	programFiles := filepath.Join(root, "Program Files")
+	family := filepath.Join(programFiles, "Microsoft Visual Studio")
+	if err := os.MkdirAll(filepath.Join(family, "2022"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	x86 := filepath.Join(root, "Program Files (x86)")
+	shared := filepath.Join(x86, "Microsoft Visual Studio")
+	for _, child := range []string{"2022", "Installer", "Shared"} {
+		if err := os.MkdirAll(filepath.Join(shared, child), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := filepath.Join(root, "ProgramData")
+	owned := filepath.Join(data, "Microsoft Visual Studio", "11.0")
+	if err := os.MkdirAll(owned, 0700); err != nil {
+		t.Fatal(err)
+	}
+	control := filepath.Join(programFiles, "Notion")
+	if err := os.MkdirAll(filepath.Join(control, "Cache"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	roots := windowsResidualRoots{data: []string{programFiles, x86, data}, system: filepath.Join(root, "Windows")}
+	version := "11.0.50727"
+	app := InstalledApp{ID: "suite:vs", Name: "Microsoft Visual Studio 2012", Version: version, Publisher: "Microsoft Corporation"}
+	result, err := scanWindowsAppResiduals(context.Background(), app, newWindowsResidualFixture(), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Items {
+		norm := Norm(item.Kind.Path)
+		if norm == Norm(family) || norm == Norm(shared) {
+			t.Errorf("family container claimed as residual: %s (%d)", item.Kind.Path, item.Confidence)
+		}
+	}
+	if !slices.ContainsFunc(result.Items, func(i ResidualItem) bool {
+		return Norm(i.Kind.Path) == Norm(owned) && i.Confidence == Certain
+	}) {
+		t.Fatal("own-generation child 11.0 missing as a certain residual")
+	}
+
+	notion := InstalledApp{ID: "notion", Name: "Notion 3.0.1", Publisher: "Notion Labs"}
+	controlResult, err := scanWindowsAppResiduals(context.Background(), notion, newWindowsResidualFixture(), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(controlResult.Items, func(i ResidualItem) bool {
+		return Norm(i.Kind.Path) == Norm(control)
+	}) {
+		t.Fatal("generation-free single-instance directory no longer claimed")
 	}
 }

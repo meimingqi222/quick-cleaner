@@ -1978,3 +1978,14 @@ Paths: `internal/core/apps_suite_uninstall.go`
 - **防护**：套件恢复卸载的 msiexec 参数固定携带 `IGNOREDEPENDENCIES=ALL`；每步后的 Windows Installer 状态核验是核心正确性依赖，不是额外保险。
 - **禁止回退**：不能把该属性当作「激进选项」删掉或做成可关；不能改成「先试不带、失败再带」（每次白等 2 分钟核验超时且产生虚假事务）；不能因此把共享运行库纳入直卸范围——属性只作用于 profile 归组的核心套件产品。
 - **测试**：`TestSuiteRecoveryPassesIgnoreDependenciesToMsiexec`，自然红绿证据见 Note。
+
+## P144 版本家族共享目录必须按代际证据归属，剥版本号的目录匹配会认领其他版本
+
+Note: `2026-11-30-windows-residual-family-generation.md`
+Paths: `internal/core/apps_residual_windows_files.go`, `internal/core/apps_residual_windows_policy.go`
+
+- **症状**：VS2012 残留扫描把 `C:\Program Files\Microsoft Visual Studio`（内容仅 VS2022 的 `2022`）和 `C:\Program Files (x86)\Microsoft Visual Studio`（`2022`/`Installer`/`Shared`）标为「确定」待清理。
+- **根因**：显示名剥掉版本号得到家族 token「Microsoft Visual Studio」，精确与模糊两条目录匹配都把它当残留证据；去重的覆盖规则又让被误认领的父目录遮蔽了真正属于本品的 `11.0` 子目录。
+- **防护**：`pushFamilyDirectory` 对名字命中的目录先看代际标记子目录（点分数字或四位年份）；有任何代际标记时父目录永不为残留，只有匹配本品代际（Version 的 major.minor + 名称年份）的子目录才继承原置信度推送。精确 shortToken 与模糊枚举两条路径都过同一闸门。
+- **禁止回退**：不能把家族目录改回直接推送或仅降置信度（遮蔽问题依旧在）；不能只修精确路径放过模糊枚举（同一容器会以「可能」级复活并再次遮蔽子目录）；不能为修此问题给无代际标记的目录加新限制（单实例应用依赖原行为）。
+- **测试**：`TestWindowsResidualFamilyDirectoryFollowsGenerationEvidence`，真机与 fixture 红绿证据见 Note。

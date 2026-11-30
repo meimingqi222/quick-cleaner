@@ -1,0 +1,8 @@
+=== RUN   TestWindowsResidualFamilyDirectoryFollowsGenerationEvidence
+    apps_residual_windows_test.go:116: family container claimed as residual: C:\Users\HP\AppData\Local\Temp\TestWindowsResidualFamilyDirectoryFollowsGenerationEvidence3603029760\001\Program Files\Microsoft Visual Studio (1)
+    apps_residual_windows_test.go:116: family container claimed as residual: C:\Users\HP\AppData\Local\Temp\TestWindowsResidualFamilyDirectoryFollowsGenerationEvidence3603029760\001\Program Files (x86)\Microsoft Visual Studio (1)
+    apps_residual_windows_test.go:122: own-generation child 11.0 missing as a certain residual
+--- FAIL: TestWindowsResidualFamilyDirectoryFollowsGenerationEvidence (0.03s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.066s
+FAIL

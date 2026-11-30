@@ -32,6 +32,9 @@ type windowsResidualRoots struct {
 }
 type windowsResidualContext struct {
 	name, token, publisher, install string
+	// generations are the version evidence this product owns inside a shared
+	// family directory: dotted major.minor from Version plus any year in the name.
+	generations []string
 	// shortToken is the display name with a trailing version removed, when that
 	// differs from token; the half-length rule in matches needs it.
 	shortToken string
@@ -253,6 +256,7 @@ func newWindowsResidualContext(app InstalledApp, snapshot *RuleSnapshot) windows
 	if short := windowsResidualToken(name); short != c.token && IsSafeAppToken(short) {
 		c.shortToken = short
 	}
+	c.generations = windowsResidualGenerations(app.Name, app.Version)
 	if app.InstallLocation != nil && !IsSystemRootDir(*app.InstallLocation) {
 		c.install = Norm(*app.InstallLocation)
 		if len(c.install) <= 3 {
@@ -449,4 +453,35 @@ func windowsResidualTaskText(data []byte) string {
 		return string(utf16.Decode(words))
 	}
 	return strings.ToValidUTF8(string(data), "\ufffd")
+}
+
+func windowsResidualGenerations(name, version string) []string {
+	var out []string
+	parts := strings.Split(strings.TrimSpace(version), ".")
+	if len(parts) >= 2 && versionNumber(parts[0]) && versionNumber(parts[1]) {
+		out = append(out, parts[0]+"."+parts[1])
+	}
+	for _, word := range strings.Fields(name) {
+		if windowsResidualYear(word) {
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
+func windowsResidualYear(word string) bool {
+	if len(word) != 4 || !versionNumber(word) {
+		return false
+	}
+	return strings.HasPrefix(word, "19") || strings.HasPrefix(word, "20")
+}
+
+// windowsResidualGenerationMarker reports whether a directory name is a version
+// generation marker: dotted digits like 11.0/17.1.2 or a four-digit year.
+func windowsResidualGenerationMarker(name string) bool {
+	name = strings.TrimSpace(name)
+	if windowsResidualYear(name) {
+		return true
+	}
+	return strings.Contains(name, ".") && versionNumber(name)
 }
