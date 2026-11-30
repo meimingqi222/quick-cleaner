@@ -261,6 +261,12 @@ func (r *Root) requestUninstall(id string) {
 			fmt.Sprintf("将通过已核验的 Homebrew 卸载、自带卸载程序或废纸篓移除「%s」%s，完成后由你确认清理残留。不会自动执行 Homebrew zap；无法核验卸载范围时会停止。", a.Name, sizeStr),
 			fmt.Sprintf("Remove \"%s\"%s using verified Homebrew removal, its uninstaller or Trash, then review leftovers. Homebrew zap is never automatic; unverifiable removal scope stops the operation.", a.Name, sizeStr),
 		)
+	} else if a.Suite != nil {
+		count := len(a.Suite.RecoveryProducts())
+		body = core.NewText(
+			fmt.Sprintf("将通过 Windows Installer 缓存按 %d 个组件恢复卸载「%s」%s；不会用删除文件代替卸载，完成后扫描残留并由你确认清理。", count, a.Name, sizeStr),
+			fmt.Sprintf("Recover-uninstall \"%s\"%s through Windows Installer cached packages across %d components; files are never deleted as a substitute for uninstall. Leftovers are scanned afterward for your review.", a.Name, sizeStr, count),
+		)
 	} else {
 		body = core.NewText(
 			fmt.Sprintf("将启动「%s」%s 官方卸载程序，完成后扫描卸载残留并由你确认清理。", a.Name, sizeStr),
@@ -268,6 +274,9 @@ func (r *Root) requestUninstall(id string) {
 		)
 	}
 	detail := core.NewText("卸载成功后会列出关联配置与缓存，仅清理你确认的项目。", "After a successful uninstall, only the leftover items you confirm will be cleaned.")
+	if a.Suite != nil {
+		detail = core.NewText("这是恢复式官方卸载：逐个使用 MSI 产品码卸载并在每步后核验；任一步失败会停止，不会改用删除文件兜底。", "This is recovery-style official uninstall: each exact MSI product code is uninstalled and verified; any failure stops the sequence and never falls back to deleting files.")
+	}
 	if a.Discovery != nil {
 		detail = core.NewText("未注册 · 卸载并清理", "Unregistered · Uninstall and clean")
 	}

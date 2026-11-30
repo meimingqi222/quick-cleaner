@@ -1,0 +1,16 @@
+=== RUN   TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily
+--- PASS: TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily (0.00s)
+=== RUN   TestVisualStudio2012SuiteIncompleteWhenAnyCacheInvalid
+--- PASS: TestVisualStudio2012SuiteIncompleteWhenAnyCacheInvalid (0.00s)
+=== RUN   TestSuiteInstallLocationCoversShortcutDiscoveredExecutable
+--- PASS: TestSuiteInstallLocationCoversShortcutDiscoveredExecutable (0.00s)
+=== RUN   TestSuiteRecoveryExecutesExactProductCodesAndVerifies
+--- PASS: TestSuiteRecoveryExecutesExactProductCodesAndVerifies (0.00s)
+=== RUN   TestSuiteRecoveryStopsOnFirstFailedStep
+--- PASS: TestSuiteRecoveryStopsOnFirstFailedStep (0.00s)
+=== RUN   TestSuiteRecoveryRefreshesCacheValidationBeforeExecution
+--- PASS: TestSuiteRecoveryRefreshesCacheValidationBeforeExecution (0.00s)
+=== RUN   TestSuiteRecoveryDoesNotTrustExitZero
+--- PASS: TestSuiteRecoveryDoesNotTrustExitZero (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.045s

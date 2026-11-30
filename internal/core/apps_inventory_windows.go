@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -31,6 +32,20 @@ func ListInstalledAppsProgress(ctx context.Context, onList func([]InstalledApp))
 			onList(slices.Clone(apps))
 		}
 	}
+	suiteApps := SuiteApps(platform.ReadMSIProducts(ctx))
+	covered := map[string]bool{}
+	for _, suiteApp := range suiteApps {
+		if suiteApp.Suite == nil {
+			continue
+		}
+		for _, product := range suiteApp.Suite.Products {
+			covered[strings.ToUpper(product.Product.ProductCode)] = true
+		}
+	}
+	apps = slices.DeleteFunc(apps, func(app InstalledApp) bool {
+		return covered[strings.ToUpper(app.ID)]
+	})
+	apps = append(apps, suiteApps...)
 	report()
 	candidates := platform.ReadWindowsAppShortcuts(ctx)
 	snapshot, err := CurrentRules()

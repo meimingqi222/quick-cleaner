@@ -8,6 +8,9 @@ import (
 )
 
 func uninstallApp(a core.InstalledApp) error {
+	if a.Suite != nil {
+		return core.RunSuiteRecoveryUninstaller(a)
+	}
 	if a.Discovery != nil {
 		return core.RunDiscoveredAppUninstallerReported(a).Result
 	}
@@ -22,6 +25,14 @@ func appResidualsAllowed(ctx context.Context, a core.InstalledApp, items []core.
 	}
 	if a.Discovery != nil {
 		return core.ValidateDiscoveredResidualClean(ctx, a, items) == nil
+	}
+	if a.Suite != nil {
+		for _, product := range a.Suite.Products {
+			if platform.MSIProductInstalled(product.Product.ProductCode) {
+				return false
+			}
+		}
+		return true
 	}
 	if a.RegistrySubpath == "" {
 		return false

@@ -1956,3 +1956,14 @@ Paths: `internal/core/apps_residual_windows_policy.go`, `rules/residual-windows.
 - **防护**：可执行文件证据必须命中完整 basename 边界；`update.exe`/`setup.exe`/`unins000.exe` 等通用安装/更新程序名在 `residual-windows` 规则的 `generic_executable_names` 中，不能单独证明归属。单词应用名正向匹配更长的 concatenated brand 时必须有分隔词边界。安装目录路径仍是确定证据。
 - **禁止回退**：不能为了多扫到残留恢复 `strings.Contains(text, exe)`；不能把 `update.exe` 这类通用 basename 重新放进弱证据；不能把 `Factory`/`FormatFactory` 这种 concatenated brand 匹配当成同一产品；不能误删真实的 `The San Francisco AI Factory, Inc` 开始菜单空目录证据。
 - **测试**：`TestWindowsResidualSingleWordNameNeedsTokenBoundary`、`TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename`、`TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks`，红绿和实机证据见 Note。
+
+## P142 Windows Installer 产品枚举在损坏登记机器上会间歇返回 ERROR_INVALID_PARAMETER，不能碰到非零就停
+
+Note: `2026-11-30-msi-suite-recovery-uninstall.md`
+Paths: `internal/platform/msi_windows.go`
+
+- **症状**：枚举本机 MSI 产品时，同一进程多次运行的结果数在 63/124/317/498 之间随机变化；中途某个索引返回 87（`ERROR_INVALID_PARAMETER`），枚举提前终止，套件组件静默消失，恢复卸载入口根本不出现。
+- **根因**：老旧、半损坏的 MSI 登记（正是 VS2012 套件恢复要处理的场景）会让 `MsiEnumProductsW`/`MsiEnumProductsExW` 的按索引枚举在随机位置失败；单槽失败不代表枚举结束，真正的结束只有 259（`ERROR_NO_MORE_ITEMS`）。
+- **防护**：`ReadMSIProducts` 只在收到 `ERROR_NO_MORE_ITEMS` 时认为枚举完整；中途其他错误整轮重启枚举，最多 4 轮，实测稳定收敛到完整清单。输出缓冲大于文档的 39 字符（用 64）。
+- **禁止回退**：不能把重试改成「遇到第一个错误就采用部分清单」——部分清单会让套件聚合静默漏组件，比枚举失败更隐蔽；不能改用 `MsiEnumProductsExW` 指望它免疫（实测同样间歇失败）；不能把缓冲区缩回精确的 39。
+- **测试**：套件聚合与执行器行为由 Note 绑定的 focused 测试锁住；枚举重试本身的稳定性依赖真实损坏登记机器，无法在小数据 fixture 上复现。

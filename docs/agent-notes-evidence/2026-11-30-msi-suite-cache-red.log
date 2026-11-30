@@ -1,0 +1,6 @@
+=== RUN   TestSuiteRecoveryRefreshesCacheValidationBeforeExecution
+    apps_suite_test.go:169: err=<nil>, want SuiteCacheInvalidError
+--- FAIL: TestSuiteRecoveryRefreshesCacheValidationBeforeExecution (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.028s
+FAIL

@@ -202,6 +202,9 @@ func DeduceInstallLocation(app InstalledApp) *string {
 }
 
 func appUninstallerMissing(app InstalledApp) bool {
+	if app.Suite != nil {
+		return !app.Suite.CanRecover()
+	}
 	if app.Discovery != nil {
 		if app.Discovery.Uninstaller == nil {
 			return false

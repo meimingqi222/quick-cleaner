@@ -51,11 +51,15 @@ type InstalledApp struct {
 	RegistryRoot                                                        AppRegRoot
 	RegistrySubpath                                                     string
 	IsSystemComponent, UninstallerMissing                               bool
+	Suite                                                               *SuiteInstallation
 }
 
 func (a InstalledApp) CanUninstall() bool {
 	if a.IsSystemComponent {
 		return false
+	}
+	if a.Suite != nil {
+		return a.Suite.CanRecover() && !a.UninstallerMissing
 	}
 	if a.Discovery != nil {
 		return a.Discovery.Uninstaller != nil && !a.UninstallerMissing

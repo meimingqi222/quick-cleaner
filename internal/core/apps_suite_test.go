@@ -1,0 +1,185 @@
+package core
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
+)
+
+func vsProduct(code, name, version string, cached bool) platform.MSIProduct {
+	return platform.MSIProduct{
+		ProductCode: code, ProductName: name, Version: version, Publisher: "Microsoft Corporation",
+		CachedPackagePresent: cached, CachedPackageValid: cached,
+	}
+}
+
+func TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily(t *testing.T) {
+	root := t.TempDir()
+	products := []platform.MSIProduct{
+		vsProduct("{MAIN}", "Microsoft Visual Studio Ultimate 2012", "11.0.50727", true),
+		vsProduct("{LP}", "Microsoft Visual Studio Ultimate 2012 - 简体中文", "11.0.50727", true),
+		vsProduct("{CORE}", "Microsoft Visual Studio 2012 Devenv", "11.0.50727", true),
+		vsProduct("{VCPP}", "Microsoft Visual C++ 2012 x64 Debug Runtime - 11.0.50727", "11.0.50727", true),
+		vsProduct("{VS2013}", "Microsoft Visual Studio Ultimate 2013", "12.0.40660", true),
+	}
+	products[2].InstallLocation = root
+	suites := BuildSuiteInstallations(products, nil)
+	if len(suites) != 1 {
+		t.Fatalf("suites=%d, want 1", len(suites))
+	}
+	suite := suites[0]
+	if !suite.CanRecover() || suite.State != SuiteRecoveryMSICache {
+		t.Fatalf("suite is not recoverable: state=%v missing=%v", suite.State, suite.Missing)
+	}
+	codes := []string{}
+	for _, product := range suite.Products {
+		codes = append(codes, product.Product.ProductCode)
+	}
+	want := []string{"{LP}", "{CORE}", "{MAIN}"}
+	if !slices.Equal(codes, want) {
+		t.Fatalf("codes=%v, want ordered curated family %v", codes, want)
+	}
+	if len(suite.Missing) != 0 {
+		t.Fatalf("unexpected missing cache: %v", suite.Missing)
+	}
+	if len(suite.InstallLocations) == 0 || filepath.Clean(suite.InstallLocations[0]) != filepath.Clean(root) {
+		t.Fatalf("install locations=%v, want %s", suite.InstallLocations, root)
+	}
+}
+
+func TestVisualStudio2012SuiteIncompleteWhenAnyCacheInvalid(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{MAIN}", "Microsoft Visual Studio Ultimate 2012", "11.0.50727", true),
+		vsProduct("{CORE}", "Microsoft Visual Studio 2012 Devenv", "11.0.50727", false),
+	}
+	suites := BuildSuiteInstallations(products, nil)
+	if len(suites) != 1 {
+		t.Fatalf("suites=%d, want 1", len(suites))
+	}
+	if suites[0].CanRecover() || suites[0].State != SuiteRecoveryIncomplete || len(suites[0].Missing) != 1 {
+		t.Fatalf("state=%v can=%v missing=%v", suites[0].State, suites[0].CanRecover(), suites[0].Missing)
+	}
+}
+
+func TestSuiteInstallLocationCoversShortcutDiscoveredExecutable(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "Common7", "IDE", "devenv.exe")
+	if err := os.MkdirAll(filepath.Dir(exe), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	suite := suiteTestApp("{A}")
+	suite.InstallLocation = &root
+	registered := []InstalledApp{suite}
+	apps := discoverAppCandidates(t.Context(), registered, []platform.ShortcutAppEvidence{{Shortcut: filepath.Join(root, "Visual Studio 2012.lnk"), Target: exe}}, func(path string) (string, bool) { return path, true }, nil)
+	if len(apps) != 0 {
+		t.Fatalf("suite-covered executable became an unregistered app: %#v", apps)
+	}
+}
+
+type fakeMSIRuntime struct {
+	installed map[string]platform.MSIProduct
+	calls     []string
+	failAt    string
+	exit      uint32
+}
+
+func suiteRuntime(installed map[string]platform.MSIProduct) (suiteUninstallRuntime, *fakeMSIRuntime) {
+	fake := &fakeMSIRuntime{installed: installed}
+	now := time.Now()
+	return suiteUninstallRuntime{
+		executable: func(_ string, args []string) (uint32, error) {
+			code := args[1]
+			fake.calls = append(fake.calls, code)
+			if code == fake.failAt {
+				if fake.exit != 0 {
+					return fake.exit, nil
+				}
+				return 99, nil
+			}
+			delete(fake.installed, code)
+			return 0, nil
+		},
+		product: func(code string) (platform.MSIProduct, bool) {
+			p, ok := fake.installed[code]
+			return p, ok
+		},
+		msiexec: func() string { return `C:\Windows\System32\msiexec.exe` },
+		now:     func() time.Time { return now },
+		sleep:   func(time.Duration) { now = now.Add(time.Second) },
+	}, fake
+}
+
+func suiteTestApp(codes ...string) InstalledApp {
+	suite := SuiteInstallation{ID: "suite", Name: "Suite", State: SuiteRecoveryMSICache}
+	for i, code := range codes {
+		suite.Products = append(suite.Products, SuiteProduct{Order: i, Role: SuiteProductCore, Product: platform.MSIProduct{ProductCode: code, ProductName: "P" + code, CachedPackagePresent: true, CachedPackageValid: true}})
+	}
+	return InstalledApp{Name: "Suite", Suite: &suite}
+}
+
+func suiteProducts(codes ...string) map[string]platform.MSIProduct {
+	out := map[string]platform.MSIProduct{}
+	for _, code := range codes {
+		out[code] = platform.MSIProduct{ProductCode: code, ProductName: "P" + code, CachedPackagePresent: true, CachedPackageValid: true}
+	}
+	return out
+}
+
+func TestSuiteRecoveryExecutesExactProductCodesAndVerifies(t *testing.T) {
+	runtime, fake := suiteRuntime(suiteProducts("{A}", "{B}"))
+	err := runSuiteRecoveryUninstaller(suiteTestApp("{A}", "{B}"), runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fake.calls, []string{"{A}", "{B}"}) {
+		t.Fatalf("calls=%v", fake.calls)
+	}
+}
+
+func TestSuiteRecoveryStopsOnFirstFailedStep(t *testing.T) {
+	runtime, fake := suiteRuntime(suiteProducts("{A}", "{B}"))
+	fake.failAt, fake.exit = "{A}", 5
+	err := runSuiteRecoveryUninstaller(suiteTestApp("{A}", "{B}"), runtime)
+	var step *SuiteStepError
+	if !errors.As(err, &step) || step.ExitCode != 5 {
+		t.Fatalf("err=%v, want SuiteStepError", err)
+	}
+	if !slices.Equal(fake.calls, []string{"{A}"}) {
+		t.Fatalf("later step executed despite failure: %v", fake.calls)
+	}
+}
+
+func TestSuiteRecoveryRefreshesCacheValidationBeforeExecution(t *testing.T) {
+	products := suiteProducts("{A}")
+	p := products["{A}"]
+	p.CachedPackageValid = false
+	products["{A}"] = p
+	runtime, fake := suiteRuntime(products)
+	err := runSuiteRecoveryUninstaller(suiteTestApp("{A}"), runtime)
+	var invalid *SuiteCacheInvalidError
+	if !errors.As(err, &invalid) {
+		t.Fatalf("err=%v, want SuiteCacheInvalidError", err)
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("executed invalid cache: %v", fake.calls)
+	}
+}
+
+func TestSuiteRecoveryDoesNotTrustExitZero(t *testing.T) {
+	products := suiteProducts("{A}")
+	runtime, _ := suiteRuntime(products)
+	runtime.executable = func(string, []string) (uint32, error) { return 0, nil }
+	err := runSuiteRecoveryUninstaller(suiteTestApp("{A}"), runtime)
+	var incomplete *SuiteStepIncompleteError
+	if !errors.As(err, &incomplete) {
+		t.Fatalf("err=%v, want SuiteStepIncompleteError", err)
+	}
+}
