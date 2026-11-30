@@ -1,16 +1,16 @@
 id = "residual-macos"
-version = 4
+version = 6
 platform = "macos"
 required = ["file", "registration"]
 
-# Bundle-ID evidence and family exclusion algorithms remain fixed in Rust.
+# Bundle-ID evidence and family exclusion algorithms remain fixed in Go.
 [lists]
 # 官方交互式/驱动卸载不能用删 bundle 替代。来源为 tested-apps 对应产品完整指南。
 manual_uninstall_bundle_ids = [
   "app.msime.macos", "app.msime.inputmethod.MetasequoiaIME", "app.msime.macos.pinyin", "app.msime.inputmethod.pinyin",
   "app.msime.macos.wubi", "app.msime.inputmethod.wubi", "app.msime.macos.japanese", "app.msime.inputmethod.japanese",
   "app.msime.macos.vietnamese", "app.msime.inputmethod.vietnamese", "app.msime.macos.tibetan", "app.msime.inputmethod.tibetan",
-  "com.docker.docker", "com.teamviewer.TeamViewer", "at.obdev.littlesnitchmini", "com.nssurge.surge-mac",
+  "com.teamviewer.TeamViewer", "at.obdev.littlesnitchmini", "com.nssurge.surge-mac",
   "com.synology.CloudStationUI", "com.displaylink.DisplayLinkUserAgent", "com.wacom.WacomCenter", "com.elgato.StreamDeck",
 ]
 
@@ -209,6 +209,17 @@ source = "CacheDir"
 [[locations.review_dirs]]
 path = "Application Support/com.bugsnag.Bugsnag"
 source = "AppSupportDir"
+
+# SDK 命名空间和编译缓存不证明应用归属，整棵目录不进入孤儿扫描。
+# https://github.com/SDWebImage/SDWebImage/blob/master/SDWebImage/Core/SDImageCache.m
+[[locations.orphan_excluded_dirs]]
+path = "Caches/com.hackemist.SDImageCache"
+source = "CacheDir"
+
+# https://github.com/wasilibs/go-re2/blob/main/internal/re2_wazero.go
+[[locations.orphan_excluded_dirs]]
+path = "Caches/com.github.wasilibs"
+source = "CacheDir"
 
 # 清理 manifest 本身必须证明 JSON 的 path 指向待卸载 .app 内的现存文件。
 [[locations.native_messaging_dirs]]
@@ -483,3 +494,16 @@ arguments = []
 preserves_user_data = true
 user_bundles = ["Library/Input Methods/Qingjian.app"]
 system_bundles = ["Library/Input Methods/Qingjian.app"]
+
+# Docker Desktop 官方命令行卸载二进制；校验包内路径与 Apple TeamID。
+# 该二进制内置按需提权以移除系统守护，必须直接以当前用户子进程运行以继承
+# 完全磁盘访问权限（外层 osascript 提权会丢掉 TCC 权限导致删除沙盒容器 EPERM）；
+# 执行成功后将 Docker.app 移入废纸篓。
+[[binary_uninstallers]]
+bundle_id = "com.docker.docker"
+binary = "Contents/MacOS/uninstall"
+team_id = "9BNSXJN65R"
+arguments = []
+elevated = false
+preserves_user_data = false
+trash_bundle_after = true

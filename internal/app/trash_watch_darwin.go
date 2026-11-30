@@ -101,7 +101,7 @@ func (r *Root) trashScanRound(home string) {
 		// Report first, verify after: the pending row surfaces in the alert
 		// while the still-installed recheck and the residual walk run. A
 		// restore or a still-registered copy withdraws it in reportUninstalled.
-		r.reportUninstalled(platform.TrashedApp{ID: id, Name: app.Name, Path: app.Path})
+		r.reportUninstalled(platform.TrashedApp{ID: id, Name: app.Name, Path: app.Path}, true)
 	}
 }
 
@@ -123,7 +123,7 @@ func (r *Root) appDiffRound(prev map[string]platform.TrashedApp, cache platform.
 			continue
 		}
 		log.Printf("检测到卸载：%s（应用目录 diff 通道）", id)
-		r.reportUninstalled(old)
+		r.reportUninstalled(old, false)
 	}
 	r.withdrawReinstalled(cur)
 	return cur
@@ -223,7 +223,7 @@ func (r *Root) orphanSweep() {
 			if len(filtered.Items) > 0 {
 				r.trashLeftovers = append(r.trashLeftovers, trayLeftover{
 					id:       orphanID,
-					app:      core.InstalledApp{Name: r.tr("已卸载残留", "Uninstalled leftovers")},
+					app:      core.InstalledApp{Name: r.tr("待核对残留", "Leftover candidates")},
 					result:   filtered,
 					selected: map[int]bool{},
 				})
@@ -239,8 +239,18 @@ func (r *Root) orphanSweep() {
 // a pending row the alert and the tray show at once — then fills it in with
 // the residual scan, which is the slow part. A trashed bundle keeps its icon
 // in its plist; the diff channel has only the previous snapshot's name.
-func (r *Root) reportUninstalled(app platform.TrashedApp) {
+func (r *Root) reportUninstalled(app platform.TrashedApp, inTrash bool) {
 	inst := core.InstalledApp{ID: app.ID, Name: app.Name, RegistrySubpath: app.ID}
+	// The trashed (or just-deleted) bundle still carries embedded helper
+	// identities: HealthMonitor-style LoginItems and XPC services only
+	// satellite-match when the scan can read their bundle IDs from the
+	// bundle itself. Without the location they fall back to vendor-family
+	// matches, which are Possible and never selected — a card of only
+	// "needs authorization" items shows a disabled clean button. A deleted
+	// bundle's stale path is harmless: every reader skips missing trees.
+	if app.Path != "" {
+		inst.InstallLocation = &app.Path
+	}
 	var icon *ui.Bitmap
 	if data := platform.AppIconPNG(app.Path); len(data) > 0 {
 		if bitmap, err := ui.DecodeBitmap(data); err == nil {
@@ -252,7 +262,7 @@ func (r *Root) reportUninstalled(app platform.TrashedApp) {
 			return
 		}
 		r.dropLeftoverRow(app.ID)
-		r.trashLeftovers = append(r.trashLeftovers, trayLeftover{id: app.ID, pending: true, icon: icon, app: inst})
+		r.trashLeftovers = append(r.trashLeftovers, trayLeftover{id: app.ID, pending: true, inTrash: inTrash, icon: icon, app: inst})
 		r.refreshTrayLeftovers()
 		r.surfaceLeftoverAlert()
 	})
@@ -301,7 +311,7 @@ func (r *Root) reportUninstalled(app platform.TrashedApp) {
 		for i := range result.DefaultSelection() {
 			selected[i] = true
 		}
-		r.trashLeftovers = append(r.trashLeftovers, trayLeftover{id: app.ID, icon: icon, app: inst, result: result, selected: selected})
+		r.trashLeftovers = append(r.trashLeftovers, trayLeftover{id: app.ID, inTrash: inTrash, icon: icon, app: inst, result: result, selected: selected})
 		r.refreshTrayLeftovers()
 		r.message(fmt.Sprintf("检测到「%s」已卸载，找到 %d 项残留", app.Name, len(result.Items)),
 			fmt.Sprintf("\"%s\" was uninstalled — %d leftovers found", app.Name, len(result.Items)))

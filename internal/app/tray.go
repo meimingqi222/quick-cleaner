@@ -24,6 +24,7 @@ type trayLeftover struct {
 	id       string
 	pending  bool
 	cleaning bool
+	inTrash  bool
 	selected map[int]bool
 	icon     *ui.Bitmap
 	app      core.InstalledApp
@@ -144,9 +145,11 @@ func (r *Root) trayLeftoverInfos() []view.TrayLeftover {
 				Selected: l.selected[i] && !manual,
 				Manual:   manual,
 				Confirm:  item.Confidence == core.Possible || item.RequiresConfirmation,
+				Review:   item.Confidence == core.Possible,
+				Auth:     !manual && core.ResidualNeedsAuthorization(item),
 			})
 		}
-		out = append(out, view.TrayLeftover{ID: l.id, Name: l.app.Name, Items: len(l.result.Items), Size: core.FmtSize(bytes), Scanning: l.pending, Cleaning: l.cleaning, Icon: l.icon, Entries: entries})
+		out = append(out, view.TrayLeftover{ID: l.id, Name: l.app.Name, Items: len(l.result.Items), Size: core.FmtSize(bytes), Scanning: l.pending, Cleaning: l.cleaning, Orphan: l.result.Scope == core.ResidualScopeOrphanLeftovers, InTrash: l.inTrash, Icon: l.icon, Entries: entries})
 	}
 	return out
 }
@@ -209,7 +212,7 @@ const (
 	leftoverAlertItemRow   = 44 // name + path row
 	leftoverAlertManualRow = 28 // manual awareness row
 	leftoverAlertFooter    = 64 // bottom action bar (Skip + Clean)
-	leftoverAlertTipRow    = 36 // privilege explanation row
+	leftoverAlertTipRow    = 36 // authorization explanation row
 	leftoverAlertPending   = 56 // scanning placeholder height
 )
 
@@ -224,27 +227,32 @@ func leftoverAlertHeight(infos []view.TrayLeftover) int {
 		}
 		groups := 0
 		rows, manual := 0, 0
-		hadCertain, hadConfirm := false, false
+		hadCertain, hadReview, hadData, hadAuth := false, false, false, false
 		for _, it := range l.Entries {
 			if it.Manual {
 				manual++
 				continue
 			}
 			rows++
-			if it.Confirm {
-				hadConfirm = true
-			} else {
+			if it.Auth {
+				hadAuth = true
+			}
+			switch {
+			case !it.Confirm:
 				hadCertain = true
+			case it.Review:
+				hadReview = true
+			default:
+				hadData = true
 			}
 		}
-		if hadCertain {
-			groups++
-		}
-		if hadConfirm {
-			groups++
+		for _, present := range []bool{hadCertain, hadReview, hadData} {
+			if present {
+				groups++
+			}
 		}
 		extra := 0
-		if hadConfirm {
+		if hadAuth {
 			extra += leftoverAlertTipRow
 		}
 		h += leftoverAlertAppHead + groups*leftoverAlertGroup + rows*leftoverAlertItemRow + manual*leftoverAlertManualRow + leftoverAlertFooter + extra
@@ -461,7 +469,7 @@ func (r *Root) requestLeftoverClean(id string) {
 				}
 			}
 		}
-		report := cleanResiduals(ctx, slices.Clone(items), p)
+		report := cleanResiduals(ctx, slices.Clone(items), p, app.RegistrySubpath)
 		// Verification is limited to the candidates just cleaned, never a
 		// fresh discovery.
 		remaining, err := verifyResiduals(ctx, items)

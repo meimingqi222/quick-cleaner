@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
@@ -35,12 +34,11 @@ type DiskPageRow struct {
 
 // DiskPage is an immutable presentation snapshot. Rows are controller-ordered
 // children or the largest 200 files. No tree, selection resolver, native scanner
-// or filesystem handle crosses this boundary. IndexStatus is a native
-// acquisition fact, never a completeness guess made from visible rows.
+// or filesystem handle crosses this boundary.
 type DiskPage struct {
 	Language                                   Language
 	Windows, Scanning, Loaded, Cleaning, Stale bool
-	Error, IndexStatus                         string
+	Error                                      string
 	Volume                                     core.VolumeID
 	Volumes                                    []DiskPageVolume
 	Space                                      *DiskPageSpace
@@ -120,15 +118,8 @@ func (s DiskPage) RenderContent(c *ui.Context, a DiskPageActions) {
 			})
 			return
 		}
-		if s.Stale || s.IndexStatus != "" {
-			var parts []string
-			if s.Stale {
-				parts = append(parts, t.stale)
-			}
-			if s.IndexStatus != "" {
-				parts = append(parts, s.IndexStatus)
-			}
-			ui.Text(c, strings.Join(parts, " · ")).FillWidth().FontSize(12).TextColor(caution).Padding(6, 12).Radius(6).Background(cautionContainer)
+		if s.Stale {
+			ui.Text(c, t.stale).FillWidth().FontSize(12).TextColor(caution).Padding(6, 12).Radius(6).Background(cautionContainer)
 		}
 		ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(24).Children(func() {
 			s.lens(c, a)
@@ -151,9 +142,6 @@ func (s DiskPage) message(c *ui.Context, title, sub string) {
 		}
 		ui.Text(c, title).FontSize(16).Bold().TextColor(fg)
 		ui.Text(c, sub).FontSize(12).TextColor(outline)
-		if s.IndexStatus != "" {
-			ui.Text(c, s.IndexStatus).FontSize(12).TextColor(outline)
-		}
 	})
 }
 

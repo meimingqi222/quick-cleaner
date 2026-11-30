@@ -1,0 +1,11 @@
+$ go test ./internal/core -run ^TestMacAppResidualScanExcludesSharedSDKParents$ -count=1 -v
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data
+--- PASS: TestMacAppResidualScanExcludesSharedSDKParents (0.02s)
+    --- PASS: TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs (0.01s)
+    --- PASS: TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache (0.01s)
+    --- PASS: TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data (0.01s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.458s

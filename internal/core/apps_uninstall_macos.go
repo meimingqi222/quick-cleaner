@@ -37,6 +37,9 @@ func runMacAppUninstallerWith(app InstalledApp, brew func(InstalledApp) (bool, e
 	if handled, err := RunReviewedScriptUninstaller(app); handled {
 		return err
 	}
+	if handled, err := RunReviewedBinaryUninstaller(app, trash); handled {
+		return err
+	}
 	if app.InstallLocation == nil {
 		return errors.New("application path unavailable")
 	}

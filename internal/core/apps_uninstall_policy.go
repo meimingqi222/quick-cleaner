@@ -20,6 +20,22 @@ func ReviewedScriptUninstaller(bundleID string) *ScriptUninstaller {
 	return nil
 }
 
+func ReviewedBinaryUninstaller(bundleID string) *BinaryUninstaller {
+	snapshot, err := CurrentRules()
+	if err != nil {
+		return nil
+	}
+	if rule := snapshot.Definition("residual-macos"); rule != nil {
+		for _, spec := range rule.BinaryUninstallers {
+			if spec.BundleID == bundleID {
+				spec.Arguments = append([]string(nil), spec.Arguments...)
+				return &spec
+			}
+		}
+	}
+	return nil
+}
+
 func RequiresManualUninstall(app InstalledApp) bool {
 	return app.Discovery == nil && !app.IsSystemComponent && app.RegistryRoot == AppHKCU &&
 		member(app.RegistrySubpath, RuleList("residual-macos", "manual_uninstall_bundle_ids"))
@@ -28,6 +44,9 @@ func RequiresManualUninstall(app InstalledApp) bool {
 func UninstallDeletesUserData(app InstalledApp) bool {
 	if app.Discovery == nil && !app.IsSystemComponent && app.RegistryRoot == AppHKCU {
 		if spec := ReviewedScriptUninstaller(app.RegistrySubpath); spec != nil && !spec.PreservesUserData {
+			return true
+		}
+		if spec := ReviewedBinaryUninstaller(app.RegistrySubpath); spec != nil && !spec.PreservesUserData {
 			return true
 		}
 	}

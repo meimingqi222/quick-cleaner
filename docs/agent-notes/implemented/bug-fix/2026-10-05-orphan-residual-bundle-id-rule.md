@@ -105,3 +105,120 @@ focused test failed with `explicit user-data selection was incorrectly disabled`
 see `docs/agent-notes-evidence/2026-10-23-go-residual-opt-in-red.log`. The identical
 focused command passes after separating system action from opt-in selection;
 see `docs/agent-notes-evidence/2026-10-23-go-residual-opt-in-green.log`.
+
+2026-11-09 shared SDK parents attribute by child; ownership and authorization are
+separate dimensions:
+
+`scanOrphanResidualsIn` now consumes `locations.review_dirs`: an entry matching a
+declared shared parent (the crashreporter.data, crashlytics.data and Bugsnag
+rows, plus the other declared rows) never becomes a
+candidate itself. Only when the parent is a real directory — `os.Lstat`, so
+symlinks are not followed — are its direct children run through the same
+`orphanBundleID` / `appleOwnedBundleID` / `orphanID` criteria, and matches are
+attributed with the review_dirs row's Source. `locations.orphan_excluded_dirs`
+declares shared caches with no app-specific ownership contract. SDWebImage's
+`com.hackemist.SDImageCache` and wasilibs' `com.github.wasilibs` are excluded as
+whole subtrees, even when an SDK namespace happens to look like a Bundle ID.
+These are discovery exclusions, not deletion authorization or a second safety
+blacklist. No ordinary-cache cleaning capability is added by this change. The tray alert splits Possible-confidence rows
+("ownership unverified", Review) from confirmed rows that may hold user data or
+containers, and marks authorization per item via `ResidualNeedsAuthorization` —
+the same predicate `cleanMacResidualsWith` uses to divert to the elevated path —
+instead of grouping every Confirm item under "privileged services".
+
+The tray model also carries the observed uninstall source. Only the Trash
+watcher sets InTrash, in both pending and completed rows; app-directory diffs
+say Removed, while an orphan sweep says Needs review and reports candidate
+counts. Neither a missing index entry nor a candidate's name proves a Trash
+action. Partial cleanup retains the original observation with the existing row.
+
+Alternatives rejected: ad hoc SDK-name checks in Go instead of rule declarations;
+mtime/atime activity as an ownership signal — a shared cache is written by every live app embedding the SDK, so activity never
+proves an owner; child-shape heuristics (treating a default/ or hash-file
+layout as evidence) — treating "does not parse as a Bundle ID" as evidence is
+exactly the direction P31 forbids. The rule declaration is the single
+authority.
+
+Additional regression bindings (2026-11-09):
+
+- `internal/core/apps_orphans_test.go::TestOrphanScanAttributesSharedSDKParentsByChildOnly`
+- `internal/ui/leftover_alert_test.go::TestLeftoverGroupsSeparateOwnershipFromAuthorization`
+- `internal/app/tray_leftover_info_test.go::TestTrayLeftoverInfosSeparatesReviewFromAuthorization`
+- `internal/ui/leftover_alert_test.go::TestLeftoverAlertReportsObservedStatusAndAuthorization`
+- `internal/app/tray_leftover_info_test.go::TestTrayLeftoverInfosPreservesUninstallEvidence`
+- `internal/app/trash_watch_darwin_test.go::TestUninstallReportPreservesTrashObservation`
+
+Proved: natural red — before the scan consumed review_dirs the focused orphan
+test failed with the shared parents themselves listed as candidates
+(`paths=[..., "Caches/com.plausiblelabs.crashreporter.data", ...]` vs the
+child-attributed expectation); see
+`docs/agent-notes-evidence/2026-11-09-orphan-shared-sdk-red.log`, green rerun in
+`docs/agent-notes-evidence/2026-11-09-orphan-shared-sdk-green.log`.
+
+Earlier grouping/flag compile failures are not behavioral red evidence. They are
+superseded by the following focused manufactured runs, each disabling only one
+guard and restoring it before the identical focused green run:
+
+- Review grouping branch: `docs/agent-notes-evidence/2026-11-09-leftover-review-group-red.log`
+  and `docs/agent-notes-evidence/2026-11-09-leftover-review-group-green.log`.
+- Review flag mapping: `docs/agent-notes-evidence/2026-11-09-leftover-review-flag-red.log`
+  and `docs/agent-notes-evidence/2026-11-09-leftover-review-flag-green.log`.
+- Authorization flag mapping: `docs/agent-notes-evidence/2026-11-09-leftover-authorization-flag-red.log`
+  and `docs/agent-notes-evidence/2026-11-09-leftover-authorization-flag-green.log`.
+
+Proved: natural red for the extended shared-cache fixture: the scan returned
+Caches/com.github.wasilibs and an SDImageCache namespace named
+`com.gone.Namespace`; neither has app ownership. Before propagating uninstall
+observations, both the UI and tray mapping failed assertions because orphan
+candidates displayed In Trash, and the pending Trash row lost its actual
+observation. Each identical focused command passed after the fix. Red/green
+pairs are stored as:
+
+- `docs/agent-notes-evidence/2026-11-09-orphan-shared-cache-exclusion-red.log`
+  and `docs/agent-notes-evidence/2026-11-09-orphan-shared-cache-exclusion-green.log`.
+- `docs/agent-notes-evidence/2026-11-09-leftover-observation-red.log`
+  and `docs/agent-notes-evidence/2026-11-09-leftover-observation-green.log`.
+- `docs/agent-notes-evidence/2026-11-09-leftover-observation-mapping-red.log`
+  and `docs/agent-notes-evidence/2026-11-09-leftover-observation-mapping-green.log`.
+- `docs/agent-notes-evidence/2026-11-09-leftover-trash-observation-red.log`
+  and `docs/agent-notes-evidence/2026-11-09-leftover-trash-observation-green.log`.
+
+The bilingual render regression independently checks ordinary candidates without
+an authorization badge/tip and an authorization-requiring item with both. No
+real user files were cleaned. Unknown SDK namespaces can still produce Possible
+candidates until explicitly classified; name shape alone is never Certain.
+
+
+2026-11-09 全入口约束与权限修复：
+
+共享 SDK 父目录及无归属契约的缓存排除也应用到按应用扫描，且在父子去重之前执行。
+否则厂商前缀会重新认领整个共享目录，并吞掉已经正确匹配的应用专属子目录。
+review_dirs 的精确应用子目录仍可人工选择，orphan_excluded_dirs 整棵排除。
+
+权限标记、入队和最终提权授权共用 residualNeedsElevation：中央模块允许的系统
+残留路径，或普通安全路径因父目录不可写而需要提权。普通路径仍必须通过冻结身份、
+占用和数据库守卫；不能因为提权而绕过 Dispose 原本施加的活库保护。原有
+「所有非系统白名单路径一律拒绝提权」断言被纠正为允许已复核的普通安全目标，
+受保护根、被替换目标、新鲜数据库的反向断言仍必须拒绝。
+
+- `internal/core/apps_residual_scan_test.go::TestMacAppResidualScanExcludesSharedSDKParents`
+- `internal/core/apps_residual_clean_test.go::TestMacResidualElevationAcceptsPermissionOnlyTarget`
+- `internal/core/apps_residual_clean_test.go::TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards`
+- `internal/core/apps_residual_clean_test.go::TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation`
+
+Proved: natural red — 按应用扫描认领了三个共享 SDK 父目录，普通权限不足目标已经
+进入 elevated 回调却仍被 allowed=false 拒绝。断言失败及同 focused 绿跑分别见
+`docs/agent-notes-evidence/2026-11-09-residual-review-red.log` 和
+`docs/agent-notes-evidence/2026-11-09-residual-review-green.log`。
+
+
+共享目录约束覆盖用户与系统 Library 两个扫描根。补齐系统根夹具后自然红跑：
+系统级 SDK 父目录仍被厂商匹配认领；统一过滤后同 focused 转绿，见
+`docs/agent-notes-evidence/2026-11-09-residual-system-shared-red.log` 和
+`docs/agent-notes-evidence/2026-11-09-residual-system-shared-green.log`。
+
+Proved: manufactured red — 仅撤提权回调中的普通数据库检查，fresh-db 夹具收到
+unsafe elevated target authorized；恢复后同 focused 通过。受保护根与身份替换分支
+也保留真实对象检查。证据为
+`docs/agent-notes-evidence/2026-11-09-residual-elevated-database-red.log` 和
+`docs/agent-notes-evidence/2026-11-09-residual-elevated-database-green.log`。

@@ -1,0 +1,94 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/meimingqi222/quick-cleaner/internal/core"
+)
+
+// 浮窗把「归属仅靠名称匹配」（Possible → Review）与「清理需要系统授权」
+// （Auth）分开表达；「仅选常规」仍然排除所有 Confirm 条目。
+func TestTrayLeftoverInfosSeparatesReviewFromAuthorization(t *testing.T) {
+	t.Run("flags", func(t *testing.T) {
+		r, _ := testRoot(t)
+		dir := t.TempDir()
+		certain := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: dir}, core.ResidualCacheDir)
+		possible := core.PossibleResidual(core.ResidualKind{Type: core.ResidualFile, Path: filepath.Join(dir, "gone.plist")}, core.ResidualOther).ForBundle("com.gone.App")
+		confirmed := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: filepath.Join(dir, "data")}, core.ResidualAppSupportDir)
+		confirmed.RequiresConfirmation = true
+		manual := core.CertainResidual(core.ResidualKind{Type: core.ResidualSystemExtension, BundleID: "com.gone.ext"}, core.ResidualOther)
+		r.trashLeftovers = []trayLeftover{{
+			id:       "example",
+			app:      core.InstalledApp{ID: "example", Name: "Example"},
+			result:   core.ResidualScanResult{Items: []core.ResidualItem{certain, possible, confirmed, manual}},
+			selected: map[int]bool{0: true, 1: true, 2: true},
+		}}
+		infos := r.trayLeftoverInfos()
+		if len(infos) != 1 || len(infos[0].Entries) != 4 {
+			t.Fatalf("infos=%+v", infos)
+		}
+		entries := infos[0].Entries
+		if entries[0].Confirm || entries[0].Review || entries[0].Auth {
+			t.Fatalf("routine item flagged: %+v", entries[0])
+		}
+		if !entries[1].Confirm || !entries[1].Review || entries[1].Auth {
+			t.Fatalf("possible item flags: %+v", entries[1])
+		}
+		if !entries[2].Confirm || entries[2].Review || entries[2].Auth {
+			t.Fatalf("confirmed-data item flags: %+v", entries[2])
+		}
+		if !entries[3].Manual || entries[3].Auth {
+			t.Fatalf("manual item flags: %+v", entries[3])
+		}
+
+		r.selectSafeLeftovers("example")
+		got := r.trashLeftovers[0].selected
+		if !got[0] || got[1] || got[2] {
+			t.Fatalf("safe selection kept confirm items: %v", got)
+		}
+	})
+
+	t.Run("elevated", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("NeedsResidualElevation is macOS-only")
+		}
+		if os.Geteuid() == 0 {
+			t.Skip("root can write anywhere")
+		}
+		r, _ := testRoot(t)
+		protected := t.TempDir()
+		if err := os.Chmod(protected, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(protected, 0700) })
+		item := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: filepath.Join(protected, "data")}, core.ResidualCacheDir)
+		r.trashLeftovers = []trayLeftover{{
+			id:     "example",
+			app:    core.InstalledApp{ID: "example", Name: "Example"},
+			result: core.ResidualScanResult{Items: []core.ResidualItem{item}},
+		}}
+		infos := r.trayLeftoverInfos()
+		if len(infos) != 1 || len(infos[0].Entries) != 1 {
+			t.Fatalf("infos=%+v", infos)
+		}
+		if !infos[0].Entries[0].Auth {
+			t.Fatalf("unwritable-parent item missing auth flag: %+v", infos[0].Entries[0])
+		}
+	})
+}
+
+func TestTrayLeftoverInfosPreservesUninstallEvidence(t *testing.T) {
+	r, _ := testRoot(t)
+	r.trashLeftovers = []trayLeftover{
+		{id: "orphans", result: core.ResidualScanResult{Scope: core.ResidualScopeOrphanLeftovers}},
+		{id: "removed"},
+		{id: "trashed", inTrash: true},
+	}
+	infos := r.trayLeftoverInfos()
+	if len(infos) != 3 || !infos[0].Orphan || infos[0].InTrash || infos[1].Orphan || infos[1].InTrash || infos[2].Orphan || !infos[2].InTrash {
+		t.Fatalf("uninstall evidence lost or fabricated: %+v", infos)
+	}
+}

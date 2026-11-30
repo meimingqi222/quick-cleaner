@@ -35,11 +35,17 @@ Rust 参照 `bundle_is_still_installed` 只看三样：Input Methods 根、
 
 ## Decision
 
-**卷身份判定。** `macRegisteredLive` 增加一个可注入的卷探针
-（`macVolumeProbe`），默认实现 `macOnDataVolume` 比较目标与 `/`、
-`/System/Volumes/Data` 的 `st_dev`：落在系统盘数据卷以外的副本（DMG、外接盘、
-网络卷）不计入「仍安装」。卷身份测不出时返回 `known=false`，调用方保持原判断
-——「测不出」绝不能向放行删除的方向猜。
+**安装位置判定（2026-11-09 修正）。** 只排除系统确认的磁盘镜像挂载、
+用户废纸篓和缓存备份。原先按 st_dev 排除所有非启动数据卷的规则已撤销：
+外置 SSD、其他 APFS 卷和网络卷都可以安装真实应用，设备号不同不证明卸载。
+`macDiskImageProbeFor` 每轮读取一次 hdiutil 的镜像挂载清单并由 plutil 转换 JSON，
+`macDiskImageProbe` 只表示「确定在镜像中」。命令失败、格式未知或超时均保留安装保护。
+不使用 /Volumes 路径前缀猜测镜像，也不长期缓存挂载状态。
+
+`macInstalledLocation` 是 Spotlight、标准安装根、LaunchServices、NSWorkspace
+归属补查的共同位置判据；先解析目标链接，缓存或废纸篓中的别名指向真实安装时
+仍保护真实应用。归属补查不能把前面排除的缓存或镜像副本重新放回 installed。
+全量 Spotlight 没有任何有效安装路径时仍返回 unknown，不能凭空授权孤儿清理。
 
 **常驻说明降级。** 从标题下方的橙色横幅移到列表下方的一行灰字小字（11px、
 `outline` 色）。真正的失败提示 `Notice` 与占用横幅仍保持警告样式。
@@ -47,7 +53,7 @@ Rust 参照 `bundle_is_still_installed` 只看三样：Input Methods 根、
 ## Alternatives considered
 
 - **按路径前缀排除 `/Volumes/`。** 会漏掉外接盘、网络卷、`/private/var/…/`
-  里挂载的镜像；也会误伤真有安装放在非标准卷上的情况。卷身份是更本的原判据。
+  里挂载的镜像；也会误伤正常的外置卷安装。必须查询磁盘镜像挂载清单。
 - **直接用 `mdfind` 结果，忽略 LaunchServices 登记。** 会削弱既有防护：登记
   路径是判断「另一份安装还在」的证据之一，删掉它等于放松校验。
 - **把「授权无法验证」的失败文案改得更客气。** 治标：面板仍不关、用户仍不知道
@@ -57,17 +63,17 @@ Rust 参照 `bundle_is_still_installed` 只看三样：Input Methods 根、
 
 ## Consequences
 
-从 DMG 安装、安装盘仍挂着的应用，卸载后残留可以正常清理。真正装在数据卷上的
-应用仍被拦住，Mount 里的副本不再挡住清理。残留面板只剩真实警示是橙色，
+从 DMG 安装、安装盘仍挂着的应用，卸载后残留可以正常清理。正常卷上的
+真实安装（包括外置盘）仍被保护，只有确认的镜像副本不再挡住清理。残留面板只剩真实警示是橙色，
 常驻说明退成脚注。
 
 ## Verification
 
-- `internal/platform/apps_bundle_test.go::TestMacRegisteredLiveIgnoresBundlesOnOtherVolumes`
+- `internal/platform/apps_bundle_darwin_test.go::TestMacRegisteredLiveIgnoresDiskImageCopies`
 - `internal/ui/apps_page_test.go::TestResidualGuaranteeIsNotDrawnAsAWarning`
 
 Proved: 卷身份那一处是制造型证据——只把挂载卷过滤那一行撤掉、其余不动，
-`TestMacRegisteredLiveIgnoresBundlesOnOtherVolumes` 立刻红成
+`TestMacRegisteredLiveIgnoresDiskImageCopies` 立刻红成
 `mounted image copy counted as an installation: map[com.example.Dmg:{}] true`，
 见 `docs/agent-notes-evidence/2026-10-27-dmg-volume-red.log`；恢复同一处后同 focused
 转绿，见 `docs/agent-notes-evidence/2026-10-27-dmg-volume-green.log`。
@@ -120,7 +126,7 @@ CFBundleIdentifier，被 Spotlight 索引、也被 LaunchServices 登记。
 两处都只排除**能装应用的位置**，其余一律仍算安装——把活着的应用判成已卸载，才是
 会删掉用户配置的那个方向。
 
-- `internal/platform/apps_bundle_test.go::TestMacRegisteredLiveIgnoresCachedBundleCopies`
+- `internal/platform/apps_bundle_darwin_test.go::TestMacRegisteredLiveIgnoresCachedBundleCopies`
 - `internal/platform/apps_bundle_test.go::TestMacAnyInstallationSkipsCachedCopies`
 - `internal/platform/apps_bundle_test.go::TestMacInstalledLocationRejectsCachedBundleCopies`
 
@@ -135,14 +141,44 @@ Proved: 制造型——只撤掉 `macRegisteredLive` 里那三行缓存排除，
 （`/Applications/InstalledExample.app`）→ `present=true known=true` 不受影响。
 
 
+历史记录（此处的「其他卷」规则已由 2026-11-09 的镜像判据取代）：
 2026-10-28 审查补齐 Spotlight 分支：原有卷过滤只接入 `macRegisteredLive`，
 `macAnyInstallation` 所用的 `macInstalledLocation` 仍会接受其他卷上的副本。
 现在两条分支都调用同一卷探针；已知其他卷被排除，本机卷及未知卷保持安装保护。
 不以 `/Volumes` 字符串前缀猜测卷身份。
 
-- `internal/platform/apps_bundle_test.go::TestMacSpotlightInstallationFiltersOtherVolumes`
+- `internal/platform/apps_bundle_test.go::TestMacSpotlightInstallationFiltersDiskImages`
 
 Proved: 修复前注入已知其他卷探针，Spotlight 路径仍返回安装，测试在
 `Spotlight mounted-volume copy counted as an installation` 断言自然红跑，见
 `docs/agent-notes-evidence/2026-10-28-spotlight-volume-red.log`；修复后同 focused
 绿跑见 `docs/agent-notes-evidence/2026-10-28-spotlight-volume-green.log`。
+
+
+2026-11-09 回归绑定（旧卷测试已改名，现同时保留镜像排除与正常卷保护）：
+
+- `internal/platform/apps_bundle_test.go::TestMacInstalledLocationPreservesExternalVolumes`
+- `internal/platform/apps_orphans_test.go::TestMacOwnerSupplementExcludesCachedCopies`
+- `internal/platform/apps_inventory_darwin_test.go::TestMacSpotlightInventoryUsesSharedLocationPolicy`
+- `internal/platform/apps_volume_test.go::TestMacDiskImageSnapshotPreservesOtherVolumesAndUnknowns`
+
+Proved: natural red — 有效的外置卷应用被排除，归属补查把 BundleMigration 缓存副本
+重新计为安装；两条断言实际失败，见
+`docs/agent-notes-evidence/2026-11-09-residual-review-red.log`，同 focused 绿跑见
+`docs/agent-notes-evidence/2026-11-09-residual-review-green.log`。
+额外覆盖镜像与相邻路径边界、符号链接、空镜像列表和未知/损坏 JSON；Spotlight
+测试穿过真实盘点函数的命令边界，确认只有真实安装进入 mdls，缓存、废纸篓与镜像
+不会先进入 installed 再依赖后续过滤。
+
+
+Proved: manufactured red — 只撤 Spotlight 的位置过滤，盘点测试在 excluded copy
+reached metadata 断言失败；只把镜像子路径判断退回根路径相等，镜像夹具在 image=false
+断言失败。分别立即恢复并用同 focused 验证绿跑：
+
+- `docs/agent-notes-evidence/2026-11-09-residual-spotlight-policy-red.log`
+  与 `docs/agent-notes-evidence/2026-11-09-residual-spotlight-policy-green.log`。
+- `docs/agent-notes-evidence/2026-11-09-residual-image-snapshot-red.log`
+  与 `docs/agent-notes-evidence/2026-11-09-residual-image-snapshot-green.log`。
+
+本机非沙箱只读 smoke 已确认 hdiutil/plutil 原生探针 known=true，并保留普通测试卷；
+没有创建、挂载或卸载磁盘镜像，也没有操作真实应用。

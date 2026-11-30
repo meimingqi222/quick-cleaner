@@ -98,7 +98,84 @@ func TestMacResidualCleanupRechecksAfterLaunchAgentShutdown(t *testing.T) {
 	}
 }
 
-func TestMacResidualCleanupRejectsMixedSnapshotsAndNonwhitelistedElevation(t *testing.T) {
+// SMAppService/BTM-registered helpers have no plist residual: the scan finds
+// their data dirs but no agent file, so the daemon keeps respawning and its
+// sqlite WAL stays fresh. The cleaner must boot the launchd jobs bound to the
+// owner identity, then accept occupancy alone as the database gate — a WAL
+// mtime under an hour after a proven unload is shutdown residue, not a live
+// writer.
+func TestMacResidualCleanupBootsOwnedLaunchdJobAndDropsFreshDatabase(t *testing.T) {
+	trash := t.TempDir()
+	dir := t.TempDir()
+	dbDir := filepath.Join(dir, "com.macpaw.app.healthmonitor")
+	if err := os.MkdirAll(dbDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sourceFixtureFile(t, filepath.Join(dbDir, "httpstorages.sqlite"), "main")
+	sourceFixtureFile(t, filepath.Join(dbDir, "httpstorages.sqlite-wal"), "fresh wal")
+	owner := "com.macpaw.app.healthmonitor"
+	item := CertainResidual(ResidualKind{Type: ResidualDirectory, Path: dbDir}, ResidualOther).ForBundle(owner)
+	booted := map[string]bool{owner: true}
+	native := macResidualFixtureCleaner(trash)
+	report := cleanMacResidualsWith(context.Background(), []ResidualItem{item}, NewCleanProgress(1, 0), map[string]SpotCheck{dbDir: SpotClear}, native, booted)
+	if report.OK != 1 || len(report.Failed) != 0 {
+		t.Fatalf("booted owner's fresh database must clean: %+v", report)
+	}
+	if _, err := os.Lstat(dbDir); !os.IsNotExist(err) {
+		t.Fatal("directory survived the booted-owner clean")
+	}
+
+	// Without proof the writer was unloaded, the same fresh WAL still refuses.
+	dir2 := t.TempDir()
+	dbDir2 := filepath.Join(dir2, "com.macpaw.app.healthmonitor")
+	if err := os.MkdirAll(dbDir2, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sourceFixtureFile(t, filepath.Join(dbDir2, "httpstorages.sqlite"), "main")
+	sourceFixtureFile(t, filepath.Join(dbDir2, "httpstorages.sqlite-wal"), "fresh wal")
+	item2 := PossibleResidual(ResidualKind{Type: ResidualDirectory, Path: dbDir2}, ResidualOther).ForBundle(owner)
+	report = cleanMacResidualsWith(context.Background(), []ResidualItem{item2}, NewCleanProgress(1, 0), map[string]SpotCheck{dbDir2: SpotClear}, macResidualFixtureCleaner(trash))
+	if report.OK != 0 || len(report.Failed) != 1 {
+		t.Fatalf("unbooted fresh database must refuse: %+v", report)
+	}
+	if _, err := os.Lstat(dbDir2); err != nil {
+		t.Fatal("unbooted database was removed")
+	}
+
+	// A different owner's booted label must never relax this item.
+	item3 := PossibleResidual(ResidualKind{Type: ResidualDirectory, Path: dbDir2}, ResidualOther).ForBundle(owner)
+	foreign := map[string]bool{"com.other.agent": true}
+	report = cleanMacResidualsWith(context.Background(), []ResidualItem{item3}, NewCleanProgress(1, 0), map[string]SpotCheck{dbDir2: SpotClear}, macResidualFixtureCleaner(trash), foreign)
+	if report.OK != 0 || len(report.Failed) != 1 {
+		t.Fatalf("foreign bootout relaxed the guard: %+v", report)
+	}
+}
+
+// Component boundaries limit which launchd labels belong to an app; this
+// relationship alone does not authorize relaxing an individual database guard.
+func TestResidualLabelOwnedByComponentBoundary(t *testing.T) {
+	for label, id := range map[string]string{
+		"com.macpaw.cleanmymac5":               "com.macpaw.cleanmymac5",
+		"com.macpaw.cleanmymac5.healthmonitor": "com.macpaw.cleanmymac5",
+		"Com.Macpaw.CleanMyMac5.Menu":          "com.macpaw.cleanmymac5",
+	} {
+		if !residualLabelOwnedBy(label, id) {
+			t.Fatalf("%q should belong to %q", label, id)
+		}
+	}
+	for label, id := range map[string]string{
+		"com.macpaw.cleanmymac5x":   "com.macpaw.cleanmymac5",
+		"com.macpaw.cleanmymac":     "com.macpaw.cleanmymac5",
+		"com.other.cleanmymac5.a":   "com.macpaw.cleanmymac5",
+		"com.macpaw.cleanmymac5x.a": "com.macpaw.cleanmymac5",
+	} {
+		if residualLabelOwnedBy(label, id) {
+			t.Fatalf("%q must not belong to %q", label, id)
+		}
+	}
+}
+
+func TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation(t *testing.T) {
 	snapshot, err := CurrentRules()
 	if err != nil {
 		t.Fatal(err)
@@ -118,12 +195,125 @@ func TestMacResidualCleanupRejectsMixedSnapshotsAndNonwhitelistedElevation(t *te
 	}
 	native.needsPrivilege = func(string) bool { return true }
 	report = cleanMacResidualsWith(context.Background(), []ResidualItem{item}, NewCleanProgress(1, 0), map[string]SpotCheck{path: SpotClear}, native)
-	if _, err := os.Lstat(path); err != nil || report.OK != 0 || len(report.Failed) != 1 {
-		t.Fatalf("access failure cannot authorize an arbitrary privileged path: %+v %v", report, err)
+	if _, err := os.Lstat(path); !os.IsNotExist(err) || report.OK != 1 || len(report.Failed) != 0 {
+		t.Fatalf("reviewed safe path with permission-only elevation must clean: %+v %v", report, err)
 	}
 	extension.Rule = &a
 	report = cleanMacResidualsWith(context.Background(), []ResidualItem{extension}, NewCleanProgress(0, 0), nil, native)
 	if report.OK != 0 || len(report.Manual) != 1 || report.Manual[0].ID != extension.Kind.BundleID || report.Manual[0].Path != "" {
 		t.Fatalf("manual extension must use an opaque ID, never a filesystem path: %+v", report)
+	}
+}
+
+func TestMacResidualBootoutKeepsSiblingDatabaseGuard(t *testing.T) {
+	home := t.TempDir()
+	sibling := filepath.Join(home, "Library", "Caches", "com.vendor.Other")
+	sourceFixtureFile(t, filepath.Join(sibling, "cache.sqlite"), "db")
+	sourceFixtureFile(t, filepath.Join(sibling, "cache.sqlite-wal"), "fresh wal")
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := InstalledApp{ID: "com.vendor.Selected", RegistrySubpath: "com.vendor.Selected", Name: "Selected"}
+	result, err := scanMacAppResidualsIn(context.Background(), app, macResidualRoots{home: home}, macResidualEvidence{}, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Items {
+		if item.Kind.Path == sibling {
+			if item.Confidence != Possible {
+				t.Fatal("unexpected fixture confidence")
+			}
+			if residualRelaxDatabaseGuard(item, map[string]bool{"com.vendor.Selected.Agent": true}) {
+				t.Fatalf("booting Selected.Agent relaxed fresh-database guard for sibling Other; owner=%v confidence=%v", item.OwnerBundleID, item.Confidence)
+			}
+			return
+		}
+	}
+	t.Fatal("fixture failed to exercise vendor sibling candidate")
+}
+
+func TestMacResidualElevationAcceptsPermissionOnlyTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache")
+	sourceFixtureFile(t, path, "cache")
+	if IsProtected(path) || IsElevatedResidualTarget(path) {
+		t.Fatal("invalid fixture")
+	}
+	item := CertainResidual(ResidualKind{Type: ResidualFile, Path: path}, ResidualCacheDir)
+	native := macResidualFixtureCleaner(t.TempDir())
+	native.needsPrivilege = func(string) bool { return true }
+	called, allowed := false, false
+	native.elevated = func(_ context.Context, paths []string, authorize func(string) bool) map[string]bool {
+		called, allowed = true, authorize(paths[0])
+		return nil
+	}
+	report := cleanMacResidualsWith(context.Background(), []ResidualItem{item}, NewCleanProgress(1, 0), map[string]SpotCheck{path: SpotClear}, native)
+	if !called || !allowed {
+		t.Fatalf("permission-only elevated target rejected: called=%v allowed=%v failures=%+v", called, allowed, report.Failed)
+	}
+}
+
+func TestMacResidualDatabaseRelaxationRequiresExactConfirmedWriter(t *testing.T) {
+	owner := "com.vendor.app.helper"
+	certain := CertainResidual(ResidualKind{Type: ResidualDirectory}, ResidualCacheDir).ForBundle(owner)
+	possible := PossibleResidual(ResidualKind{Type: ResidualDirectory}, ResidualCacheDir).ForBundle(owner)
+	for _, tc := range []struct {
+		name string
+		item ResidualItem
+		jobs map[string]bool
+		want bool
+	}{
+		{"exact", certain, map[string]bool{owner: true}, true},
+		{"inferred", possible, map[string]bool{owner: true}, false},
+		{"no-owner", CertainResidual(ResidualKind{}, ResidualCacheDir), map[string]bool{owner: true}, false},
+		{"updater", certain, map[string]bool{owner + ".updater": true}, false},
+		{"parent", certain, map[string]bool{"com.vendor.app": true}, false},
+		{"failed", certain, map[string]bool{owner: false}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := residualRelaxDatabaseGuard(tc.item, tc.jobs); got != tc.want {
+				t.Fatalf("relaxation=%v want=%v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards(t *testing.T) {
+	for _, mode := range []string{"fresh-db", "replaced", "protected"} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "target")
+			if mode == "fresh-db" {
+				sourceFixtureFile(t, filepath.Join(path, "cache.sqlite"), "db")
+				sourceFixtureFile(t, filepath.Join(path, "cache.sqlite-wal"), "wal")
+			} else {
+				sourceFixtureFile(t, path, "original")
+			}
+			item := CertainResidual(ResidualKind{Type: ResidualDirectory, Path: path}, ResidualCacheDir)
+			if mode == "replaced" {
+				if err := os.Rename(path, path+".old"); err != nil {
+					t.Fatal(err)
+				}
+				sourceFixtureFile(t, path, "replacement")
+			} else if mode == "protected" {
+				item = CertainResidual(ResidualKind{Type: ResidualDirectory, Path: string(filepath.Separator)}, ResidualOther)
+			}
+			native := macResidualFixtureCleaner(t.TempDir())
+			native.needsPrivilege = func(string) bool { return true }
+			authorized := false
+			native.elevated = func(_ context.Context, paths []string, allow func(string) bool) map[string]bool {
+				for _, p := range paths {
+					authorized = authorized || allow(p)
+				}
+				return nil
+			}
+			native.dispose = func(string, Disposal, *CleanProgress) CleanResult { return CleanSkipped }
+			report := cleanMacResidualsWith(context.Background(), []ResidualItem{item}, NewCleanProgress(1, 0), map[string]SpotCheck{item.Kind.Path: SpotClear}, native)
+			if authorized || report.OK != 0 {
+				t.Fatalf("unsafe elevated target authorized: %v %+v", authorized, report)
+			}
+			if _, err := os.Lstat(path); err != nil {
+				t.Fatal("fixture was changed", err)
+			}
+		})
 	}
 }

@@ -409,13 +409,28 @@ func Dispose(path string, disposal Disposal, p *CleanProgress) CleanResult {
 }
 
 func recyclePathWith(path string, p *CleanProgress, move func(string) error) CleanResult {
+	return recyclePathProbing(path, p, move, IsLiveDatabase)
+}
+
+// residualDisposeRelaxed is the disposal for residuals whose writer's launchd
+// job was just booted out in this cleanup. The freshness leg of the database
+// guard means "a daemon wrote moments ago"; with the job unloaded it can only
+// mean "it wrote before shutdown", so the occupancy probe alone decides.
+func residualDisposeRelaxed(path string, disposal Disposal, p *CleanProgress) CleanResult {
+	if disposal != RecycleBin {
+		return Dispose(path, disposal, p)
+	}
+	return recyclePathProbing(path, p, platform.MoveToTrash, isLiveDatabaseOccupied)
+}
+
+func recyclePathProbing(path string, p *CleanProgress, move func(string) error, liveDB func(string) bool) CleanResult {
 	if p.Cancelled() || IsVirtualPath(path) || IsProtected(path) {
 		return CleanSkipped
 	}
 	if _, err := os.Lstat(path); err != nil {
 		return CleanSkipped
 	}
-	if IsLiveDatabase(path) {
+	if liveDB(path) {
 		return p.fail(path, FailInUse)
 	}
 	p.Note(path)

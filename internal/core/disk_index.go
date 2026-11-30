@@ -64,7 +64,11 @@ type volumeIndex struct {
 	cached       *ScanResult
 	watermark    IndexWatermark
 	hasWatermark bool
-	persist      indexPersistence
+	// gapRetries marks each blocked directory already retried this session;
+	// a gap that still fails is left for the next event-driven pass instead
+	// of rescanned forever.
+	gapRetries map[string]bool
+	persist    indexPersistence
 }
 
 // DiskIndex shares immutable per-volume snapshots across scan, search and disk
@@ -585,9 +589,10 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 		if changes.HardLinkChanged {
 			return rebuild("hard-link-change")
 		}
-		if len(changes.Paths)+len(changes.MustRescan)+len(changes.SecurityChanged) > 0 {
+		retry := m.retryableGaps(ctx, v, refreshed.Tree)
+		if len(changes.Paths)+len(changes.MustRescan)+len(changes.SecurityChanged)+len(retry) > 0 {
 			refreshStarted := time.Now()
-			updated, err := refreshDiskIndex(ctx, *refreshed, changes, m.source)
+			updated, err := refreshDiskIndexWithRetries(ctx, *refreshed, changes, m.source, retry)
 			log.Printf("[disk index] phase=apply-events round=%d duration=%s error=%v", round, time.Since(refreshStarted).Round(time.Millisecond), err)
 			if errors.Is(err, ErrSourceUnavailable) {
 				return nil, since, true, err
@@ -668,7 +673,54 @@ func parallelLstatPaths(ctx context.Context, paths []string) ([]lstatOutcome, er
 
 var diskIndexHardLinkCheck = platform.FileHasCrossDirHardLinksDetail
 
+// retryableGaps returns once-blocked directories worth one rescan: they still
+// exist, are readable, and are not cloud placeholders — the same checks the
+// walk itself applies, probed live. Each is tried at most once per session;
+// permission-denied gaps never enter the rescan set. A gap that no longer
+// exists at all (a stale blocked record for a directory since deleted) cannot
+// heal itself — no FSEvent will ever name it — so its nearest still-living
+// ancestor earns the rescan instead; clearing the ancestor's coverage clears
+// every ghost below it.
+func (m *DiskIndex) retryableGaps(ctx context.Context, v *volumeIndex, tree *SizeTree) []string {
+	if tree == nil {
+		return nil
+	}
+	blocked := tree.BlockedSubtrees()
+	if len(blocked) == 0 {
+		return nil
+	}
+	if v.gapRetries == nil {
+		v.gapRetries = map[string]bool{}
+	}
+	var retry []string
+	for _, path := range blocked {
+		if v.gapRetries[path] || ctx.Err() != nil {
+			continue
+		}
+		if platform.MacWalkGapRetryable(path) {
+			v.gapRetries[path] = true
+			retry = append(retry, path)
+			continue
+		}
+		if !platform.MacWalkGapGone(path) {
+			continue
+		}
+		for parent := filepath.Dir(path); parent != path && parent != tree.PathOf(0); parent = filepath.Dir(parent) {
+			if platform.MacWalkGapRetryable(parent) && !v.gapRetries[parent] {
+				v.gapRetries[parent] = true
+				retry = append(retry, parent)
+				break
+			}
+		}
+	}
+	return retry
+}
+
 func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexChanges, source DiskIndexSource) (ScanResult, error) {
+	return refreshDiskIndexWithRetries(ctx, original, changes, source, nil)
+}
+
+func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, changes *IndexChanges, source DiskIndexSource, retry []string) (ScanResult, error) {
 	if original.Tree == nil || changes.RequiresFullScan {
 		return ScanResult{}, ErrDiskIndexRebuildNeeded
 	}
@@ -786,6 +838,20 @@ func refreshDiskIndex(ctx context.Context, original ScanResult, changes *IndexCh
 	}
 	for i, path := range candidates {
 		classify(path, pathOutcomes[i])
+	}
+	// One-shot retries of still-retryable blocked directories join the rescan
+	// set only while they still exist as directories — a vanished gap cannot
+	// be covered by any scan result.
+	for _, gap := range retry {
+		gap = canonicalIndexPath(source, gap)
+		if !diskIndexPathWithin(gap, mount) || ignoredIndexPath(source, gap, mount) {
+			continue
+		}
+		info, err := os.Lstat(gap)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		roots = append(roots, gap)
 	}
 	roots = coalesceDiskIndexRoots(roots)
 	rescanned := make(diskIndexPathSet, len(roots))

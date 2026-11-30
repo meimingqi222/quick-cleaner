@@ -1,0 +1,21 @@
+$ go test ./internal/ui -run ^TestLeftoverAlertReportsObservedStatusAndAuthorization$ -count=1 -v
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/orphan
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/removed
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/trashed
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/authorization
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/orphan
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/removed
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/trashed
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/authorization
+--- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization (0.06s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/orphan (0.04s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/removed (0.00s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/trashed (0.00s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/authorization (0.00s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/orphan (0.01s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/removed (0.00s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/trashed (0.00s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/authorization (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.507s

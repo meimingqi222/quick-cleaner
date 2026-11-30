@@ -20,7 +20,7 @@ func appResidualsAllowed(context.Context, core.InstalledApp, []core.ResidualItem
 func verifyResiduals(context.Context, []core.ResidualItem) ([]core.ResidualItem, error) {
 	return nil, errors.New("native residual verification unavailable")
 }
-func cleanResiduals(_ context.Context, items []core.ResidualItem, _ *core.CleanProgress) core.CleanReport {
+func cleanResiduals(_ context.Context, items []core.ResidualItem, _ *core.CleanProgress, _ ...string) core.CleanReport {
 	var report core.CleanReport
 	for _, item := range items {
 		report.Record(item.Kind.DisplayLabel(), core.CleanFailed)

@@ -48,7 +48,7 @@ func FilesystemScanTargets(s *RuleSnapshot, roots map[string]string, osName stri
 			}
 		case "macos":
 			if osName == "macos" {
-				targets = append(targets, externalVolumeTrashTargets(s)...)
+				targets = append(targets, externalVolumeTrashTargets(s, roots["volumes"])...)
 				if home := roots["home"]; home != "" {
 					targets = append(targets, brokenLoginItemTargets(s, home)...)
 					targets = append(targets, oldIdeDataTargets(s, home)...)
@@ -100,15 +100,18 @@ func windowsRecycleTargets(s *RuleSnapshot) []ScanTarget {
 // volume. Files deleted on an external disk never appear in ~/.Trash; each
 // volume keeps its own .Trashes/<uid>. The root volume's trash is ~/.Trash and
 // is not repeated here.
-func externalVolumeTrashTargets(s *RuleSnapshot) []ScanTarget {
-	entries, err := os.ReadDir("/Volumes")
+func externalVolumeTrashTargets(s *RuleSnapshot, volumesRoot string) []ScanTarget {
+	if volumesRoot == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(volumesRoot)
 	if err != nil {
 		return nil
 	}
 	uid := platform.CurrentUID()
 	var out []ScanTarget
 	for _, entry := range entries {
-		volume := filepath.Join("/Volumes", entry.Name())
+		volume := filepath.Join(volumesRoot, entry.Name())
 		trash := filepath.Join(volume, ".Trashes", uid)
 		info, err := os.Lstat(trash)
 		if err != nil || !info.IsDir() {

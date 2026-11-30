@@ -1,0 +1,47 @@
+=== RUN   TestDiskWalkSpecialVnodeTypesParse
+    disk_walk_test.go:393: vtype 0 rejected: malformed getattrlistbulk record
+--- FAIL: TestDiskWalkSpecialVnodeTypesParse (0.00s)
+=== RUN   TestDiskWalkAcquireWaitsForSlots
+    disk_walk_test.go:438: slot starvation dropped a healthy directory as capacity
+--- FAIL: TestDiskWalkAcquireWaitsForSlots (0.10s)
+=== RUN   TestDiskWalkPseudoRootsSkipped
+    disk_walk_test.go:452: /dev not skipped: {entries:[{Parent:0 Name:dev IsDir:true IsRegular:false Used:true Size:0 Mtime:0 SizeKnown:true Flags:0 AttributeError:0}] subdirs:[{pos:0 path:/dev reason:}] parentMeta:false dirs:1 files:0 others:0 allocated:0 mirrors:0 reason: err:<nil> fallback:false}
+--- FAIL: TestDiskWalkPseudoRootsSkipped (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.468s
+FAIL
+# github.com/meimingqi222/quick-cleaner/internal/core [github.com/meimingqi222/quick-cleaner/internal/core.test]
+internal/core/disk_index_macos_test.go:303:129: too many arguments in call to refreshMacDiskIndex
+	have (context.Context, ScanResult, *platform.FSEventChanges, *macIndexFixture, nil)
+	want (context.Context, ScanResult, *platform.FSEventChanges, macDiskIndexSource)
+internal/core/disk_index_macos_test.go:308:125: too many arguments in call to refreshMacDiskIndex
+	have (context.Context, ScanResult, *platform.FSEventChanges, *macIndexFixture, nil)
+	want (context.Context, ScanResult, *platform.FSEventChanges, macDiskIndexSource)
+internal/core/disk_index_macos_test.go:492:20: owner.retryableGaps undefined (type *MacDiskIndex has no field or method retryableGaps)
+internal/core/disk_index_macos_test.go:502:20: owner.retryableGaps undefined (type *MacDiskIndex has no field or method retryableGaps)
+internal/core/disk_index_path_set_test.go:39:132: too many arguments in call to refreshMacDiskIndex
+	have (context.Context, ScanResult, *platform.FSEventChanges, *macIndexFixture, nil)
+	want (context.Context, ScanResult, *platform.FSEventChanges, macDiskIndexSource)
+internal/core/disk_index_path_set_test.go:75:185: too many arguments in call to refreshMacDiskIndex
+	have (context.Context, ScanResult, *platform.FSEventChanges, blockedSubtreeSource, nil)
+	want (context.Context, ScanResult, *platform.FSEventChanges, macDiskIndexSource)
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core [build failed]
+FAIL
+# github.com/meimingqi222/quick-cleaner/internal/core [github.com/meimingqi222/quick-cleaner/internal/core.test]
+internal/core/disk_index_macos.go:315:64: not enough arguments in call to refreshMacDiskIndex
+	have (context.Context, ScanResult, *platform.FSEventChanges, macDiskIndexSource)
+	want (context.Context, ScanResult, *platform.FSEventChanges, macDiskIndexSource, []string)
+internal/core/disk_index_macos_test.go:492:20: owner.retryableGaps undefined (type *MacDiskIndex has no field or method retryableGaps)
+internal/core/disk_index_macos_test.go:502:20: owner.retryableGaps undefined (type *MacDiskIndex has no field or method retryableGaps)
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core [build failed]
+FAIL
+=== RUN   TestMacDiskIndexRetriesReadableGapOnceAndSkipsUnreadable
+2026/11/02 15:10:31 [disk index] phase=wait duration=0s
+2026/11/02 15:10:31 [disk index] phase=cache-read duration=1ms error=<nil>
+2026/11/02 15:10:31 [disk index] phase=event-replay duration=0s error=<nil>
+2026/11/02 15:10:31 [disk index] events raw=0 paths=0 rescan=0 incomplete=false reason= since=10 delivered=10
+    disk_index_macos_test.go:469: reachable gaps must heal on retry: [/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/qc-volume-3244921442/denied /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/qc-volume-3244921442/gap /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/qc-volume-3244921442/living/gone/nested]
+--- FAIL: TestMacDiskIndexRetriesReadableGapOnceAndSkipsUnreadable (0.05s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.475s
+FAIL

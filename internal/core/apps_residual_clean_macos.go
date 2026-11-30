@@ -1,6 +1,9 @@
 package core
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 type macResidualCleaner struct {
 	needsPrivilege func(string) bool
@@ -10,7 +13,11 @@ type macResidualCleaner struct {
 	dispose        func(string, Disposal, *CleanProgress) CleanResult
 }
 
-func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *CleanProgress, spot map[string]SpotCheck, native macResidualCleaner) CleanReport {
+func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *CleanProgress, spot map[string]SpotCheck, native macResidualCleaner, booted ...map[string]bool) CleanReport {
+	var bootedJobs map[string]bool
+	if len(booted) > 0 {
+		bootedJobs = booted[0]
+	}
 	var report CleanReport
 	var origin *RuleSnapshot
 	for _, item := range items {
@@ -50,7 +57,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 				report.Record(path, progress.fail(path, FailChanged))
 				continue
 			}
-			if IsElevatedResidualTarget(path) || native.needsPrivilege(path) {
+			if residualNeedsElevation(path, native.needsPrivilege) {
 				elevated = append(elevated, path)
 				identities[path] = item.Identity
 				continue
@@ -67,7 +74,11 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 				report.Record(path, progress.fail(path, FailChanged))
 				continue
 			}
-			report.Record(path, native.dispose(path, RecycleBin, progress))
+			dispose := native.dispose
+			if residualRelaxDatabaseGuard(item, bootedJobs) {
+				dispose = residualDisposeRelaxed
+			}
+			report.Record(path, dispose(path, RecycleBin, progress))
 		case ResidualSystemExtension:
 			report.RecordTarget(CleanFailure{ID: item.Kind.BundleID}, native.deactivate(ctx, item.Kind))
 		}
@@ -75,7 +86,12 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 	if len(elevated) > 0 && ctx.Err() == nil && !progress.Cancelled() {
 		removed := native.elevated(ctx, elevated, func(path string) bool {
 			identity := identities[path]
-			return ctx.Err() == nil && !progress.Cancelled() && IsElevatedResidualTarget(path) && identity != nil && identity.Recheck(path)
+			if ctx.Err() != nil || progress.Cancelled() || identity == nil || !identity.Recheck(path) || !residualNeedsElevation(path, native.needsPrivilege) {
+				return false
+			}
+			// Permission-only targets still need the ordinary database protection;
+			// elevation must not bypass the gate normally enforced by Dispose.
+			return IsElevatedResidualTarget(path) || !IsLiveDatabase(path)
 		})
 		for _, path := range elevated {
 			if removed[path] {
@@ -86,4 +102,27 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 		}
 	}
 	return report
+}
+
+// residualLabelOwnedBy matches a launchd label to a bundle identity on a
+// component boundary: exact label or a strict sub-label, never a substring —
+// com.vendor.app2 must not boot com.vendor.app22's jobs.
+func residualLabelOwnedBy(label, id string) bool {
+	label = asciiLower(label)
+	return label == id || strings.HasPrefix(label, id+".")
+}
+
+// Only a confirmed exact owner whose own job was unloaded can relax freshness.
+// A parent app's updater says nothing about another helper or a sibling app.
+func residualRelaxDatabaseGuard(item ResidualItem, booted map[string]bool) bool {
+	owner, ok := item.Owner()
+	if !ok || item.Confidence != Certain {
+		return false
+	}
+	for label, unloaded := range booted {
+		if unloaded && strings.EqualFold(label, owner) {
+			return true
+		}
+	}
+	return false
 }

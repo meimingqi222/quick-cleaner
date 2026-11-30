@@ -1,0 +1,6 @@
+=== RUN   TestLeftoverAlertStrings
+--- PASS: TestLeftoverAlertStrings (0.00s)
+=== RUN   TestLeftoverGroupsSeparateOwnershipFromAuthorization
+--- PASS: TestLeftoverGroupsSeparateOwnershipFromAuthorization (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.396s

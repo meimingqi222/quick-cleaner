@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -61,8 +62,11 @@ func TestMacInventoryCommandCancellation(t *testing.T) {
 	if apps := ReadMacAppRecords(ctx); len(apps) != 0 {
 		t.Fatal(apps)
 	}
-	if _, known := InstalledBundleIDs(ctx); known {
+	if _, known := MacSpotlightBundleIDs(ctx); known {
 		t.Fatal("cancelled inventory is known")
+	}
+	if _, known := MacRegistrationDump(ctx); known {
+		t.Fatal("cancelled dump is known")
 	}
 	if _, known := BundleIsStillInstalled(ctx, "com.example.App"); known {
 		t.Fatal("cancelled identity is known")
@@ -107,5 +111,44 @@ func TestMacAppSizesUseIndexAndOnlyRunDUForMissingPaths(t *testing.T) {
 	got = macAppSizes(context.Background(), []string{"/indexed.app"}, size, run)
 	if calls != 1 || got["/indexed.app"] != 77 {
 		t.Fatal("covered index should avoid du")
+	}
+}
+
+func TestMacSpotlightInventoryUsesSharedLocationPolicy(t *testing.T) {
+	home := t.TempDir()
+	live := macFixtureBundle(t, filepath.Join(home, "External SSD", "Applications"), "Live.app")
+	cached := macFixtureBundle(t, filepath.Join(home, "Library", "Caches"), "Backup.app")
+	trashed := macFixtureBundle(t, filepath.Join(home, ".Trash"), "Gone.app")
+	imageRoot := filepath.Join(home, "Mounted Installer")
+	image := macFixtureBundle(t, imageRoot, "Installer.app")
+	diskImage := func(path string) (bool, bool) { return macWithin(imageRoot, path), true }
+	for _, withLive := range []bool{false, true} {
+		paths := []string{cached, trashed, image}
+		if withLive {
+			paths = append(paths, live)
+		}
+		run := func(_ context.Context, _ time.Duration, program string, args ...string) (ProcessResult, bool) {
+			switch program {
+			case "/usr/bin/mdfind":
+				return ProcessResult{OK: true, Stdout: []byte(strings.Join(paths, "\x00") + "\x00")}, true
+			case "/usr/bin/mdls":
+				if !withLive || len(args) != 4 || args[3] != live {
+					t.Fatalf("excluded copy reached metadata: %v", args)
+				}
+				return ProcessResult{OK: true, Stdout: []byte("com.example.live\x00")}, true
+			default:
+				t.Fatalf("unexpected probe: %s %v", program, args)
+				return ProcessResult{}, false
+			}
+		}
+		ids, known := macSpotlightBundleIDsWith(context.Background(), home, nil, run, diskImage)
+		if known != withLive || len(ids) != map[bool]int{false: 0, true: 1}[withLive] {
+			t.Fatalf("wrong inventory: %v %v", ids, known)
+		}
+		if withLive {
+			if _, ok := ids["com.example.live"]; !ok {
+				t.Fatal("external install lost")
+			}
+		}
 	}
 }

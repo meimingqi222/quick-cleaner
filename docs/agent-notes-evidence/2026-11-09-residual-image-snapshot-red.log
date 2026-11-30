@@ -1,0 +1,7 @@
+$ go test ./internal/platform -run ^TestMacDiskImageSnapshotPreservesOtherVolumesAndUnknowns$ -count=1 -v
+=== RUN   TestMacDiskImageSnapshotPreservesOtherVolumesAndUnknowns
+    apps_volume_test.go:23: /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacDiskImageSnapshotPreservesOtherVolumesAndUnknowns1595102254/001/Installer.app: image=false known=true
+--- FAIL: TestMacDiskImageSnapshotPreservesOtherVolumesAndUnknowns (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.383s
+FAIL

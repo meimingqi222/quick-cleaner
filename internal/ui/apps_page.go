@@ -415,7 +415,11 @@ func (s AppsPage) appRow(c *ui.Context, a AppsPageActions, t appsPageCopy, app A
 		if m.Item(t.open).Disabled(!app.HasLocation || a.OpenLocation == nil).Chosen() {
 			a.OpenLocation(app.ID)
 		}
-		if m.Item(t.standard).Disabled(!app.CanUninstall || s.busy() || s.Scanning || a.RequestUninstall == nil).Chosen() {
+		standardLabel := t.standard
+		if app.ManualUninstall {
+			standardLabel = t.manualMenu
+		}
+		if m.Item(standardLabel).Disabled(!app.CanUninstall || s.busy() || s.Scanning || a.RequestUninstall == nil).Chosen() {
 			a.RequestUninstall(app.ID)
 		}
 		if !s.MacOS {
@@ -478,7 +482,11 @@ func (s AppsPage) appRow(c *ui.Context, a AppsPageActions, t appsPageCopy, app A
 			})
 		}
 		ui.Row(c).Width(s.actionsWidth()).Shrink(0).Gap(6).Justify(ui.End).Children(func() {
-			appsPageButton(c, "apps-uninstall-"+app.ID, t.uninstall, !app.CanUninstall || s.busy() || s.Scanning || a.RequestUninstall == nil, false, func() { a.RequestUninstall(app.ID) }).Padding(4, 8)
+			actionLabel := t.uninstall
+			if app.ManualUninstall {
+				actionLabel = t.manualBtn
+			}
+			appsPageButton(c, "apps-uninstall-"+app.ID, actionLabel, !app.CanUninstall || s.busy() || s.Scanning || a.RequestUninstall == nil, false, func() { a.RequestUninstall(app.ID) }).Padding(4, 8)
 			if !s.MacOS {
 				label := t.force
 				if app.Discovered {

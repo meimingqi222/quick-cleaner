@@ -1,0 +1,29 @@
+$ go test ./internal/core ./internal/platform -run ^(TestMacAppResidualScanExcludesSharedSDKParents|TestMacResidualBootoutKeepsSiblingDatabaseGuard|TestMacResidualElevationAcceptsPermissionOnlyTarget|TestMacOwnerSupplementExcludesCachedCopies|TestMacInstalledLocationPreservesExternalVolumes)$ -count=1 -v
+=== RUN   TestMacResidualBootoutKeepsSiblingDatabaseGuard
+    apps_residual_clean_test.go:228: booting Selected.Agent relaxed fresh-database guard for sibling Other; owner=<nil> confidence=0
+--- FAIL: TestMacResidualBootoutKeepsSiblingDatabaseGuard (0.01s)
+=== RUN   TestMacResidualElevationAcceptsPermissionOnlyTarget
+    apps_residual_clean_test.go:252: permission-only elevated target rejected: called=true allowed=false failures=[{Path:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacResidualElevationAcceptsPermissionOnlyTarget3165460208/001/cache ID:}]
+--- FAIL: TestMacResidualElevationAcceptsPermissionOnlyTarget (0.00s)
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs
+    apps_residual_scan_test.go:404: shared SDK parent claimed for com.github.Example: confidence=0 path=/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacAppResidualScanExcludesSharedSDKParentscom.github.wasili2749867135/001/Library/Caches/com.github.wasilibs
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache
+    apps_residual_scan_test.go:404: shared SDK parent claimed for com.hackemist.Example: confidence=0 path=/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacAppResidualScanExcludesSharedSDKParentscom.hackemist.SDI1958436428/001/Library/Caches/com.hackemist.SDImageCache
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data
+    apps_residual_scan_test.go:404: shared SDK parent claimed for com.plausiblelabs.Example: confidence=0 path=/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacAppResidualScanExcludesSharedSDKParentscom.plausiblelabs2019364372/001/Library/Caches/com.plausiblelabs.crashreporter.data
+--- FAIL: TestMacAppResidualScanExcludesSharedSDKParents (0.01s)
+    --- FAIL: TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs (0.00s)
+    --- FAIL: TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache (0.00s)
+    --- FAIL: TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.677s
+=== RUN   TestMacInstalledLocationPreservesExternalVolumes
+    apps_bundle_test.go:296: valid installed .app rejected solely because its device differs from the boot data volume
+--- FAIL: TestMacInstalledLocationPreservesExternalVolumes (0.00s)
+=== RUN   TestMacOwnerSupplementExcludesCachedCopies
+    apps_orphans_test.go:106: previously excluded cache backup was re-added as a live installed owner
+--- FAIL: TestMacOwnerSupplementExcludesCachedCopies (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	1.658s
+FAIL

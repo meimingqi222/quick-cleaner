@@ -47,7 +47,7 @@ func suiteResidualCleanupAllowed(suite *core.SuiteInstallation, familyRegistered
 func verifyResiduals(ctx context.Context, items []core.ResidualItem) ([]core.ResidualItem, error) {
 	return core.VerifyAppResiduals(ctx, items)
 }
-func cleanResiduals(ctx context.Context, items []core.ResidualItem, p *core.CleanProgress) core.CleanReport {
+func cleanResiduals(ctx context.Context, items []core.ResidualItem, p *core.CleanProgress, _ ...string) core.CleanReport {
 	return core.CleanAppResiduals(ctx, items, p)
 }
 func scanOrphans(context.Context) (*core.ResidualScanResult, error) {

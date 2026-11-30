@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -27,7 +28,7 @@ func (r *Root) renderDialogs(c *ui.Context) {
 	}
 	if r.permission.Open {
 		r.permission.Language = r.settings.Language
-		r.permission.Render(c, view.PermissionDialogActions{Later: func() { r.permission.Open = false; platform.HideFDADrop() }, CheckStatus: r.checkPermission, OpenSettings: r.openFDASettings, SetDontAsk: func(on bool) { r.permission.DontAsk = on; r.settings.MacOSFDADismissed = on; r.save(r.settings) }})
+		r.permission.Render(c, view.PermissionDialogActions{Later: r.dismissPermission, CheckStatus: r.checkPermission, OpenSettings: r.openFDASettings, SetDontAsk: func(on bool) { r.permission.DontAsk = on; r.settings.MacOSFDADismissed = on; r.save(r.settings) }})
 		return
 	}
 	if r.updates != nil && r.update.ShowDialog {
@@ -46,22 +47,34 @@ func (r *Root) openFDASettings() {
 	if !ok {
 		return
 	}
-	r.generation++
-	gen := r.generation
+	gen := r.nextPermissionGeneration()
 	go func() {
 		text := platform.FDADropText{}
+		var stop atomic.Bool
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
 		for tick := 0; tick < 2000; tick++ {
-			time.Sleep(150 * time.Millisecond)
-			var stop bool
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			if stop.Load() {
+				return
+			}
 			r.publish(func() {
-				if gen != r.generation || !r.permission.Open {
-					platform.HideFDADrop()
-					stop = true
+				if gen != r.fdaGeneration {
+					stop.Store(true)
 					return
 				}
-				if tick%4 == 0 && platform.HasFullDiskAccess() {
+				if !r.permission.Open {
+					platform.HideFDADrop()
+					stop.Store(true)
+					return
+				}
+				if tick%4 == 0 && r.hasFullDiskAccess() {
 					r.grantFullDiskAccess()
-					stop = true
+					stop.Store(true)
 					return
 				}
 				if !platform.FDADropVisible() || tick < 80 {
@@ -76,11 +89,12 @@ func (r *Root) openFDASettings() {
 					platform.ShowFDADrop(bundle, text, tick >= 20)
 				}
 			})
-			if stop {
-				return
-			}
 		}
-		r.publish(func() { platform.HideFDADrop() })
+		r.publish(func() {
+			if gen == r.fdaGeneration {
+				platform.HideFDADrop()
+			}
+		})
 	}()
 }
 
@@ -89,14 +103,19 @@ func (r *Root) checkPermission() {
 		return
 	}
 	r.permission.Busy = true
+	gen := r.fdaGeneration
+	probe := r.hasFullDiskAccess
 	go func() {
-		access := platform.HasFullDiskAccess()
+		access := probe()
 		r.publish(func() {
+			if gen != r.fdaGeneration {
+				return
+			}
 			r.permission.Busy = false
-			r.dashboard.FullDiskAccess = access
 			if access {
 				r.grantFullDiskAccess()
 			} else {
+				r.dashboard.FullDiskAccess = false
 				r.permission.Status = core.NewText("尚未确认权限。设置后请再次检查。", "Access is not confirmed. Check again after changing settings.")
 			}
 		})
@@ -162,16 +181,48 @@ func (r *Root) startUpdates() {
 }
 
 func (r *Root) grantFullDiskAccess() {
+	if !r.dashboard.FullDiskAccess {
+		r.fdaRescanPending = true
+	}
+	r.nextPermissionGeneration()
 	platform.HideFDADrop()
 	r.permission.Status = core.NewText("已确认完全磁盘访问权限。", "Full Disk Access confirmed.")
 	r.permission.Open = false
 	r.dashboard.FullDiskAccess = true
 	r.message("已确认完全磁盘访问权限。", "Full Disk Access confirmed.")
-	// A grant rescans even when an earlier scan already finished. A scan or
-	// clean that is already running is left alone.
-	if !r.busy() {
-		r.scanJunk()
+	r.startDiskWatch()
+	r.resumeFDAScan()
+}
+
+func (r *Root) startDiskWatch() {
+	if r.closed || !r.dashboard.MacOS || !r.dashboard.FullDiskAccess || r.permission.Open || r.permission.Busy || r.trashWatchStarted {
+		return
 	}
+	r.trashWatchStarted = true
+	r.watchUninstalls()
+}
+
+func (r *Root) dismissPermission() {
+	r.nextPermissionGeneration()
+	r.permission.Open = false
+	r.fdaRescanPending = false
+	platform.HideFDADrop()
+}
+
+func (r *Root) nextPermissionGeneration() uint64 {
+	r.fdaGeneration++
+	r.permission.Busy = false
+	return r.fdaGeneration
+}
+
+func (r *Root) resumeFDAScan() {
+	if !r.fdaRescanPending || !r.dashboard.FullDiskAccess || r.busy() {
+		return
+	}
+	// A permission transition needs one complete scan, even if a limited scan
+	// was already running when access was granted. Never overlap that work.
+	r.fdaRescanPending = false
+	r.rescanAfterFDA()
 }
 
 func (r *Root) refreshUpdateChrome() {

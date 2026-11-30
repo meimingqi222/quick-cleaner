@@ -26,8 +26,11 @@ func UserRuleRoots(home string) map[string]string {
 		// Reading another app's sandbox container without Full Disk Access
 		// makes macOS ask the user for "data from other apps"; rules anchored
 		// here stay silent until access is granted.
-		if runtime.GOOS == "darwin" && platform.ProbeFullDiskAccess(home) {
-			roots["app_containers"] = filepath.Join(home, "Library/Containers")
+		if runtime.GOOS == "darwin" {
+			roots["volumes"] = "/Volumes"
+			if platform.ProbeFullDiskAccess(home) {
+				roots["app_containers"] = filepath.Join(home, "Library/Containers")
+			}
 		}
 	}
 	roots["cache"] = roots["local"]

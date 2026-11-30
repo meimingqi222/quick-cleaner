@@ -1,0 +1,5 @@
+$ go test ./internal/core -run ^TestMacResidualScanEmbeddedHelperDirsStayCertain$ -count=1 -v
+=== RUN   TestMacResidualScanEmbeddedHelperDirsStayCertain
+--- PASS: TestMacResidualScanEmbeddedHelperDirsStayCertain (0.05s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.452s

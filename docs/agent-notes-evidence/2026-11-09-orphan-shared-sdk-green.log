@@ -1,0 +1,4 @@
+=== RUN   TestOrphanScanAttributesSharedSDKParentsByChildOnly
+--- PASS: TestOrphanScanAttributesSharedSDKParentsByChildOnly (0.01s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.425s

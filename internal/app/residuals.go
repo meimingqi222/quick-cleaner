@@ -185,7 +185,13 @@ func (r *Root) requestResidualClean() {
 				r.record("clean_residuals", labels, 0, uint(len(items)), 0, 0)
 			}
 		}
-		report := r.cleanResiduals(ctx, slices.Clone(items), p)
+		var owners []string
+		if app != nil {
+			// App-scope items carry no owner; the app's registry subpath is
+			// what its launchd labels (…HealthMonitor, …Updater) are built on.
+			owners = append(owners, app.RegistrySubpath)
+		}
+		report := r.cleanResiduals(ctx, slices.Clone(items), p, owners...)
 		// Verification is limited to reviewed candidates, never a fresh discovery.
 		remaining, err := r.verifyResiduals(ctx, items)
 		programsGone := app != nil && app.Discovery != nil && core.DiscoveredProgramFilesAbsent(*app.Discovery)

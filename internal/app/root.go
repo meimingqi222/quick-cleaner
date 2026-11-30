@@ -67,6 +67,12 @@ type Root struct {
 	accept                func()
 	skipAndClean          func()
 	permission            view.PermissionDialog
+	fdaGeneration         uint64
+	fdaRescanPending      bool
+	trashWatchStarted     bool
+	watchUninstalls       func()
+	rescanAfterFDA        func()
+	hasFullDiskAccess     func() bool
 	updates               *view.UpdateController
 	update                view.UpdateSnapshot
 	active                view.View
@@ -86,7 +92,7 @@ type Root struct {
 	residualApp           *core.InstalledApp
 	residualAuthority     func(context.Context, core.InstalledApp, []core.ResidualItem) bool
 	uninstallApp          func(core.InstalledApp) error
-	cleanResiduals        func(context.Context, []core.ResidualItem, *core.CleanProgress) core.CleanReport
+	cleanResiduals        func(context.Context, []core.ResidualItem, *core.CleanProgress, ...string) core.CleanReport
 	verifyResiduals       func(context.Context, []core.ResidualItem) ([]core.ResidualItem, error)
 	cleanArbitrary        func([]core.ArbitraryTarget, core.Disposal, *core.CleanProgress) core.CleanReport
 	listVolumes           func() []core.VolumeID
@@ -160,6 +166,9 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	r.searchTrees = map[string]*core.SizeTree{}
 	r.searchTreeStale = map[string]bool{}
 	r.trashSeen = map[string]bool{}
+	r.watchUninstalls = r.startTrashWatch
+	r.rescanAfterFDA = r.scanJunk
+	r.hasFullDiskAccess = platform.HasFullDiskAccess
 	r.residualAuthority = appResidualsAllowed
 	r.uninstallApp = uninstallApp
 	r.cleanResiduals = cleanResiduals
@@ -229,7 +238,7 @@ func (r *Root) unavailable() {
 	r.message("此操作尚未接入；未执行任何更改。", "This operation is not integrated yet; no changes were made.")
 }
 func (r *Root) busy() bool {
-	return r.closed || r.confirming || r.job != nil || r.update.Status.Kind == core.UpdateInstalling
+	return r.closed || r.confirming || r.permission.Open || r.permission.Busy || r.job != nil || r.update.Status.Kind == core.UpdateInstalling
 }
 
 func (r *Root) publish(fn func()) {
@@ -272,6 +281,7 @@ func (r *Root) start(mutation bool, progress *core.CleanProgress, run func(conte
 				return
 			}
 			r.job = nil
+			defer r.resumeFDAScan()
 			if panicked != nil {
 				r.clearScanFlags()
 				r.failure(fmt.Errorf("internal error: %v", panicked))
@@ -305,6 +315,7 @@ func (r *Root) clearScanFlags() {
 }
 
 func (r *Root) Cancel() {
+	r.fdaRescanPending = false
 	if r.searchCancel != nil {
 		r.searchCancel()
 		r.searchGeneration++

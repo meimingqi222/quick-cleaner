@@ -14,13 +14,19 @@ import (
 
 // CleanAppResiduals accepts explicitly selected, post-uninstall candidates. The
 // caller must confirm application absence (or OrphanOwnersAllGone for orphans).
-func CleanAppResiduals(ctx context.Context, items []ResidualItem, progress *CleanProgress) CleanReport {
+// owners carries the owning bundle identities — for app scans the app's bundle
+// IDs, for orphan leftovers each item's Owner — so registered launchd jobs that
+// keep a daemon writing to the candidates can be booted out first. Without a
+// plist on disk (SMAppService/BTM registrations), the job is invisible to the
+// file scan yet keeps the database guards permanently refusing.
+func CleanAppResiduals(ctx context.Context, items []ResidualItem, progress *CleanProgress, owners ...string) CleanReport {
 	var paths []string
 	for _, item := range items {
 		if item.Kind.Type == ResidualFile || item.Kind.Type == ResidualDirectory {
 			paths = append(paths, item.Kind.Path)
 		}
 	}
+	booted := residualLaunchdBootouts(ctx, items, owners)
 	return cleanMacResidualsWith(ctx, items, progress, SpotCheckInUse(paths), macResidualCleaner{
 		needsPrivilege: platform.NeedsResidualElevation,
 		elevated:       platform.RemovePrivilegedResiduals,
@@ -29,7 +35,49 @@ func CleanAppResiduals(ctx context.Context, items []ResidualItem, progress *Clea
 		},
 		deactivate: deactivateMacSystemExtension,
 		dispose:    Dispose,
-	})
+	}, booted)
+}
+
+// residualLaunchdBootouts unloads user launchd jobs owned by the uninstalled
+// app (or by orphan owners) — LoginItems/SMAppService registrations have no
+// plist residual to delete, and their KeepAlive daemons keep sqlite WALs open
+// and fresh, which both occupancy probes and the live-database guard refuse.
+// Returned labels are exactly those bootout unregistered.
+func residualLaunchdBootouts(ctx context.Context, items []ResidualItem, owners []string) map[string]bool {
+	needles := append([]string(nil), owners...)
+	for _, item := range items {
+		if owner, ok := item.Owner(); ok && item.Confidence == Certain {
+			needles = append(needles, owner)
+		}
+	}
+	if len(needles) == 0 {
+		return nil
+	}
+	run, ok := platform.RunCommandTreeContext(ctx, exec.Command("/bin/launchctl", "print", fmt.Sprintf("gui/%d", os.Getuid())), 3*time.Second)
+	if !ok || !run.OK {
+		return nil
+	}
+	all := parseLaunchdServices(string(run.Stdout))
+	booted := map[string]bool{}
+	for _, needle := range needles {
+		needle = asciiLower(strings.TrimSpace(needle))
+		if needle == "" {
+			continue
+		}
+		for _, label := range all {
+			if booted[label] || !residualLabelOwnedBy(label, needle) {
+				continue
+			}
+			domain := fmt.Sprintf("gui/%d", os.Getuid())
+			if out, ok := platform.RunCommandTreeContext(ctx, exec.Command("/bin/launchctl", "bootout", domain+"/"+label), 10*time.Second); !ok || !out.OK {
+				// The job may live in a parent domain registration only; a
+				// failed bootout simply leaves the conservative guards armed.
+				continue
+			}
+			booted[label] = true
+		}
+	}
+	return booted
 }
 
 func deactivateMacSystemExtension(ctx context.Context, extension ResidualKind) CleanResult {

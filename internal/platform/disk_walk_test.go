@@ -393,6 +393,67 @@ func TestDiskWalkBatchAllocatesRecordsOnce(t *testing.T) {
 	}
 }
 
+// BSD vtypes 0..10 must all parse: pseudo-fs nodes (sockets, /dev/fd entries,
+// VNON placeholders) are non-regular, size-free entries, not corrupt records.
+func TestDiskWalkSpecialVnodeTypesParse(t *testing.T) {
+	for typ := uint32(0); typ <= 10; typ++ {
+		e, err := diskWalkParseRecord(diskWalkFixture("fdnode", typ, diskWalkName|diskWalkType, 0))
+		if err != nil {
+			t.Fatalf("vtype %d rejected: %v", typ, err)
+		}
+		if (typ == 1 && !e.IsRegular) || (typ == 2 && !e.IsDir) || (typ != 1 && typ != 2 && (e.IsRegular || e.IsDir)) || e.Size != 0 {
+			t.Fatalf("vtype %d miscounted: %+v", typ, e)
+		}
+	}
+	if _, err := diskWalkParseRecord(diskWalkFixture("bad", 11, diskWalkName|diskWalkType, 0)); err == nil {
+		t.Fatal("out-of-range vtype accepted")
+	}
+}
+
+// The acquire semaphore must wait for a slot instead of dropping the queued
+// directory as blocked-worker-capacity; a full sibling scan must not starve
+// an idle queue into fake gaps.
+func TestDiskWalkAcquireWaitsForSlots(t *testing.T) {
+	state := &diskWalkState{slots: make(chan struct{}, 8)}
+	// Hold every slot briefly from a "sibling" walk.
+	release := make(chan struct{})
+	for i := 0; i < 8; i++ {
+		go func() {
+			state.slots <- struct{}{}
+			<-release
+			<-state.slots
+		}()
+	}
+	// enum never runs before the slots free: any dispatch must be blocked.
+	enum := func(ctx context.Context, path string, budget time.Duration) diskWalkBatch {
+		return diskWalkBatch{items: []diskWalkItem{{MacWalkEntry: MacWalkEntry{Name: "file", IsRegular: true, Used: true, Size: 1, SizeKnown: true}}}}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result := make(chan MacWalkResult, 1)
+	go func() {
+		r, err := diskWalkAcquire(ctx, VolumeFromMountPoint(t.TempDir()), nil, enum, state, 2, time.Second, 2*time.Second)
+		if err != nil {
+			t.Error(err)
+		}
+		result <- r
+	}()
+	time.Sleep(100 * time.Millisecond) // let the walk queue up behind the slots
+	close(release)
+	select {
+	case r := <-result:
+		for _, gap := range r.Incomplete {
+			if gap.Reason == MacWalkCapacity {
+				t.Fatal("slot starvation dropped a healthy directory as capacity")
+			}
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("walk stuck waiting for slots")
+	}
+}
+
+// Pseudo-filesystem roots (/dev, /net, /home, /automount, /Network) must never
+// queue a rescan: their contents are kernel-managed, not user data.
 func TestDiskWalkPseudoRootsSkipped(t *testing.T) {
 	for _, name := range []string{"dev", "net", "home", "automount", "Network"} {
 		prepared := diskWalkPrepare("/", 0, diskWalkBatch{items: []diskWalkItem{diskWalkTestItem(name, true)}})
@@ -400,6 +461,7 @@ func TestDiskWalkPseudoRootsSkipped(t *testing.T) {
 			t.Fatalf("/%s not skipped: %+v", name, prepared)
 		}
 	}
+	// A same-named directory under a non-root parent is ordinary data.
 	prepared := diskWalkPrepare("/usr", 0, diskWalkBatch{items: []diskWalkItem{diskWalkTestItem("dev", true)}})
 	if len(prepared.subdirs) != 1 {
 		t.Fatal("/usr/dev must not be filtered")

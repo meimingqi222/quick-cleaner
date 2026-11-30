@@ -1,0 +1,5 @@
+$ go test ./internal/platform -run ^TestMacSpotlightInventoryUsesSharedLocationPolicy$ -count=1 -v
+=== RUN   TestMacSpotlightInventoryUsesSharedLocationPolicy
+--- PASS: TestMacSpotlightInventoryUsesSharedLocationPolicy (0.01s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/platform	0.368s

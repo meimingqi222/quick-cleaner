@@ -1,0 +1,13 @@
+$ go test ./internal/app -run ^TestUninstallReportPreservesTrashObservation$ -count=1 -v
+=== RUN   TestUninstallReportPreservesTrashObservation
+=== RUN   TestUninstallReportPreservesTrashObservation/false
+2026/11/09 13:32:16 com.example.App 发现 1 项残留
+=== RUN   TestUninstallReportPreservesTrashObservation/true
+2026/11/09 13:32:16 com.example.App 发现 1 项残留
+    trash_watch_darwin_test.go:134: trash observation lost between pending and resolved rows: [{ID:com.example.App Name:Example Items:0 Size:0 B Scanning:true Cleaning:false Orphan:false InTrash:false Icon:<nil> Entries:[]}]
+--- FAIL: TestUninstallReportPreservesTrashObservation (0.00s)
+    --- PASS: TestUninstallReportPreservesTrashObservation/false (0.00s)
+    --- FAIL: TestUninstallReportPreservesTrashObservation/true (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.479s
+FAIL

@@ -65,9 +65,9 @@ func Run() error {
 		r.startUpdates()
 		r.installMenu()
 		if runtime.GOOS == "darwin" {
-			// Seed the badge before the first paint. The sampler also reports
-			// access, but the onboarding decision cannot wait for that tick.
-			if platform.HasFullDiskAccess() {
+			// Permission facts belong to onboarding, not the hardware sampler:
+			// a delayed startup sample must not overwrite a later grant.
+			if r.hasFullDiskAccess() {
 				r.dashboard.FullDiskAccess = true
 			} else if !r.settings.MacOSFDADismissed {
 				r.permission.Open = true
@@ -75,7 +75,7 @@ func Run() error {
 			}
 		}
 		r.startTray()
-		r.startTrashWatch()
+		r.startDiskWatch()
 		r.startMonitoring()
 		r.loadVolumes()
 		// After the close handlers exist. Windows stays cloaked until the first frame.

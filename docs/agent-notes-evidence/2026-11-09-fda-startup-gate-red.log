@@ -1,0 +1,16 @@
+$ go test ./internal/app -run ^(TestPermissionGuideBlocksWorkUntilSettled|TestDiskWatcherRequiresConfirmedFullDiskAccess|TestFDAGrantQueuesOneRescanAfterCurrentWork|TestPermissionPollingDoesNotInvalidateRunningWork)$ -count=1 -v
+=== RUN   TestPermissionGuideBlocksWorkUntilSettled
+    permission_flow_test.go:14: work started while Full Disk Access onboarding was unresolved
+--- FAIL: TestPermissionGuideBlocksWorkUntilSettled (0.00s)
+=== RUN   TestDiskWatcherRequiresConfirmedFullDiskAccess
+    permission_flow_test.go:33: startup watcher ran without Full Disk Access
+--- FAIL: TestDiskWatcherRequiresConfirmedFullDiskAccess (0.00s)
+=== RUN   TestFDAGrantQueuesOneRescanAfterCurrentWork
+    permission_flow_test.go:61: grant lost its deferred work: scans=0 watches=0 pending=false
+--- FAIL: TestFDAGrantQueuesOneRescanAfterCurrentWork (0.00s)
+=== RUN   TestPermissionPollingDoesNotInvalidateRunningWork
+    permission_flow_test.go:80: FDA overlay generation discarded the active job's completion
+--- FAIL: TestPermissionPollingDoesNotInvalidateRunningWork (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.907s
+FAIL

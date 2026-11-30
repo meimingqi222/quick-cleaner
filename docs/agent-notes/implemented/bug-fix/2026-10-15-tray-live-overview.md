@@ -35,6 +35,22 @@ CPU / 内存约 2 秒一拍，磁盘 / 温度每五拍刷新；账户列表独�
 APFS 设备分组去掉所有数字 sN 层，将根快照与同容器卷归到一起。
 Recovery / Preboot / VM / Update 不能覆盖根卷的正常展示标签。
 
+
+2026-11-09 Go 启动授权闸门：完全磁盘访问引导 Open 或权限检查 Busy 时，
+Root.busy 在扫描入口设置标记/创建 worker 之前拒绝新任务。卸载监视的基线枚举和
+90 秒后的孤儿巡检也必须等实际确认 FDA 后才能启动，并且一生只启动一次；
+MacOSFDADismissed 仅表示不弹引导，不能当作已经授权。
+选择「稍后配置」只开放用户主动发起的有限模式任务，不自动扫描、不启动监视。
+真实 FDA 从未授权变为已授权时补扫一次；如果已有任务在跑，把补扫保留到任务完成，
+不重叠运行，也不丢掉因有限权限得到不完整结果后的补扫。重复检查、关闭引导及
+迟到的旧检查结果均不能启动新扫描；Cancel 会同时撤销排队的补扫。
+
+FDA 提示拥有独立的 fdaGeneration，不能增加扫描 worker 的 generation，否则
+工作完成回调被判作过期，job 永远不清空。异步检查和拖拽提示都核对权限代次；
+退出/重新打开时旧回调失效，轮询退出标记使用 atomic，避免后台读写竞态。
+FullDiskAccess 徽标只由启动探测和权限流程维护，硬件采样不再拿启动时的旧结果
+覆盖刚确认的权限。
+
 ## Alternatives considered
 
 每两秒重建完整 StatusSampler：CPU 差值基线失效，还会高频扫描全系统进程和端口。
@@ -76,3 +92,29 @@ Validation: cargo fmt --check、cargo build、cargo clippy --all-targets -- -D w
 本地化守卫与 strict-anchors 校验通过。完整 cargo test --lib 在宿主权限下
 834 passed、12 ignored、0 failed；沙箱内日志写入、Spotlight、FSEvents、用户目录权限与
 进程可见性相关的 8 项失败，在宿主重跑全部转绿。未做 Windows 实机验证。
+
+
+Go 授权边界回归（2026-11-09）：
+
+- `internal/app/permission_flow_test.go::TestPermissionGuideBlocksWorkUntilSettled`
+- `internal/app/permission_flow_test.go::TestDiskWatcherRequiresConfirmedFullDiskAccess`
+- `internal/app/permission_flow_test.go::TestFDAGrantQueuesOneRescanAfterCurrentWork`
+- `internal/app/permission_flow_test.go::TestPermissionPollingDoesNotInvalidateRunningWork`
+- `internal/app/permission_flow_test.go::TestDismissedPermissionCheckCannotRestartDiskWork`
+- `internal/app/permission_flow_test.go::TestCancelDropsDeferredFDARescan`
+
+Proved: natural red — 引导未结束时 worker 已启动；无 FDA 时启动了后台监视；忙碌时
+授权丢掉补扫；FDA 提示增加任务代次后丢掉正在运行任务的完成回调。四条断言真实
+失败，见 `docs/agent-notes-evidence/2026-11-09-fda-startup-gate-red.log`；同 focused
+恢复绿跑见 `docs/agent-notes-evidence/2026-11-09-fda-startup-gate-green.log`。
+正向保留 Configure Later 后的手动任务、授权后的一次监视、已有首次导航扫描和
+可见页状态采样，测试注入探针/监视/补扫回调，不扫描真实用户数据或关闭应用。
+
+Proved: manufactured red — 仅撤旧检查的权限代次核验，迟到的授权结果在 Configure
+Later 后重启工作；仅撤 Cancel 清除 pending，任务取消后仍自动补扫。分别恢复原处
+并同 focused 转绿，证据：
+
+- `docs/agent-notes-evidence/2026-11-09-fda-stale-check-red.log`
+  与 `docs/agent-notes-evidence/2026-11-09-fda-stale-check-green.log`。
+- `docs/agent-notes-evidence/2026-11-09-fda-cancel-pending-red.log`
+  与 `docs/agent-notes-evidence/2026-11-09-fda-cancel-pending-green.log`。

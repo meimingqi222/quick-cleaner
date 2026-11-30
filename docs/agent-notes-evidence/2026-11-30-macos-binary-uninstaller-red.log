@@ -1,0 +1,17 @@
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/success-trashes-remaining-bundle
+    apps_binary_uninstall_test.go:87: expected verify/execute/trash sequence, got verified=false executed=true trashed=true
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/signature-failure-refuses-execution-and-trash
+    apps_binary_uninstall_test.go:104: expected signature verification error, got official uninstaller exited but application still exists or cannot be verified: /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuc11110888/001/Docker.app
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/official-failure-never-falls-back-to-trash
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/symlink-binary-rejected
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/zero-error-trash-still-requires-bundle-absence
+--- FAIL: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess (10.15s)
+    --- FAIL: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/success-trashes-remaining-bundle (0.00s)
+    --- FAIL: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/signature-failure-refuses-execution-and-trash (5.06s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/official-failure-never-falls-back-to-trash (0.00s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/symlink-binary-rejected (0.00s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/zero-error-trash-still-requires-bundle-absence (5.05s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	10.532s
+FAIL

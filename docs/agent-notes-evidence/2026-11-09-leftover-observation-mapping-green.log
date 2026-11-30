@@ -1,0 +1,5 @@
+$ go test ./internal/app -run ^TestTrayLeftoverInfosPreservesUninstallEvidence$ -count=1 -v
+=== RUN   TestTrayLeftoverInfosPreservesUninstallEvidence
+--- PASS: TestTrayLeftoverInfosPreservesUninstallEvidence (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.473s

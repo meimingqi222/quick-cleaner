@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -122,6 +123,11 @@ func allocatedResidualSize(ctx context.Context, root string) uint64 {
 	return size
 }
 
+// orphanSharedKey 把规则里相对 ~/Library 的路径归一成小写斜杠形式，用于与目录条目做大小写无关匹配。
+func orphanSharedKey(path string) string {
+	return asciiLower(strings.ReplaceAll(path, `\`, "/"))
+}
+
 func scanOrphanResidualsIn(ctx context.Context, home string, installed map[string]struct{}, snapshot *RuleSnapshot) (ResidualScanResult, error) {
 	result := ResidualScanResult{Scope: ResidualScopeOrphanLeftovers}
 	definition := snapshot.Definition("residual-macos")
@@ -129,8 +135,35 @@ func scanOrphanResidualsIn(ctx context.Context, home string, installed map[strin
 		return result, nil
 	}
 	rule := NewRuleRef(snapshot, "residual-macos", "")
+	suffixes := definition.Lists["id_file_suffixes"]
+	// review_dirs 声明的共享父目录（SDK/CrashReporter 容器）不归任何应用：父目录
+	// 本身绝不是孤儿目标，只按子项的 Bundle ID 归因（P31）。
+	shared := map[string]ResidualSource{}
+	for _, row := range definition.Locations["review_dirs"] {
+		shared[orphanSharedKey(row.Path)] = row.Source
+	}
+	excluded := map[string]bool{}
+	for _, row := range definition.Locations["orphan_excluded_dirs"] {
+		excluded[orphanSharedKey(row.Path)] = true
+	}
+	add := func(dir, name string, source ResidualSource) {
+		id, ok := orphanBundleID(name, suffixes)
+		if !ok || appleOwnedBundleID(id) || !orphanID(id, installed) {
+			return
+		}
+		path := filepath.Join(dir, name)
+		kind := ResidualKind{Type: ResidualFile, Path: path}
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			kind.Type = ResidualDirectory
+		}
+		item := PossibleResidual(kind, source).ForBundle(id)
+		item.Rule = &rule
+		item.RequiresConfirmation = true
+		result.Items = append(result.Items, item)
+	}
 	for _, location := range definition.Locations["orphan_roots"] {
-		entries, err := os.ReadDir(filepath.Join(home, "Library", filepath.FromSlash(location.Path)))
+		root := filepath.Join(home, "Library", filepath.FromSlash(location.Path))
+		entries, err := os.ReadDir(root)
 		if err != nil {
 			continue
 		}
@@ -138,21 +171,37 @@ func scanOrphanResidualsIn(ctx context.Context, home string, installed map[strin
 			if ctx.Err() != nil {
 				return ResidualScanResult{}, ctx.Err()
 			}
-			id, ok := orphanBundleID(entry.Name(), definition.Lists["id_file_suffixes"])
-			if !ok || appleOwnedBundleID(id) || !orphanID(id, installed) {
+			key := orphanSharedKey(location.Path + "/" + entry.Name())
+			if excluded[key] {
 				continue
 			}
-			path := filepath.Join(home, "Library", filepath.FromSlash(location.Path), entry.Name())
-			kind := ResidualKind{Type: ResidualFile, Path: path, Bytes: allocatedResidualSize(ctx, path)}
-			if info, err := os.Stat(path); err == nil && info.IsDir() {
-				kind.Type = ResidualDirectory
+			path := filepath.Join(root, entry.Name())
+			if source, isShared := shared[key]; isShared {
+				// Lstat 不跟随符号链接：链接到目录的条目不展开子项。
+				info, err := os.Lstat(path)
+				if err != nil || !info.IsDir() {
+					continue
+				}
+				children, err := os.ReadDir(path)
+				if err != nil {
+					continue
+				}
+				for _, child := range children {
+					if ctx.Err() != nil {
+						return ResidualScanResult{}, ctx.Err()
+					}
+					add(path, child.Name(), source)
+				}
+				continue
 			}
-			item := PossibleResidual(kind, location.Source).ForBundle(id)
-			item.Rule = &rule
-			item.RequiresConfirmation = true
-			result.Items = append(result.Items, item)
+			add(root, entry.Name(), location.Source)
 		}
 	}
+	// Size candidates in parallel: a serial walk per candidate multiplies the
+	// sweep by every large directory a vendor leaves behind.
+	boundedEach(ctx, len(result.Items), min(8, max(1, runtime.GOMAXPROCS(0))), func(i int) {
+		result.Items[i].Kind.Bytes = allocatedResidualSize(ctx, result.Items[i].Kind.Path)
+	})
 	slices.SortStableFunc(result.Items, func(a, b ResidualItem) int {
 		if a.Size() > b.Size() {
 			return -1

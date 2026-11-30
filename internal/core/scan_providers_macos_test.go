@@ -54,3 +54,34 @@ func TestVolumeTrashOnlyMatchesCurrentUser(t *testing.T) {
 		t.Fatal("another user or a non-volume path matched")
 	}
 }
+
+func TestExternalVolumeTrashTargetsFollowVolumesRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("macOS external volume trash path")
+	}
+	rules, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := externalVolumeTrashTargets(rules, ""); len(got) != 0 {
+		t.Fatalf("empty volumes root must not probe host /Volumes: %+v", got)
+	}
+	volumes := t.TempDir()
+	own := filepath.Join(volumes, "Backup", ".Trashes", platform.CurrentUID())
+	other := filepath.Join(volumes, "Backup", ".Trashes", "999999")
+	if err := os.MkdirAll(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	targets := externalVolumeTrashTargets(rules, volumes)
+	if len(targets) != 1 || targets[0].Path != own || targets[0].Category != RecycleBinCategory {
+		t.Fatalf("unexpected volume trash targets: %+v", targets)
+	}
+	if runtime.GOOS == "darwin" {
+		if got := UserRuleRoots(t.TempDir())["volumes"]; got != "/Volumes" {
+			t.Fatalf("macOS UserRuleRoots lost /Volumes: %q", got)
+		}
+	}
+}

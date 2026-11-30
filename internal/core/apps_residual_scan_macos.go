@@ -145,6 +145,9 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 		if item.Kind.Type != ResidualFile && item.Kind.Type != ResidualDirectory {
 			return false
 		}
+		if macSharedResidualPath(definition, library, item.Kind.Path) || macSharedResidualPath(definition, roots.systemLibrary, item.Kind.Path) {
+			return true
+		}
 		key, known := platform.CanonicalAppPath(item.Kind.Path)
 		if !known {
 			key = item.Kind.Path
@@ -169,6 +172,14 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 	for index := range result.Items {
 		item := &result.Items[index]
 		item.Rule = &rule
+		// A vendor-family guess cannot authorize stopping a writer or relaxing
+		// its database guard. Keep only an exact, independently known bundle ID.
+		if item.Confidence == Certain {
+			owner, ok := orphanBundleID(filepath.Base(item.Kind.Path), definition.Lists["id_file_suffixes"])
+			if ok && slices.ContainsFunc(ids, func(id string) bool { return asciiLower(id) == owner }) {
+				*item = item.ForBundle(owner)
+			}
+		}
 		if manualData && item.Source == ResidualAppSupportDir || item.Source == ResidualContainerDir || item.Source == ResidualApplicationScript {
 			item.RequiresConfirmation = true
 		}
@@ -178,6 +189,24 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 		return ResidualScanResult{}, err
 	}
 	return result, nil
+}
+
+func macSharedResidualPath(definition *RuleDefinition, library, path string) bool {
+	if library == "" {
+		return false
+	}
+	path = Norm(path)
+	for _, row := range definition.Locations["orphan_excluded_dirs"] {
+		if atOrUnder(path, Norm(filepath.Join(library, filepath.FromSlash(row.Path)))) {
+			return true
+		}
+	}
+	for _, row := range definition.Locations["review_dirs"] {
+		if path == Norm(filepath.Join(library, filepath.FromSlash(row.Path))) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *macResidualScan) add(path string, source ResidualSource, confidence Confidence) {

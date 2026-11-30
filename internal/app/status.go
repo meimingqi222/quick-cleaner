@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -37,10 +36,8 @@ func (r *Root) startMonitoring() {
 		r.runStatusLoop(ctx, ticker.C, refresh, wake, sampler.Sample)
 	}()
 	go func() {
-		fda := runtime.GOOS == "darwin" && platform.HasFullDiskAccess()
 		helper := platform.FanHelperInstalled()
 		r.publish(func() {
-			r.dashboard.FullDiskAccess = fda
 			r.status.FanControlSupported = platform.FanControlSupported()
 			r.status.FanHelperInstalled = helper
 		})

@@ -1,0 +1,15 @@
+$ go test ./internal/core -run ^TestMacAppResidualScanExcludesSharedSDKParents$ -count=1 -v
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs
+    apps_residual_scan_test.go:414: shared SDK parent claimed for com.github.Example: confidence=0 path=/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacAppResidualScanExcludesSharedSDKParentscom.github.wasili1214074594/001/SystemLibrary/Caches/com.github.wasilibs
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache
+    apps_residual_scan_test.go:414: shared SDK parent claimed for com.hackemist.Example: confidence=0 path=/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacAppResidualScanExcludesSharedSDKParentscom.hackemist.SDI1790668738/001/SystemLibrary/Caches/com.hackemist.SDImageCache
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data
+    apps_residual_scan_test.go:414: shared SDK parent claimed for com.plausiblelabs.Example: confidence=0 path=/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacAppResidualScanExcludesSharedSDKParentscom.plausiblelabs1876950727/001/SystemLibrary/Caches/com.plausiblelabs.crashreporter.data
+--- FAIL: TestMacAppResidualScanExcludesSharedSDKParents (0.03s)
+    --- FAIL: TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs (0.01s)
+    --- FAIL: TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache (0.01s)
+    --- FAIL: TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data (0.01s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.531s
+FAIL

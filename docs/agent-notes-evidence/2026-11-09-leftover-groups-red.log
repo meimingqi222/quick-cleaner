@@ -1,0 +1,9 @@
+# github.com/meimingqi222/quick-cleaner/internal/ui [github.com/meimingqi222/quick-cleaner/internal/ui.test]
+internal/ui/leftover_alert_test.go:37:37: unknown field Review in struct literal of type TrayLeftoverItem
+internal/ui/leftover_alert_test.go:39:49: unknown field Review in struct literal of type TrayLeftoverItem
+internal/ui/leftover_alert_test.go:40:40: unknown field Review in struct literal of type TrayLeftoverItem
+internal/ui/leftover_alert_test.go:40:54: unknown field Auth in struct literal of type TrayLeftoverItem
+internal/ui/leftover_alert_test.go:41:26: unknown field Auth in struct literal of type TrayLeftoverItem
+internal/ui/leftover_alert_test.go:43:27: undefined: leftoverGroups
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui [build failed]
+FAIL

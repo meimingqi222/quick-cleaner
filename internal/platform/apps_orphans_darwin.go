@@ -10,15 +10,9 @@ import (
 
 // Missing or mismatched present bundle identities invalidate the entire round.
 // Historical registration paths alone prove neither installation nor removal.
-func SupplementBundleOwners(ctx context.Context, owners []string, installed map[string]struct{}) (map[string]struct{}, bool) {
-	out, ok := macInventoryCommand(ctx, 15*time.Second, "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-dump")
-	if !ok || !out.OK || strings.TrimSpace(string(out.Stderr)) != "" {
-		return nil, false
-	}
-	records, ok := macRegistrationRecords(string(out.Stdout))
-	if !ok {
-		return nil, false
-	}
+// records comes from one shared MacRegistrationDump per scan round — a fresh
+// dump per caller would multiply the multi-second lsregister cost.
+func SupplementBundleOwners(ctx context.Context, records map[string][]string, owners []string, installed map[string]struct{}) (map[string]struct{}, bool) {
 	home, ok := UserHome()
 	if !ok {
 		return nil, false
@@ -30,6 +24,16 @@ func SupplementBundleOwners(ctx context.Context, owners []string, installed map[
 		}
 		return append(paths, records[id]...), true
 	}, func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", macInventoryCommand) })
+}
+
+// MacRegisteredLiveIDs filters a shared registration dump to bundles that are
+// genuinely installed — the same live check the installed-ID pipeline uses.
+func MacRegisteredLiveIDs(ctx context.Context, records map[string][]string) (map[string]struct{}, bool) {
+	home, ok := UserHome()
+	if !ok {
+		return nil, false
+	}
+	return macRegisteredLive(ctx, records, filepath.Join(home, ".Trash"), func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", macInventoryCommand) })
 }
 
 func TrashedBundleIDs(ctx context.Context, home string) map[string]struct{} {

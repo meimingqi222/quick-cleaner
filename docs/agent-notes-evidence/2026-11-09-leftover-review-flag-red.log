@@ -1,0 +1,9 @@
+$ go test ./internal/app -run ^TestTrayLeftoverInfosSeparatesReviewFromAuthorization$/flags$ -count=1 -v
+=== RUN   TestTrayLeftoverInfosSeparatesReviewFromAuthorization
+=== RUN   TestTrayLeftoverInfosSeparatesReviewFromAuthorization/flags
+    tray_leftover_info_test.go:38: possible item flags: {Name:gone.plist Path:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestTrayLeftoverInfosSeparatesReviewFromAuthorizationflags2437298210/001/gone.plist Label:[Other residual] /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestTrayLeftoverInfosSeparatesReviewFromAuthorizationflags2437298210/001/gone.plist Size:0 B Bytes:0 Selected:true Manual:false Confirm:true Review:false Auth:false}
+--- FAIL: TestTrayLeftoverInfosSeparatesReviewFromAuthorization (0.00s)
+    --- FAIL: TestTrayLeftoverInfosSeparatesReviewFromAuthorization/flags (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.461s
+FAIL

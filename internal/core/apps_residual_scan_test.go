@@ -121,6 +121,48 @@ func TestMacResidualScanComponentsSatellitesAndManualData(t *testing.T) {
 	}
 }
 
+// 拖入废纸篓的 bundle 仍带内嵌 helper：LoginItems 里的 HealthMonitor.app 的
+// bundle ID 必须从 bundle 本体读出来，HTTPStorages/Caches 里的同名数据目录
+// 才是确定归属并进入默认选择；只靠厂商前缀会得到「需确认」项，全部不预选。
+func TestMacResidualScanEmbeddedHelperDirsStayCertain(t *testing.T) {
+	roots, snapshot := macResidualFixture(t)
+	appPath := filepath.Join(roots.applications, "CleanMyMac.app")
+	helperID := "com.macpaw.cleanmymac5.healthmonitor"
+	plist := filepath.Join(appPath, "Contents/Library/LoginItems/HealthMonitor.app/Contents/Info.plist")
+	sourceFixtureFile(t, plist, helperID)
+	metadata := func(path string) (*string, *string) {
+		if path == plist {
+			return &helperID, nil
+		}
+		return nil, nil
+	}
+	for _, rel := range []string{
+		"HTTPStorages/com.macpaw.CleanMyMac5.HealthMonitor",
+		"Caches/com.macpaw.CleanMyMac5.HealthMonitor",
+	} {
+		sourceFixtureFile(t, filepath.Join(roots.home, "Library", filepath.FromSlash(rel), "payload"), "x")
+	}
+	app := InstalledApp{ID: "com.macpaw.cleanmymac5", Name: "CleanMyMac", RegistrySubpath: "com.macpaw.cleanmymac5", InstallLocation: &appPath}
+	result, err := scanMacAppResidualsIn(context.Background(), app, roots, macResidualEvidence{metadata: metadata}, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 2 {
+		t.Fatalf("items=%+v", result.Items)
+	}
+	for _, item := range result.Items {
+		if item.Confidence != Certain || item.RequiresConfirmation {
+			t.Fatalf("helper data dir lost certainty: %+v", item)
+		}
+		if owner, ok := item.Owner(); !ok || owner != helperID || !residualRelaxDatabaseGuard(item, map[string]bool{helperID: true}) {
+			t.Fatalf("helper data lost its exact writer identity: %+v", item)
+		}
+	}
+	if len(result.DefaultSelection()) != 2 {
+		t.Fatalf("helper leftovers not preselected: %+v", result.DefaultSelection())
+	}
+}
+
 func TestMacResidualReviewedVersionsAndManifestOwnership(t *testing.T) {
 	roots, snapshot := macResidualFixture(t)
 	appPath := filepath.Join(roots.applications, "LyX.app")
@@ -338,5 +380,43 @@ func TestMacAtomicTempSuffixDoesNotClaimSiblingProducts(t *testing.T) {
 		if !macBundleSatellite(name, "com.example.app", []string{"helper"}) {
 			t.Errorf("hidden atomic temp omitted: %s", name)
 		}
+	}
+}
+
+func TestMacAppResidualScanExcludesSharedSDKParents(t *testing.T) {
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, parent string }{
+		{"com.github.Example", "com.github.wasilibs"},
+		{"com.hackemist.Example", "com.hackemist.SDImageCache"},
+		{"com.plausiblelabs.Example", "com.plausiblelabs.crashreporter.data"},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			home := t.TempDir()
+			parent := filepath.Join(home, "Library", "Caches", tc.parent)
+			systemLibrary := filepath.Join(home, "SystemLibrary")
+			systemParent := filepath.Join(systemLibrary, "Caches", tc.parent)
+			sourceFixtureFile(t, filepath.Join(systemParent, "default", "hash"), "shared system cache")
+			sourceFixtureFile(t, filepath.Join(parent, "default", "hash"), "shared cache")
+			child := filepath.Join(parent, tc.id)
+			sourceFixtureFile(t, filepath.Join(child, "cache"), "app-specific cache")
+			app := InstalledApp{ID: tc.id, RegistrySubpath: tc.id, Name: "Example"}
+			result, err := scanMacAppResidualsIn(context.Background(), app, macResidualRoots{home: home, systemLibrary: systemLibrary}, macResidualEvidence{}, snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			childFound := false
+			for _, item := range result.Items {
+				childFound = childFound || item.Kind.Path == child
+				if item.Kind.Path == parent || item.Kind.Path == systemParent {
+					t.Fatalf("shared SDK parent claimed for %s: confidence=%v path=%s", tc.id, item.Confidence, item.Kind.Path)
+				}
+			}
+			if childFound != (tc.parent == "com.plausiblelabs.crashreporter.data") {
+				t.Fatalf("shared child ownership incorrect: %v", result.Items)
+			}
+		})
 	}
 }

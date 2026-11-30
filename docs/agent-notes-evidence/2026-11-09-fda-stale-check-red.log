@@ -1,0 +1,7 @@
+$ go test ./internal/app -run ^TestDismissedPermissionCheckCannotRestartDiskWork$ -count=1 -v
+=== RUN   TestDismissedPermissionCheckCannotRestartDiskWork
+    permission_flow_test.go:44: a stale permission check restarted work after Configure Later
+--- FAIL: TestDismissedPermissionCheckCannotRestartDiskWork (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.719s
+FAIL

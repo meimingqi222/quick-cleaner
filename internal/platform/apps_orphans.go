@@ -20,7 +20,11 @@ func ValidBundleID(id string) bool {
 	return true
 }
 
-func macSupplementOwners(ctx context.Context, owners []string, installed map[string]struct{}, trash string, lookup func(string) ([]string, bool), read func(string) *string) (map[string]struct{}, bool) {
+func macSupplementOwners(ctx context.Context, owners []string, installed map[string]struct{}, trash string, lookup func(string) ([]string, bool), read func(string) *string, probes ...macDiskImageProbe) (map[string]struct{}, bool) {
+	home := macHomeFromTrash(trash)
+	if len(probes) == 0 || probes[0] == nil {
+		probes = []macDiskImageProbe{macDiskImageProbeFor(ctx)}
+	}
 	if resolved, err := filepath.EvalSymlinks(trash); err == nil {
 		trash = resolved
 	}
@@ -63,7 +67,7 @@ func macSupplementOwners(ctx context.Context, owners []string, installed map[str
 			key := strings.ToLower(*actual)
 			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				removed[key] = struct{}{}
-			} else {
+			} else if macInstalledLocation(resolved, home, probes...) {
 				installed[key] = struct{}{}
 			}
 		}

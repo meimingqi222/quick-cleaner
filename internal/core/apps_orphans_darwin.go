@@ -6,16 +6,38 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
+// macInstalledAndDump gathers the installed-bundle inventory and the parsed
+// LaunchServices records in one round. The dump costs several seconds; the
+// orphan scan and the owner supplement must share it. Every channel fails
+// closed: an incomplete inventory must never authorize orphan cleanup.
+func macInstalledAndDump(ctx context.Context) (installed map[string]struct{}, records map[string][]string, ok bool) {
+	records, ok = platform.MacRegistrationDump(ctx)
+	if !ok {
+		return nil, nil, false
+	}
+	installed, ok = platform.MacSpotlightBundleIDs(ctx)
+	if !ok {
+		return nil, nil, false
+	}
+	registered, ok := platform.MacRegisteredLiveIDs(ctx, records)
+	if !ok {
+		return nil, nil, false
+	}
+	for id := range registered {
+		installed[id] = struct{}{}
+	}
+	return lowerBundleIDs(installed), records, ctx.Err() == nil
+}
+
 func ScanOrphanResiduals(ctx context.Context) (*ResidualScanResult, bool) {
 	home, ok := platform.UserHome()
 	if !ok {
 		return nil, false
 	}
-	installed, known := platform.InstalledBundleIDs(ctx)
-	if !known {
+	installed, records, ok := macInstalledAndDump(ctx)
+	if !ok {
 		return nil, false
 	}
-	installed = lowerBundleIDs(installed)
 	snapshot, err := CurrentRules()
 	if err != nil {
 		return nil, false
@@ -24,8 +46,7 @@ func ScanOrphanResiduals(ctx context.Context) (*ResidualScanResult, bool) {
 	if err != nil {
 		return nil, false
 	}
-	owners := residualOwners(result.Items)
-	removed, known := platform.SupplementBundleOwners(ctx, owners, installed)
+	removed, known := platform.SupplementBundleOwners(ctx, records, residualOwners(result.Items), installed)
 	if !known {
 		return nil, false
 	}
@@ -53,12 +74,11 @@ func OrphanOwnersAllGone(ctx context.Context, items []ResidualItem) bool {
 	if len(items) == 0 {
 		return false
 	}
-	installed, known := platform.InstalledBundleIDs(ctx)
-	if !known {
+	installed, records, ok := macInstalledAndDump(ctx)
+	if !ok {
 		return false
 	}
-	installed = lowerBundleIDs(installed)
-	if _, known = platform.SupplementBundleOwners(ctx, residualOwners(items), installed); !known {
+	if _, known := platform.SupplementBundleOwners(ctx, records, residualOwners(items), installed); !known {
 		return false
 	}
 	return ctx.Err() == nil && orphanOwnersGone(items, installed)

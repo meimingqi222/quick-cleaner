@@ -38,6 +38,7 @@ type RuleDefinition struct {
 	Locations             map[string][]ResidualLocation `toml:"locations" json:"locations"`
 	AppDataAliases        []AppDataAlias                `toml:"app_data_aliases" json:"app_data_aliases"`
 	ScriptUninstallers    []ScriptUninstaller           `toml:"script_uninstallers" json:"script_uninstallers"`
+	BinaryUninstallers    []BinaryUninstaller           `toml:"binary_uninstallers" json:"binary_uninstallers"`
 	UninstallDataWarnings []RegisteredUninstallWarning  `toml:"uninstall_data_warnings" json:"uninstall_data_warnings"`
 }
 type ProviderPolicy struct {
@@ -176,6 +177,15 @@ type ScriptUninstaller struct {
 	PreservesUserData bool     `toml:"preserves_user_data" json:"preserves_user_data"`
 	UserBundles       []string `toml:"user_bundles" json:"user_bundles"`
 	SystemBundles     []string `toml:"system_bundles" json:"system_bundles"`
+}
+type BinaryUninstaller struct {
+	BundleID          string   `toml:"bundle_id" json:"bundle_id"`
+	Binary            string   `toml:"binary" json:"binary"`
+	TeamID            string   `toml:"team_id" json:"team_id"`
+	Arguments         []string `toml:"arguments" json:"arguments"`
+	Elevated          bool     `toml:"elevated" json:"elevated"`
+	PreservesUserData bool     `toml:"preserves_user_data" json:"preserves_user_data"`
+	TrashBundleAfter  bool     `toml:"trash_bundle_after" json:"trash_bundle_after"`
 }
 type RegisteredUninstallWarning struct {
 	RegistryID string `toml:"registry_id" json:"registry_id"`

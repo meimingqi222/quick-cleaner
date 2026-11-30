@@ -1,0 +1,5 @@
+=== RUN   TestUninstallReportFeedsTrashedBundleLocationToScan
+2026/11/02 13:30:30 com.macpaw.cleanmymac5 已卸载但未发现残留
+--- PASS: TestUninstallReportFeedsTrashedBundleLocationToScan (0.20s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.595s

@@ -381,6 +381,34 @@ func TestAppsPageManualAndOrphanReview(t *testing.T) {
 	}
 }
 
+func TestAppsPageManualUninstallShowsGuideButton(t *testing.T) {
+	for _, l := range []Language{Chinese, English} {
+		copy := appsPageStrings(l)
+		var clicked string
+		s := AppsPage{
+			Language: l,
+			MacOS:    true,
+			Apps: []AppsPageApp{
+				{ID: "manual.app", Name: "ManualApp", CanUninstall: true, ManualUninstall: true},
+				{ID: "normal.app", Name: "NormalApp", CanUninstall: true},
+			},
+			View: []int{0, 1},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			s.RenderContent(c, AppsPageActions{RequestUninstall: func(id string) { clicked = id }})
+		}, 1280, 800)
+		if !tt.HasText(copy.manualBtn) || !tt.HasText(copy.uninstall) {
+			t.Fatalf("expected both guide and uninstall buttons: %v", tt.Texts())
+		}
+		if err := tt.Click(copy.manualBtn); err != nil {
+			t.Fatal(err)
+		}
+		if clicked != "manual.app" {
+			t.Fatalf("clicking manual guide routed to %q, want manual.app", clicked)
+		}
+	}
+}
+
 func TestAppsPageOccupancyBannerStates(t *testing.T) {
 	long := strings.Repeat("p", 90)
 	for _, tc := range []struct {

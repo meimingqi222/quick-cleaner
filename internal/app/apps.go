@@ -243,7 +243,8 @@ func (r *Root) requestUninstall(id string) {
 		return
 	}
 	if core.RequiresManualUninstall(a) {
-		r.apps.Notice = core.NewText("请在应用的官方设置中卸载；不会直接删除应用。", "Uninstall in the application's official settings; no direct deletion was performed.")
+		guide := view.AppsPageApp{Name: a.Name, ManualUninstall: true}
+		r.apps.Notice = core.NewText(guide.UninstallGuidance(view.Chinese), guide.UninstallGuidance(view.English))
 		return
 	}
 	// A replaced bundle must not inherit the reviewed app's removal request.
@@ -260,10 +261,24 @@ func (r *Root) requestUninstall(id string) {
 	title := core.NewText(fmt.Sprintf("确认卸载「%s」？", a.Name), fmt.Sprintf("Uninstall \"%s\"?", a.Name))
 	var body core.Text
 	if runtime.GOOS == "darwin" {
-		body = core.NewText(
-			fmt.Sprintf("将通过已核验的 Homebrew 卸载、自带卸载程序或废纸篓移除「%s」%s，完成后由你确认清理残留。不会自动执行 Homebrew zap；无法核验卸载范围时会停止。", a.Name, sizeStr),
-			fmt.Sprintf("Remove \"%s\"%s using verified Homebrew removal, its uninstaller or Trash, then review leftovers. Homebrew zap is never automatic; unverifiable removal scope stops the operation.", a.Name, sizeStr),
-		)
+		if spec := core.ReviewedBinaryUninstaller(a.RegistrySubpath); spec != nil {
+			if spec.Elevated {
+				body = core.NewText(
+					fmt.Sprintf("将调用经代码签名核验的官方卸载程序（需要管理员授权）移除「%s」%s，完成后由你确认清理残留。若官方卸载失败或取消，不会直接删除应用。", a.Name, sizeStr),
+					fmt.Sprintf("Run the code-signature-verified official uninstaller (administrator authorization required) to remove \"%s\"%s, then review leftovers. If the official uninstaller fails or is cancelled, the app will not be deleted directly.", a.Name, sizeStr),
+				)
+			} else {
+				body = core.NewText(
+					fmt.Sprintf("将调用经代码签名核验的官方卸载程序移除「%s」%s，完成后由你确认清理残留。若官方卸载失败，不会直接删除应用。", a.Name, sizeStr),
+					fmt.Sprintf("Run the code-signature-verified official uninstaller to remove \"%s\"%s, then review leftovers. If the official uninstaller fails, the app will not be deleted directly.", a.Name, sizeStr),
+				)
+			}
+		} else {
+			body = core.NewText(
+				fmt.Sprintf("将通过已核验的 Homebrew 卸载、自带卸载程序或废纸篓移除「%s」%s，完成后由你确认清理残留。不会自动执行 Homebrew zap；无法核验卸载范围时会停止。", a.Name, sizeStr),
+				fmt.Sprintf("Remove \"%s\"%s using verified Homebrew removal, its uninstaller or Trash, then review leftovers. Homebrew zap is never automatic; unverifiable removal scope stops the operation.", a.Name, sizeStr),
+			)
+		}
 	} else if a.Suite != nil {
 		count := len(a.Suite.RecoveryProducts())
 		body = core.NewText(

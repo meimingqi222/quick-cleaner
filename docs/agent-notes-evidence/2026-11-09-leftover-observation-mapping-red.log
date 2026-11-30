@@ -1,0 +1,7 @@
+$ go test ./internal/app -run ^TestTrayLeftoverInfosPreservesUninstallEvidence$ -count=1 -v
+=== RUN   TestTrayLeftoverInfosPreservesUninstallEvidence
+    tray_leftover_info_test.go:92: uninstall evidence lost or fabricated: [{ID:orphans Name: Items:0 Size:0 B Scanning:false Cleaning:false Orphan:false InTrash:false Icon:<nil> Entries:[]} {ID:removed Name: Items:0 Size:0 B Scanning:false Cleaning:false Orphan:false InTrash:false Icon:<nil> Entries:[]} {ID:trashed Name: Items:0 Size:0 B Scanning:false Cleaning:false Orphan:false InTrash:false Icon:<nil> Entries:[]}]
+--- FAIL: TestTrayLeftoverInfosPreservesUninstallEvidence (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.452s
+FAIL

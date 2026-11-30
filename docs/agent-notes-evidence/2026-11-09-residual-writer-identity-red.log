@@ -1,0 +1,7 @@
+$ go test ./internal/core -run ^TestMacResidualScanEmbeddedHelperDirsStayCertain$ -count=1 -v
+=== RUN   TestMacResidualScanEmbeddedHelperDirsStayCertain
+    apps_residual_scan_test.go:158: helper data lost its exact writer identity: {Rule:0x3aac67eba340 Kind:{Type:1 Path:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacResidualScanEmbeddedHelperDirsStayCertain2533329125/001/home/Library/Caches/com.macpaw.CleanMyMac5.HealthMonitor Bytes:4096 Root:0 Name: TeamID: BundleID:} Confidence:1 RequiresConfirmation:false Source:CacheDir Identity:0x3aac67bdd940 OwnerBundleID:<nil>}
+--- FAIL: TestMacResidualScanEmbeddedHelperDirsStayCertain (0.02s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.451s
+FAIL

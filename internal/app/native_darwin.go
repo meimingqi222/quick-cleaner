@@ -18,8 +18,8 @@ func appResidualsAllowed(ctx context.Context, a core.InstalledApp, _ []core.Resi
 func verifyResiduals(ctx context.Context, items []core.ResidualItem) ([]core.ResidualItem, error) {
 	return core.VerifyAppResiduals(ctx, items)
 }
-func cleanResiduals(ctx context.Context, items []core.ResidualItem, p *core.CleanProgress) core.CleanReport {
-	return core.CleanAppResiduals(ctx, items, p)
+func cleanResiduals(ctx context.Context, items []core.ResidualItem, p *core.CleanProgress, owners ...string) core.CleanReport {
+	return core.CleanAppResiduals(ctx, items, p, owners...)
 }
 func scanOrphans(ctx context.Context) (*core.ResidualScanResult, error) {
 	result, known := core.ScanOrphanResiduals(ctx)

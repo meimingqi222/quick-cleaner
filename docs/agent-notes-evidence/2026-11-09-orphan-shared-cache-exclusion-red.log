@@ -1,0 +1,7 @@
+$ go test ./internal/core -run ^TestOrphanScanAttributesSharedSDKParentsByChildOnly$ -count=1 -v
+=== RUN   TestOrphanScanAttributesSharedSDKParentsByChildOnly
+    apps_orphans_test.go:157: paths=["Application Support/com.bugsnag.Bugsnag/com.gone.App" "Caches/com.crashlytics.data/com.gone.Other" "Caches/com.github.wasilibs" "Caches/com.gone.Plain" "Caches/com.hackemist.SDImageCache/com.gone.Namespace" "Caches/com.plausiblelabs.crashreporter.data/com.gone.App"] want=["Application Support/com.bugsnag.Bugsnag/com.gone.App" "Caches/com.crashlytics.data/com.gone.Other" "Caches/com.gone.Plain" "Caches/com.plausiblelabs.crashreporter.data/com.gone.App"]
+--- FAIL: TestOrphanScanAttributesSharedSDKParentsByChildOnly (0.02s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	1.795s
+FAIL

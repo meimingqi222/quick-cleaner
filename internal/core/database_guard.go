@@ -58,9 +58,15 @@ func HoldsLiveDatabase(path string) bool {
 
 // IsLiveDatabase is a deletion gate, not a file-format detector. Only stale
 // families with positively established vacancy can bypass the shape guard.
-func IsLiveDatabase(path string) bool { return liveDatabaseWithProbe(path, IsOpen) }
+func IsLiveDatabase(path string) bool { return liveDatabaseWithProbe(path, IsOpen, true) }
 
-func liveDatabaseWithProbe(path string, probe func(string) (bool, bool)) bool {
+// isLiveDatabaseOccupied keeps the shape and vacancy checks but drops the
+// freshness rule. Callers use it only after the writer's launchd job was
+// provably unloaded this session; a recent WAL mtime then means "was writing
+// moments ago", not "a database is live".
+func isLiveDatabaseOccupied(path string) bool { return liveDatabaseWithProbe(path, IsOpen, false) }
+
+func liveDatabaseWithProbe(path string, probe func(string) (bool, bool), requireStale bool) bool {
 	md, err := os.Lstat(path)
 	if err != nil {
 		return true
@@ -91,7 +97,7 @@ func liveDatabaseWithProbe(path string, probe func(string) (bool, bool)) bool {
 			return false
 		}
 	}
-	if !newestDatabaseWriteIsStale(path, md) {
+	if requireStale && !newestDatabaseWriteIsStale(path, md) {
 		return true
 	}
 	open, known := probe(path)

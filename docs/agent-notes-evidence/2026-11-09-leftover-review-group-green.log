@@ -1,0 +1,5 @@
+$ go test ./internal/ui -run ^TestLeftoverGroupsSeparateOwnershipFromAuthorization$ -count=1 -v
+=== RUN   TestLeftoverGroupsSeparateOwnershipFromAuthorization
+--- PASS: TestLeftoverGroupsSeparateOwnershipFromAuthorization (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.386s

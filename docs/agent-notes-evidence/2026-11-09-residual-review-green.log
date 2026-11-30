@@ -1,0 +1,21 @@
+$ go test ./internal/core ./internal/platform -run ^(TestMacAppResidualScanExcludesSharedSDKParents|TestMacResidualBootoutKeepsSiblingDatabaseGuard|TestMacResidualElevationAcceptsPermissionOnlyTarget|TestMacOwnerSupplementExcludesCachedCopies|TestMacInstalledLocationPreservesExternalVolumes)$ -count=1 -v
+=== RUN   TestMacResidualBootoutKeepsSiblingDatabaseGuard
+--- PASS: TestMacResidualBootoutKeepsSiblingDatabaseGuard (0.01s)
+=== RUN   TestMacResidualElevationAcceptsPermissionOnlyTarget
+--- PASS: TestMacResidualElevationAcceptsPermissionOnlyTarget (0.00s)
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache
+=== RUN   TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data
+--- PASS: TestMacAppResidualScanExcludesSharedSDKParents (0.01s)
+    --- PASS: TestMacAppResidualScanExcludesSharedSDKParents/com.github.wasilibs (0.00s)
+    --- PASS: TestMacAppResidualScanExcludesSharedSDKParents/com.hackemist.SDImageCache (0.00s)
+    --- PASS: TestMacAppResidualScanExcludesSharedSDKParents/com.plausiblelabs.crashreporter.data (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.647s
+=== RUN   TestMacInstalledLocationPreservesExternalVolumes
+--- PASS: TestMacInstalledLocationPreservesExternalVolumes (0.00s)
+=== RUN   TestMacOwnerSupplementExcludesCachedCopies
+--- PASS: TestMacOwnerSupplementExcludesCachedCopies (0.04s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/platform	0.630s

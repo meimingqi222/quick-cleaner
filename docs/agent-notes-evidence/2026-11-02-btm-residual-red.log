@@ -1,0 +1,6 @@
+=== RUN   TestMacResidualCleanupBootsOwnedLaunchdJobAndDropsFreshDatabase
+    apps_residual_clean_test.go:122: booted owner's fresh database must clean: {PlanExecutions:[] OK:0 Skipped:0 SkippedItems:[] Failed:[{Path:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacResidualCleanupBootsOwnedLaunchdJobAndDropsFreshDatabase1539531072/002/com.macpaw.app.healthmonitor ID:}] Manual:[] RemainingLive:[] FailInfo:[]}
+--- FAIL: TestMacResidualCleanupBootsOwnedLaunchdJobAndDropsFreshDatabase (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.451s
+FAIL

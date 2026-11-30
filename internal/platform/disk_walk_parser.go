@@ -68,7 +68,10 @@ func diskWalkParseRecord(b []byte) (diskWalkItem, error) {
 			return item, ErrMacWalkMalformed
 		}
 		typ = le.Uint32(v)
-		if typ < 1 || typ > 7 {
+		// BSD vtypes run 0..10 (VNON through VCPLX); pseudo-fs nodes like
+		// sockets and /dev/fd entries are valid non-regular entries, never
+		// size-bearing, so they must not invalidate the whole batch.
+		if typ > 10 {
 			return item, ErrMacWalkMalformed
 		}
 	}

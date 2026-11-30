@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
@@ -49,7 +50,7 @@ func TestUninstallReportSurfacesPendingRowThenFillsIt(t *testing.T) {
 		return core.ResidualScanResult{AppName: "CotEditor", Items: []core.ResidualItem{item}}, nil
 	}
 	r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
-	r.reportUninstalled(platform.TrashedApp{ID: "com.coteditor.coteditor", Name: "CotEditor", Path: "/.Trash/CotEditor.app"})
+	r.reportUninstalled(platform.TrashedApp{ID: "com.coteditor.coteditor", Name: "CotEditor", Path: "/.Trash/CotEditor.app"}, true)
 	dispatchNext(t, q)
 	if len(r.trashLeftovers) != 1 || !r.trashLeftovers[0].pending || r.trashLeftovers[0].id != "com.coteditor.coteditor" {
 		t.Fatalf("pending row missing: %+v", r.trashLeftovers)
@@ -67,11 +68,31 @@ func TestUninstallReportDropsPendingRowWithoutLeftovers(t *testing.T) {
 		return core.ResidualScanResult{}, nil
 	}
 	r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
-	r.reportUninstalled(platform.TrashedApp{ID: "com.example.gone", Name: "Gone", Path: "/.Trash/Gone.app"})
+	r.reportUninstalled(platform.TrashedApp{ID: "com.example.gone", Name: "Gone", Path: "/.Trash/Gone.app"}, true)
 	dispatchNext(t, q)
 	dispatchNext(t, q)
 	if len(r.trashLeftovers) != 0 {
 		t.Fatalf("empty report kept a row: %+v", r.trashLeftovers)
+	}
+}
+
+// 被拖进废纸篓的 bundle 仍带着内嵌 helper 的 bundle ID；只有把这些 ID 喂给
+// 残留扫描，HealthMonitor 这类后台服务的数据目录才算确定归属、进入默认
+// 选择。丢了 InstallLocation 的扫描只能按厂商前缀把它们标成「需确认」，
+// 全部不预选，清理按钮灰掉。
+func TestUninstallReportFeedsTrashedBundleLocationToScan(t *testing.T) {
+	r, q := testRoot(t)
+	var scanned core.InstalledApp
+	r.scanAppResiduals = func(_ context.Context, a core.InstalledApp) (core.ResidualScanResult, error) {
+		scanned = a
+		return core.ResidualScanResult{}, nil
+	}
+	r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
+	r.reportUninstalled(platform.TrashedApp{ID: "com.macpaw.cleanmymac5", Name: "CleanMyMac", Path: "/.Trash/CleanMyMac.app"}, true)
+	dispatchNext(t, q)
+	dispatchNext(t, q)
+	if scanned.InstallLocation == nil || *scanned.InstallLocation != "/.Trash/CleanMyMac.app" {
+		t.Fatalf("scan lost the trashed bundle location: %+v", scanned)
 	}
 }
 
@@ -93,5 +114,26 @@ func TestReinstalledAppLeavesOtherReviewOpen(t *testing.T) {
 	}
 	if !r.apps.ResidualsOpen {
 		t.Fatal("unrelated review was closed")
+	}
+}
+
+func TestUninstallReportPreservesTrashObservation(t *testing.T) {
+	for _, inTrash := range []bool{false, true} {
+		t.Run(fmt.Sprint(inTrash), func(t *testing.T) {
+			r, q := testRoot(t)
+			item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: "p"}, core.ResidualCacheDir)
+			r.scanAppResiduals = func(context.Context, core.InstalledApp) (core.ResidualScanResult, error) {
+				return core.ResidualScanResult{Items: []core.ResidualItem{item}}, nil
+			}
+			r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
+			r.reportUninstalled(platform.TrashedApp{ID: "com.example.App", Name: "Example"}, inTrash)
+			for range 2 {
+				dispatchNext(t, q)
+				infos := r.trayLeftoverInfos()
+				if len(infos) != 1 || infos[0].Orphan || infos[0].InTrash != inTrash {
+					t.Fatalf("trash observation lost between pending and resolved rows: %+v", infos)
+				}
+			}
+		})
 	}
 }

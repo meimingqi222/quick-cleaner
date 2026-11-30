@@ -20,6 +20,17 @@ func MacAppUninstaller(bundlePath, bundleID string) *string {
 		}
 		return nil
 	}
+	if spec := ReviewedBinaryUninstaller(bundleID); spec != nil {
+		id, _ := platform.ReadBundleMetadata(filepath.Join(bundlePath, "Contents", "Info.plist"))
+		if id == nil || *id != spec.BundleID {
+			return nil
+		}
+		path := filepath.Join(bundlePath, filepath.FromSlash(spec.Binary))
+		if confined, err := ConfinedRuleFile(bundlePath, path); err == nil && confined {
+			return &path
+		}
+		return nil
+	}
 	snapshot, err := CurrentRules()
 	if err != nil {
 		return nil

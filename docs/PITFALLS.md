@@ -481,7 +481,13 @@ Paths: `internal/app/residuals.go`
 扫描和清理前都要补查系统登记的真实包身份；旧登记路径不存在不是确定证据。
 轮转日志不能因带多个点就被当成 Bundle ID。归属置信度与默认选择分开，
 精确应用身份可以确定，但容器、应用组和用户数据仍需手动确认；共享 SDK 名称不能
-被断言为已卸载应用。回归与逐条证据见同一 Note。
+被断言为已卸载应用。规则声明的共享 SDK 父目录（review_dirs）在孤儿扫描里只按
+子项归因，父目录本身绝不是目标。没有应用归属契约的共享缓存
+（orphan_excluded_dirs，如 SDImageCache、wasilibs）整棵排除，不能因为内部命名空间
+碰巧像 Bundle ID 就收进去。归属置信度、手动选择、系统授权和卸载来源必须独立：
+孤儿候选不能标成「已入废纸篓」，普通缓存不能因待确认就显示「需系统授权」。
+共享目录约束同时覆盖孤儿和按应用扫描，必须在父子去重前执行。权限不足的普通
+安全路径可提权，但身份、占用和活库保护不能绕过。回归与逐条证据见同一 Note。
 
 ---
 
@@ -936,7 +942,7 @@ Paths: `internal/core/tray_status.go`, `internal/platform/volume_group.go`, `int
 - **症状**：浮窗读数一直不变、首批数据迟到；Recovery 与 Macintosh HD 显示同一份容量；打开主界面与扫描入口行为重叠。
 - **根因**：一次性全量状态采样串行等待目录统计；根快照设备只剥一层后缀；窗口构建和引导关闭隐式启动扫描。
 - **防护与测试**：轻量持久采样器、独立账户读取、窗口存活检查、显式扫描入口、设备身份归组；定时与关闭、引导关闭、无进程表、APFS 快照的测试和红绿证据见 Note。
-- **禁止回退**：不能每拍重建差值采样器；不能在托盘读数中恢复全系统进程/端口或主目录遍历；不能仅在贴回结果时检查实体；不能按容量相等去重；不能把打开窗口重新接成自动扫描。
+- **禁止回退**：不能每拍重建差值采样器；不能在托盘读数中恢复全系统进程/端口或主目录遍历；不能仅在贴回结果时检查实体；不能按容量相等去重；不能把打开窗口重新接成自动扫描；FDA 引导和权限检查未完成时不能开始扫描或卸载监视，关闭引导/不再提醒不等于授权；真正授权后补扫不得因忙碌丢失，权限提示不能修改扫描任务代次。
 
 ---
 
@@ -1248,8 +1254,8 @@ Paths: `internal/platform/apps_inventory_macos.go`, `internal/platform/apps_bund
 
 - **症状**：卸载应用后点「彻底清除所选」，面板原样不动，只剩一行「残留清理授权无法验证」；三个置信度「确定」的项目上方同时压着两条橙色横幅。
 - **根因**：①`BundleIsStillInstalled` 把 LaunchServices 登记也当成「仍安装」的肯定证据，而从 DMG 拖进应用程序后安装盘常常一直挂着，`/Volumes/Example/Example.app` 被登记成安装，于是刚删掉主程序的应用永远清不掉残留（Rust 参照只用 `mdfind` + 索引哨兵，不吃挂载卷副本）。②`ResidualNotice` 是每个面板都有的固定说明，却用橙色警示样式画在标题下方，看起来像待处理事项。
-- **防护**：判据收敛成「这个路径能不能装应用」——`macInstalledLocation` 排除 `~/Library/Caches` 下的 bundle 副本，卷身份比较目标与 `/`、`/System/Volumes/Data` 的设备号，系统数据卷以外的副本不计入；`mdfind` 与 LaunchServices 两条分支都要过同一套过滤。卷身份或用例测不出时保持原判断（fail closed）。常驻说明降为列表下方的灰字脚注，橙色只留给真实警示（`Notice`、占用、系统扩展）。回归见 Note。
-- **禁止回退**：不能用 `/Volumes/` 前缀排除代替卷身份判断（会漏外接盘/网络卷、误伤非标准卷的安装）；不能只在一处入口做排除（`mdfind`、`macRegisteredLive`、`macWorkspacePaths` 各走各的，漏一处就复发——缓存备份曾从登记分支漏回来）；不能在卷身份 `known=false` 时当作「不在本机」（那是放行删除的方向）；不能为此删掉 LaunchServices 登记这道证据；不能把常驻说明搬回标题下方的警示位。
+- **防护**：判据收敛成「这个路径能不能装应用」——`macInstalledLocation` 排除 `~/Library/Caches` 下的 bundle 副本，镜像探针只排除 hdiutil 确认的磁盘镜像挂载，外置 SSD、其他 APFS 卷和网络卷上的真实应用仍算安装；Spotlight、标准根、LaunchServices 与归属补查必须共用同一过滤。镜像信息测不出时保留安装保护（fail closed）。常驻说明降为列表下方的灰字脚注，橙色只留给真实警示（`Notice`、占用、系统扩展）。回归见 Note。
+- **禁止回退**：不能用 `/Volumes/` 前缀或设备号不同代替镜像证明（会误伤正常外置卷安装）；不能只在一处入口做排除（`mdfind`、`macRegisteredLive`、`macWorkspacePaths` 各走各的，漏一处就复发——缓存备份曾从登记分支漏回来）；不能在卷身份 `known=false` 时当作「不在本机」（那是放行删除的方向）；不能为此删掉 LaunchServices 登记这道证据；不能把常驻说明搬回标题下方的警示位。
 
 ---
 
@@ -2033,3 +2039,15 @@ Paths: `internal/core/disk_tree.go`, `internal/app/disk.go`
 - **防护**：不确定性只能由删除时探测证据（`PruneProof`）或树内精确关联（extraParents）建立；探测用 `FileHasMultipleLinks` 只覆盖独立文件目标，目录内容的有界误差静默接受。
 - **禁止回退**：不能恢复「卷上有硬链接则剪枝不可信」的fallback（它对所有真实删除恒触发，纯噪音）；不能把目录目标也纳入预探测（成本与误差不成比例）；不能把 Unknown 证据静默化而不评估垃圾清理流的大规模删除场景。
 - **测试**：`TestDiskIndexPruneProofGovernsV7Uncertainty`，红绿证据见 Note。
+
+---
+
+## P149 服务退出证据只能放宽它自己的数据库保护
+
+Note: `2026-11-02-btm-agent-bootout-relaxes-database-guard.md`
+Paths: `internal/core/apps_residual_clean_darwin.go`, `internal/core/apps_residual_clean_macos.go`, `internal/core/apps_residual_scan_macos.go`, `internal/core/database_guard.go`
+
+- **症状**：按应用扫描中只停止 A 的后台服务，却连带放宽厂商前缀匹配到的 B 的新鲜数据库保护。
+- **根因**：按应用残留没有逐项 owner，批次中任意 bootout 被误当成所有写入者都已退出。
+- **防护**：必须是 Certain + 独立确认的精确 OwnerBundleID + 同名服务成功卸载；Possible、无 owner、仅父/子标签和失败的 bootout 均不能放宽。实时占用未知仍拒绝。
+- **禁止回退**：不能恢复批次共享放宽；不能把厂商猜测设成 Certain 或默认勾选来修复可用性；不能把 stopped updater 当成其他 helper 或主应用已停止的证明。

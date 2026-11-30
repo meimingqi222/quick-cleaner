@@ -230,6 +230,7 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 			notify()
 			return r, err
 		}
+		jammed := false
 	dispatch:
 		for len(queue) > 0 && len(active) < workers {
 			task := queue[0]
@@ -238,16 +239,40 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 				addCoverage(task, MacWalkHung, nil)
 				continue
 			}
+			if jammed {
+				queue = queue[1:]
+				addCoverage(task, MacWalkCapacity, nil)
+				continue
+			}
 			select {
 			case state.slots <- struct{}{}:
 			default:
 				if len(active) > 0 {
 					break dispatch
 				}
-				queue = queue[1:]
-				addCoverage(task, MacWalkCapacity, nil)
-				continue
+				// With no local active task, sibling scans may hold every
+				// enumeration slot. Wait for one (bounded by hard); dropping
+				// the directory outright would undercount a healthy subtree.
+				// Only a hung enumeration — one that never returns its slot —
+				// can starve us past the timeout into a coverage gap. The jam
+				// flag makes a real hang cost one timeout, not one per queued
+				// directory; any successful acquire clears it since slots are
+				// demonstrably cycling again.
+				timer := time.NewTimer(hard)
+				select {
+				case state.slots <- struct{}{}:
+					timer.Stop()
+				case <-ctx.Done():
+					timer.Stop()
+					break dispatch
+				case <-timer.C:
+					jammed = true
+					queue = queue[1:]
+					addCoverage(task, MacWalkCapacity, nil)
+					continue
+				}
 			}
+			jammed = false
 			queue = queue[1:]
 			sequence++
 			id := sequence

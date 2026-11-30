@@ -34,6 +34,25 @@ disabled services = {
 	if !slices.Equal(labels, []string{"com.example.app.idle", "COM.EXAMPLE.APP.started", "com.example.app.updater"}) {
 		t.Fatalf("registered occupancy=%q", labels)
 	}
+	services := parseLaunchdServices(`
+services = {
+  0 0 com.example.app.idle
+  - 1 COM.EXAMPLE.APP.started
+  header com.example.app.fake
+}
+disabled services = {
+  "com.example.app.disabled" => disabled
+  "com.example.app.updater" => enabled
+}
+`)
+	if !slices.Equal(services, []string{"com.example.app.idle", "COM.EXAMPLE.APP.started"}) {
+		t.Fatalf("loaded services=%q", services)
+	}
+	// Persistence-only labels are not loaded jobs: bootout on them always
+	// fails, so they must never count as bootable evidence.
+	if slices.Contains(services, "com.example.app.updater") || slices.Contains(services, "com.example.app.disabled") {
+		t.Fatalf("persistence entries leaked into services: %q", services)
+	}
 	for _, test := range []struct {
 		line, name string
 		match      bool

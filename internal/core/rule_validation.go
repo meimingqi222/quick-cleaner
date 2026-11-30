@@ -219,7 +219,7 @@ func validateRuleDeclarations(r *RuleDefinition) error {
 			}
 		}
 	}
-	if len(r.AppDataAliases) > 128 || len(r.ScriptUninstallers) > 128 || len(r.UninstallDataWarnings) > 128 {
+	if len(r.AppDataAliases) > 128 || len(r.ScriptUninstallers) > 128 || len(r.BinaryUninstallers) > 128 || len(r.UninstallDataWarnings) > 128 {
 		return bad("registration resource limit")
 	}
 	for _, a := range r.AppDataAliases {
@@ -256,6 +256,17 @@ func validateRuleDeclarations(r *RuleDefinition) error {
 					return bad("script bundle")
 				}
 				seen[p] = true
+			}
+		}
+	}
+	for _, a := range r.BinaryUninstallers {
+		if r.ID != "residual-macos" || r.Platform != "macos" || !registrationToken(a.BundleID) || ids[a.BundleID] || !RuleRelative(a.Binary) || strings.Contains(a.Binary, `\`) || !strings.HasPrefix(a.Binary, "Contents/") || len(a.TeamID) != 10 || strings.Trim(a.TeamID, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" || len(a.Arguments) > 16 || member(a.BundleID, r.Lists["manual_uninstall_bundle_ids"]) {
+			return bad("binary uninstaller")
+		}
+		ids[a.BundleID] = true
+		for _, s := range a.Arguments {
+			if len(s) > 256 || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+				return bad("binary uninstaller argument")
 			}
 		}
 	}

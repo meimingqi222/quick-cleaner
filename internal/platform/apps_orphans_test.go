@@ -80,3 +80,29 @@ func TestMacOrphanRegistrationEvidenceUsesActualCanonicalBundle(t *testing.T) {
 		t.Fatal("cancelled round accepted")
 	}
 }
+
+func TestMacOwnerSupplementExcludesCachedCopies(t *testing.T) {
+	home := t.TempDir()
+	id := "com.example.Removed"
+	cached := filepath.Join(home, "Library", "Caches", id+".BundleMigration", "backups", "Old.backup.app")
+	plist := filepath.Join(cached, "Contents", "Info.plist")
+	if err := os.MkdirAll(filepath.Dir(plist), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plist, []byte(id), 0600); err != nil {
+		t.Fatal(err)
+	}
+	installed := map[string]struct{}{}
+	_, known := macSupplementOwners(context.Background(), []string{id}, installed, filepath.Join(home, ".Trash"), func(query string) ([]string, bool) {
+		if query == id {
+			return []string{cached}, true
+		}
+		return nil, true
+	}, func(string) *string { return &id })
+	if !known {
+		t.Fatal("fixture identity unavailable")
+	}
+	if _, live := installed["com.example.removed"]; live {
+		t.Fatal("previously excluded cache backup was re-added as a live installed owner")
+	}
+}

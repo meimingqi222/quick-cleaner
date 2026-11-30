@@ -194,7 +194,7 @@ func macBundleAllocated(ctx context.Context, path string) uint64 {
 	return size
 }
 
-func macRootIDs(ctx context.Context, roots []macAppRoot) (map[string]struct{}, bool) {
+func macRootIDs(ctx context.Context, roots []macAppRoot, home string, diskImage macDiskImageProbe, run macBundleRunner) (map[string]struct{}, bool) {
 	ids := make(map[string]struct{})
 	for _, root := range roots {
 		if ctx.Err() != nil {
@@ -209,10 +209,10 @@ func macRootIDs(ctx context.Context, roots []macAppRoot) (map[string]struct{}, b
 		}
 		for _, entry := range entries {
 			path := filepath.Join(root.path, entry.Name())
-			if !macRealBundle(path) {
+			if !macInstalledLocation(path, home, diskImage) {
 				continue
 			}
-			id := macPlistString(ctx, filepath.Join(path, "Contents", "Info.plist"), "CFBundleIdentifier", macInventoryCommand)
+			id := macPlistString(ctx, filepath.Join(path, "Contents", "Info.plist"), "CFBundleIdentifier", run)
 			if id == nil || !macKnownID(*id) {
 				return nil, false
 			}
@@ -222,32 +222,35 @@ func macRootIDs(ctx context.Context, roots []macAppRoot) (map[string]struct{}, b
 	return ids, ctx.Err() == nil
 }
 
-func macRegistrationIDs(ctx context.Context) (map[string]struct{}, bool) {
+// MacRegistrationDump parses the LaunchServices registry once. A full dump
+// costs several seconds; orphan scans and installed-ID lookups must share it.
+func MacRegistrationDump(ctx context.Context) (map[string][]string, bool) {
 	out, ok := macInventoryCommand(ctx, 15*time.Second, "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-dump")
 	if !ok || !out.OK || strings.TrimSpace(string(out.Stderr)) != "" {
 		return nil, false
 	}
-	records, ok := macRegistrationRecords(string(out.Stdout))
-	if !ok {
-		return nil, false
-	}
+	return macRegistrationRecords(string(out.Stdout))
+}
+
+// MacSpotlightBundleIDs returns known=false for any incomplete identity round.
+// It covers Spotlight metadata plus the direct app roots — everything except
+// the LaunchServices dump, which callers gather once per round.
+func MacSpotlightBundleIDs(ctx context.Context) (map[string]struct{}, bool) {
 	home, ok := UserHome()
 	if !ok {
 		return nil, false
 	}
-	return macRegisteredLive(ctx, records, filepath.Join(home, ".Trash"), func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", macInventoryCommand) })
+	return macSpotlightBundleIDsWith(ctx, home, macAppRoots(home), macInventoryCommand, macDiskImageProbeFor(ctx))
 }
 
-// InstalledBundleIDs returns known=false for any incomplete identity round.
-// A partial set must never authorize orphan cleanup.
-func InstalledBundleIDs(ctx context.Context) (map[string]struct{}, bool) {
-	out, ok := macInventoryCommand(ctx, 8*time.Second, "/usr/bin/mdfind", "-0", macApplicationQuery)
+func macSpotlightBundleIDsWith(ctx context.Context, home string, roots []macAppRoot, run macBundleRunner, diskImage macDiskImageProbe) (map[string]struct{}, bool) {
+	out, ok := run(ctx, 8*time.Second, "/usr/bin/mdfind", "-0", macApplicationQuery)
 	if !ok || !out.OK || strings.TrimSpace(string(out.Stderr)) != "" || !utf8.Valid(out.Stdout) {
 		return nil, false
 	}
 	var paths []string
 	for path := range strings.SplitSeq(string(out.Stdout), "\x00") {
-		if path != "" && macRealBundle(path) {
+		if path != "" && macInstalledLocation(path, home, diskImage) {
 			paths = append(paths, path)
 		}
 	}
@@ -257,11 +260,11 @@ func InstalledBundleIDs(ctx context.Context) (map[string]struct{}, bool) {
 	ids := make(map[string]struct{})
 	for start := 0; start < len(paths); start += macMDLSBatch {
 		chunk := paths[start:min(start+macMDLSBatch, len(paths))]
-		out, ok = macInventoryCommand(ctx, 8*time.Second, "/usr/bin/mdls", append([]string{"-raw", "-name", "kMDItemCFBundleIdentifier"}, chunk...)...)
+		out, ok = run(ctx, 8*time.Second, "/usr/bin/mdls", append([]string{"-raw", "-name", "kMDItemCFBundleIdentifier"}, chunk...)...)
 		if !ok || !out.OK {
 			return nil, false
 		}
-		batch, known := macIDsFromMetadata(chunk, out.Stdout, func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", macInventoryCommand) })
+		batch, known := macIDsFromMetadata(chunk, out.Stdout, func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", run) })
 		if !known {
 			return nil, false
 		}
@@ -269,19 +272,11 @@ func InstalledBundleIDs(ctx context.Context) (map[string]struct{}, bool) {
 			ids[id] = struct{}{}
 		}
 	}
-	home, _ := UserHome()
-	direct, ok := macRootIDs(ctx, macAppRoots(home))
+	direct, ok := macRootIDs(ctx, roots, home, diskImage, run)
 	if !ok {
 		return nil, false
 	}
 	for id := range direct {
-		ids[id] = struct{}{}
-	}
-	registered, ok := macRegistrationIDs(ctx)
-	if !ok {
-		return nil, false
-	}
-	for id := range registered {
 		ids[id] = struct{}{}
 	}
 	return ids, ctx.Err() == nil
@@ -294,11 +289,12 @@ func BundleIsStillInstalled(ctx context.Context, id string) (installed bool, kno
 		return false, false
 	}
 	home, _ := UserHome()
+	diskImage := macDiskImageProbeFor(ctx)
 	roots := []macAppRoot{{"/Library/Input Methods", false}}
 	if home != "" {
 		roots = append(roots, macAppRoot{filepath.Join(home, "Library/Input Methods"), false})
 	}
-	ids, ok := macRootIDs(ctx, roots)
+	ids, ok := macRootIDs(ctx, roots, home, diskImage, macInventoryCommand)
 	if !ok {
 		return false, false
 	}
@@ -309,7 +305,7 @@ func BundleIsStillInstalled(ctx context.Context, id string) (installed bool, kno
 	if !ok || !out.OK || strings.TrimSpace(string(out.Stderr)) != "" {
 		return false, false
 	}
-	if macAnyInstallation(string(out.Stdout), home) {
+	if macAnyInstallation(string(out.Stdout), home, diskImage) {
 		return true, true
 	}
 	out, ok = macInventoryCommand(ctx, 2*time.Second, "/usr/bin/mdfind", "-count", macApplicationQuery)
@@ -324,9 +320,92 @@ func BundleIsStillInstalled(ctx context.Context, id string) (installed bool, kno
 	if !ok || home == "" {
 		return false, false
 	}
-	live, ok := macRegisteredLive(ctx, map[string][]string{strings.ToLower(id): paths}, filepath.Join(home, ".Trash"), func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", macInventoryCommand) })
+	live, ok := macRegisteredLive(ctx, map[string][]string{strings.ToLower(id): paths}, filepath.Join(home, ".Trash"), func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", macInventoryCommand) }, diskImage)
 	if !ok {
 		return false, false
 	}
 	return len(live) > 0, ctx.Err() == nil
+}
+
+// macRegisteredLive filters registration records to bundles that are actually
+// installed on this machine: a real Info.plist whose CFBundleIdentifier matches
+// the record, outside the Trash, installer images and migration-cache backups.
+// Bundle IDs come from a batched mdls pass over surviving paths —
+// the per-record plutil read it replaced dominated every orphan scan.
+func macRegisteredLive(ctx context.Context, records map[string][]string, trash string, read func(string) *string, probes ...macDiskImageProbe) (map[string]struct{}, bool) {
+	var diskImage macDiskImageProbe
+	if len(probes) > 0 && probes[0] != nil {
+		diskImage = probes[0]
+	} else {
+		diskImage = macDiskImageProbeFor(ctx)
+	}
+	ids := make(map[string]struct{})
+	home := macHomeFromTrash(trash)
+	if resolved, err := filepath.EvalSymlinks(trash); err == nil {
+		trash = resolved
+	}
+	type candidate struct {
+		id, path string
+	}
+	var candidates []candidate
+	for id, paths := range records {
+		for _, path := range paths {
+			if ctx.Err() != nil {
+				return nil, false
+			}
+			plist := filepath.Join(path, "Contents", "Info.plist")
+			info, err := os.Stat(plist)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil || !info.Mode().IsRegular() {
+				return nil, false
+			}
+			resolved, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				return nil, false
+			}
+			rel, err := filepath.Rel(trash, resolved)
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			if !macInstalledLocation(resolved, home, diskImage) {
+				continue
+			}
+			candidates = append(candidates, candidate{id, path})
+		}
+	}
+	for start := 0; start < len(candidates); start += macMDLSBatch {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		chunk := candidates[start:min(start+macMDLSBatch, len(candidates))]
+		chunkPaths := make([]string, 0, len(chunk))
+		for _, c := range chunk {
+			chunkPaths = append(chunkPaths, c.path)
+		}
+		out, ok := macInventoryCommand(ctx, 8*time.Second, "/usr/bin/mdls", append([]string{"-raw", "-name", "kMDItemCFBundleIdentifier"}, chunkPaths...)...)
+		if !ok || !out.OK {
+			return nil, false
+		}
+		values, ok := macMetadataValues(out.Stdout, len(chunkPaths))
+		if !ok {
+			return nil, false
+		}
+		for i, value := range values {
+			actual := value
+			if !macKnownID(actual) {
+				fallback := read(filepath.Join(chunkPaths[i], "Contents", "Info.plist"))
+				if fallback == nil {
+					return nil, false
+				}
+				actual = *fallback
+			}
+			if !strings.EqualFold(actual, chunk[i].id) {
+				return nil, false
+			}
+			ids[actual] = struct{}{}
+		}
+	}
+	return ids, ctx.Err() == nil
 }

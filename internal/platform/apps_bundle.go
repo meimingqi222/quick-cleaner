@@ -117,15 +117,20 @@ func macRealBundle(path string) bool {
 // Only locations that cannot hold an installation are excluded. Anything else,
 // including paths this function cannot reason about, stays counted as installed:
 // wrongly treating a live app as gone is the one failure that deletes user data.
-func macInstalledLocation(path, home string, probes ...macVolumeProbe) bool {
+func macInstalledLocation(path, home string, probes ...macDiskImageProbe) bool {
 	if !macRealBundle(path) {
 		return false
 	}
-	sameVolume := macOnDataVolume
-	if len(probes) > 0 && probes[0] != nil {
-		sameVolume = probes[0]
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
 	}
-	if same, known := sameVolume(path); known && !same {
+	var diskImage macDiskImageProbe
+	if len(probes) > 0 && probes[0] != nil {
+		diskImage = probes[0]
+	} else {
+		diskImage = macDiskImageProbeFor(context.Background())
+	}
+	if image, known := diskImage(path); known && image {
 		return false
 	}
 	if home == "" {
@@ -146,7 +151,10 @@ func macInstalledLocation(path, home string, probes ...macVolumeProbe) bool {
 // so this only drops the copies Spotlight also indexes (cached bundle backups).
 // Unreadable or unclassifiable paths still count: guessing "not installed" here
 // would authorize deleting a live app's configuration.
-func macAnyInstallation(stdout, home string, probes ...macVolumeProbe) bool {
+func macAnyInstallation(stdout, home string, probes ...macDiskImageProbe) bool {
+	if len(probes) == 0 || probes[0] == nil {
+		probes = []macDiskImageProbe{macDiskImageProbeFor(context.Background())}
+	}
 	for path := range strings.SplitSeq(strings.TrimSpace(stdout), "\n") {
 		if path = strings.TrimSpace(path); path != "" && macInstalledLocation(path, home, probes...) {
 			return true
@@ -296,70 +304,6 @@ func macRegistrationRecords(text string) (map[string][]string, bool) {
 		records[key] = append(records[key], path)
 	}
 	return records, len(records) > 0
-}
-
-// macSameVolume reports whether path is on this machine's data volume. The
-// second result is false when the probe cannot tell — callers must then keep the
-// path counted as live, because "could not check" must never grant removal.
-type macVolumeProbe func(path string) (same bool, known bool)
-
-func macRegisteredLive(ctx context.Context, records map[string][]string, trash string, read func(string) *string, probes ...macVolumeProbe) (map[string]struct{}, bool) {
-	sameVolume := macOnDataVolume
-	if len(probes) > 0 && probes[0] != nil {
-		sameVolume = probes[0]
-	}
-	ids := make(map[string]struct{})
-	if resolved, err := filepath.EvalSymlinks(trash); err == nil {
-		trash = resolved
-	}
-	// Trash 与 Library 都是用户 HOME 的直接子项，从它的父目录推出 HOME。
-	// 推导不出来就不做缓存排除——少一层过滤只会更保守。
-	caches := ""
-	if home := filepath.Dir(trash); filepath.Base(trash) == ".Trash" && home != "/" {
-		caches = filepath.Join(home, "Library", "Caches")
-	}
-	for id, paths := range records {
-		for _, path := range paths {
-			if ctx.Err() != nil {
-				return nil, false
-			}
-			plist := filepath.Join(path, "Contents", "Info.plist")
-			info, err := os.Stat(plist)
-			if os.IsNotExist(err) {
-				continue
-			}
-			if err != nil || !info.Mode().IsRegular() {
-				return nil, false
-			}
-			actual := read(plist)
-			if actual == nil || !strings.EqualFold(*actual, id) {
-				return nil, false
-			}
-			resolved, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				return nil, false
-			}
-			rel, err := filepath.Rel(trash, resolved)
-			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				continue
-			}
-			// 挂载卷（DMG、外接盘、网络卷）上的副本不是安装：LaunchServices
-			// 会登记安装盘里那份，把它当成「仍安装」会让刚删掉主程序的用户
-			// 永远清不掉残留。测不出卷身份时按安装计，绝不向放行删除的方向猜。
-			if same, known := sameVolume(resolved); known && !same {
-				continue
-			}
-			// 缓存里的 bundle 副本同理：应用做 bundle 迁移时会在
-			// `~/Library/Caches/<id>.BundleMigration/backups/` 留一份完整的
-			// `.backup.app`，它带着同一个 CFBundleIdentifier 并被 LaunchServices
-			// 登记。那份副本是卸载后本该清理的残留，不是「应用还在」。
-			if caches != "" && macWithin(caches, resolved) {
-				continue
-			}
-			ids[*actual] = struct{}{}
-		}
-	}
-	return ids, ctx.Err() == nil
 }
 
 type macBundleRunner func(context.Context, time.Duration, string, ...string) (ProcessResult, bool)

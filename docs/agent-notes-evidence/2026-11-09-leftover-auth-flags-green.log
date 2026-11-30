@@ -1,0 +1,8 @@
+=== RUN   TestTrayLeftoverInfosSeparatesReviewFromAuthorization
+=== RUN   TestTrayLeftoverInfosSeparatesReviewFromAuthorization/flags
+=== RUN   TestTrayLeftoverInfosSeparatesReviewFromAuthorization/elevated
+--- PASS: TestTrayLeftoverInfosSeparatesReviewFromAuthorization (0.00s)
+    --- PASS: TestTrayLeftoverInfosSeparatesReviewFromAuthorization/flags (0.00s)
+    --- PASS: TestTrayLeftoverInfosSeparatesReviewFromAuthorization/elevated (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.414s

@@ -1,0 +1,7 @@
+$ go test ./internal/ui -run ^TestLeftoverGroupsSeparateOwnershipFromAuthorization$ -count=1 -v
+=== RUN   TestLeftoverGroupsSeparateOwnershipFromAuthorization
+    leftover_alert_test.go:57: review=[]
+--- FAIL: TestLeftoverGroupsSeparateOwnershipFromAuthorization (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.430s
+FAIL

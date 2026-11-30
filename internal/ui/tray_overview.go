@@ -47,9 +47,14 @@ type TrayLeftoverItem struct {
 	Bytes                   uint64
 	Selected                bool
 	Manual                  bool
-	// Confirm marks possible-confidence evidence; it is selectable like in
-	// the review panel, just not picked by default.
+	// Confirm marks an item requiring explicit selection, independently of
+	// ownership confidence or authorization.
 	Confirm bool
+	// Review：归属仅靠名称推断（Possible）；Confirm 而非 Review 表示归属确定，
+	// 但条目可能含用户数据或容器。
+	Review bool
+	// Auth：清理时走提权路径。
+	Auth bool
 }
 
 // TrayLeftover is one manually uninstalled app whose leftovers wait for review.
@@ -62,6 +67,8 @@ type TrayLeftover struct {
 	Size     string
 	Scanning bool
 	Cleaning bool
+	Orphan   bool // Candidates from an orphan sweep, not an observed uninstall.
+	InTrash  bool // Observed by the Trash watcher, not inferred from absence.
 	Icon     *ui.Bitmap
 	Entries  []TrayLeftoverItem
 }

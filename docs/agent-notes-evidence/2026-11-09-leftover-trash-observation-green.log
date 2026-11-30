@@ -1,0 +1,11 @@
+$ go test ./internal/app -run ^TestUninstallReportPreservesTrashObservation$ -count=1 -v
+=== RUN   TestUninstallReportPreservesTrashObservation
+=== RUN   TestUninstallReportPreservesTrashObservation/false
+2026/11/09 13:33:07 com.example.App 发现 1 项残留
+=== RUN   TestUninstallReportPreservesTrashObservation/true
+2026/11/09 13:33:07 com.example.App 发现 1 项残留
+--- PASS: TestUninstallReportPreservesTrashObservation (0.00s)
+    --- PASS: TestUninstallReportPreservesTrashObservation/false (0.00s)
+    --- PASS: TestUninstallReportPreservesTrashObservation/true (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.390s

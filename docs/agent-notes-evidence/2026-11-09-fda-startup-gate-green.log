@@ -1,0 +1,11 @@
+$ go test ./internal/app -run ^(TestPermissionGuideBlocksWorkUntilSettled|TestDiskWatcherRequiresConfirmedFullDiskAccess|TestFDAGrantQueuesOneRescanAfterCurrentWork|TestPermissionPollingDoesNotInvalidateRunningWork)$ -count=1 -v
+=== RUN   TestPermissionGuideBlocksWorkUntilSettled
+--- PASS: TestPermissionGuideBlocksWorkUntilSettled (0.00s)
+=== RUN   TestDiskWatcherRequiresConfirmedFullDiskAccess
+--- PASS: TestDiskWatcherRequiresConfirmedFullDiskAccess (0.00s)
+=== RUN   TestFDAGrantQueuesOneRescanAfterCurrentWork
+--- PASS: TestFDAGrantQueuesOneRescanAfterCurrentWork (0.00s)
+=== RUN   TestPermissionPollingDoesNotInvalidateRunningWork
+--- PASS: TestPermissionPollingDoesNotInvalidateRunningWork (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.459s

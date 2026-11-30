@@ -1,0 +1,7 @@
+$ go test ./internal/app -run ^TestCancelDropsDeferredFDARescan$ -count=1 -v
+=== RUN   TestCancelDropsDeferredFDARescan
+    permission_flow_test.go:59: Cancel left an automatic rescan queued
+--- FAIL: TestCancelDropsDeferredFDARescan (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.445s
+FAIL

@@ -1,0 +1,11 @@
+$ go test ./internal/core -run ^TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards$ -count=1 -v
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/fresh-db
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/replaced
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/protected
+--- PASS: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards (0.01s)
+    --- PASS: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/fresh-db (0.00s)
+    --- PASS: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/replaced (0.01s)
+    --- PASS: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/protected (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.416s

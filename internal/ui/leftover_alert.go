@@ -38,9 +38,10 @@ type LeftoverAlertActions struct {
 
 type leftoverAlertCopy struct {
 	title, scanning, review, close, summary, inTrash           string
+	candidates, removed, candidateSummary                      string
 	selected, selectAll, selectSafe, clean, cleanAll, cleaning string
-	certain, confirm, manual, authTip                          string
-	safeBadge, authBadge, skip, empty                          string
+	certain, unverified, appData, manual                       string
+	safeBadge, pickBadge, authBadge, authTip, skip, empty      string
 }
 
 func leftoverAlertStrings(l Language) leftoverAlertCopy {
@@ -49,11 +50,12 @@ func leftoverAlertStrings(l Language) leftoverAlertCopy {
 			title: "Leftover Detection", scanning: "Scanning for leftovers…",
 			review: "Details", close: "Close Window",
 			summary: "%d leftover items · %s", inTrash: "In Trash",
+			candidates: "Needs review", removed: "Removed", candidateSummary: "%d leftover candidates · %s",
 			selected: "%d selected · %s", selectAll: "Select all", selectSafe: "Safe only",
 			clean: "Clean Selected (%s)", cleanAll: "Clean All %s", cleaning: "Cleaning…",
-			certain: "Configuration & Caches", confirm: "Privileged & Background Services", manual: "System Extension",
-			safeBadge: "Safe to clean", authBadge: "Auth required",
-			authTip: "Cleaning privileged items requires Touch ID or Admin password",
+			certain: "Configuration & Caches", unverified: "Ownership Unverified", appData: "App Data & Containers", manual: "System Extension",
+			safeBadge: "Safe to clean", pickBadge: "Select manually", authBadge: "Auth required",
+			authTip: "Items marked Auth required will prompt for Touch ID or your admin password",
 			skip:    "Skip", empty: "Nothing left to clean",
 		}
 	}
@@ -61,14 +63,43 @@ func leftoverAlertStrings(l Language) leftoverAlertCopy {
 		title: "卸载残留检测", scanning: "正在查找残留…",
 		review: "详情", close: "关闭窗口",
 		summary: "发现 %d 处关联残留 · 共计 %s", inTrash: "已入废纸篓",
+		candidates: "待核对", removed: "已移除", candidateSummary: "发现 %d 项待核对残留 · 共计 %s",
 		selected: "已选 %d 项 · %s", selectAll: "全选", selectSafe: "仅选常规",
 		clean: "清理已选项 (%s)", cleanAll: "一键彻底清理 %s", cleaning: "清理中…",
-		certain: "常规配置与缓存", confirm: "特权与自启后台服务", manual: "系统扩展组件",
-		safeBadge: "推荐清理", authBadge: "需系统授权",
-		authTip: "清理特权服务项将在执行时触发一次 Touch ID / 密码确认",
+		certain: "常规配置与缓存", unverified: "待核对归属", appData: "应用数据与容器", manual: "系统扩展组件",
+		safeBadge: "推荐清理", pickBadge: "手动勾选", authBadge: "需系统授权",
+		authTip: "清理标记“需系统授权”的项目时会触发一次 Touch ID / 密码确认",
 		skip:    "稍后 / 跳过", empty: "没有可清理的项目",
 	}
 }
+
+// leftoverGroups 划分可勾选行：certain 为常规项；review 为归属仅靠名称推断的
+// Possible 项；data 为归属确定、但可能含用户数据或容器的项。Manual 行不入组。
+func leftoverGroups(entries []TrayLeftoverItem) (certain, review, data []int) {
+	for j, it := range entries {
+		if it.Manual {
+			continue
+		}
+		switch {
+		case !it.Confirm:
+			certain = append(certain, j)
+		case it.Review:
+			review = append(review, j)
+		default:
+			data = append(data, j)
+		}
+	}
+	return certain, review, data
+}
+
+// leftoverGroupKind 区分三个分组，用于生成稳定的 key 和徽标配色。
+type leftoverGroupKind uint8
+
+const (
+	leftoverGroupCertain leftoverGroupKind = iota
+	leftoverGroupReview
+	leftoverGroupData
+)
 
 func (s LeftoverAlert) Render(c *ui.Context, a LeftoverAlertActions) {
 	t := leftoverAlertStrings(s.Language)
@@ -104,24 +135,19 @@ func (s LeftoverAlert) Render(c *ui.Context, a LeftoverAlertActions) {
 // and a guaranteed unoccluded footer.
 func (s LeftoverAlert) renderApp(c *ui.Context, a LeftoverAlertActions, t leftoverAlertCopy, i int, l TrayLeftover) {
 	entry := l
-	var certain, confirm []int
+	certain, review, data := leftoverGroups(entry.Entries)
 	count := 0
 	var picked uint64
-	hasPrivilegedSelected := false
-	for j, it := range entry.Entries {
+	hasAuthSelected := false
+	for _, it := range entry.Entries {
 		if it.Manual {
 			continue
-		}
-		if it.Confirm {
-			confirm = append(confirm, j)
-		} else {
-			certain = append(certain, j)
 		}
 		if it.Selected {
 			count++
 			picked += it.Bytes
-			if it.Confirm {
-				hasPrivilegedSelected = true
+			if it.Auth {
+				hasAuthSelected = true
 			}
 		}
 	}
@@ -139,9 +165,18 @@ func (s LeftoverAlert) renderApp(c *ui.Context, a LeftoverAlertActions, t leftov
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, entry.Name).MinWidth(0).Shrink(1).FontSize(15).FixedLineHeight(19).Bold().SingleLine().Tooltip(entry.Name)
-					ui.Text(c, t.inTrash).FontSize(10).FixedLineHeight(14).Padding(1, 5).Radius(4).Background(surfaceLow).TextColor(muted)
+					status := t.removed
+					if entry.Orphan {
+						status = t.candidates
+					} else if entry.InTrash {
+						status = t.inTrash
+					}
+					ui.Text(c, status).FontSize(10).FixedLineHeight(14).Padding(1, 5).Radius(4).Background(surfaceLow).TextColor(muted)
 				})
 				sub := fmt.Sprintf(t.summary, entry.Items, entry.Size)
+				if entry.Orphan {
+					sub = fmt.Sprintf(t.candidateSummary, entry.Items, entry.Size)
+				}
 				if entry.Scanning {
 					sub = t.scanning
 				}
@@ -208,10 +243,13 @@ func (s LeftoverAlert) renderApp(c *ui.Context, a LeftoverAlertActions, t leftov
 
 		// Groups
 		if len(certain) > 0 {
-			s.renderGroup(c, a, t, i, entry, certain, t.certain, t.safeBadge, false)
+			s.renderGroup(c, a, t, i, entry, certain, t.certain, t.safeBadge, leftoverGroupCertain)
 		}
-		if len(confirm) > 0 {
-			s.renderGroup(c, a, t, i, entry, confirm, t.confirm, t.authBadge, true)
+		if len(review) > 0 {
+			s.renderGroup(c, a, t, i, entry, review, t.unverified, t.pickBadge, leftoverGroupReview)
+		}
+		if len(data) > 0 {
+			s.renderGroup(c, a, t, i, entry, data, t.appData, t.pickBadge, leftoverGroupData)
 		}
 
 		// Manual items (system extensions) show for awareness
@@ -226,8 +264,8 @@ func (s LeftoverAlert) renderApp(c *ui.Context, a LeftoverAlertActions, t leftov
 			})
 		}
 
-		// Privilege authorization tip
-		if hasPrivilegedSelected {
+		// Authorization tip
+		if hasAuthSelected {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Padding(6, 8).Radius(6).Background(cautionContainer.Alpha(.4)).Border(1, caution.Alpha(.2)).Children(func() {
 				ui.Icon(c, alertLockSVG).Size(12, 12).TextColor(caution)
 				ui.Text(c, t.authTip).FontSize(11).FixedLineHeight(14).TextColor(caution).Grow(1)
@@ -247,7 +285,7 @@ func (s LeftoverAlert) renderApp(c *ui.Context, a LeftoverAlertActions, t leftov
 			}
 
 			// Clean action
-			totalSelectable := len(certain) + len(confirm)
+			totalSelectable := len(certain) + len(review) + len(data)
 			label := fmt.Sprintf(t.clean, core.FmtSize(picked))
 			if count == totalSelectable && count > 0 {
 				label = fmt.Sprintf(t.cleanAll, core.FmtSize(picked))
@@ -265,7 +303,7 @@ func (s LeftoverAlert) renderApp(c *ui.Context, a LeftoverAlertActions, t leftov
 			interactive(btn, bg, primaryBright, primary.Alpha(.8), !entry.Cleaning && count > 0 && a.Clean != nil)
 			btn.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if hasPrivilegedSelected {
+					if hasAuthSelected {
 						ui.Icon(c, alertLockSVG).Size(13, 13).TextColor(fg)
 					} else {
 						ui.Icon(c, alertBroomSVG).Size(13, 13).TextColor(fg)
@@ -280,15 +318,15 @@ func (s LeftoverAlert) renderApp(c *ui.Context, a LeftoverAlertActions, t leftov
 	})
 }
 
-// renderGroup lists one confidence section with clear badges and human-readable names
-func (s LeftoverAlert) renderGroup(c *ui.Context, a LeftoverAlertActions, t leftoverAlertCopy, i int, entry TrayLeftover, indexes []int, heading, badge string, confirm bool) {
-	ui.Column(c.Key(fmt.Sprintf("leftover-group-%d-%v", i, confirm))).FillWidth().Gap(4).Children(func() {
+// renderGroup lists one section with clear badges and human-readable names
+func (s LeftoverAlert) renderGroup(c *ui.Context, a LeftoverAlertActions, t leftoverAlertCopy, i int, entry TrayLeftover, indexes []int, heading, badge string, group leftoverGroupKind) {
+	ui.Column(c.Key(fmt.Sprintf("leftover-group-%d-%d", i, group))).FillWidth().Gap(4).Children(func() {
 		// Group header row
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(2, 2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf("%s (%d)", heading, len(indexes))).FontSize(11).FixedLineHeight(14).Bold().TextColor(text.Alpha(.75))
 				badgeBg, badgeFg := successContainer.Alpha(.6), success
-				if confirm {
+				if group != leftoverGroupCertain {
 					badgeBg, badgeFg = cautionContainer.Alpha(.6), caution
 				}
 				ui.Text(c, badge).FontSize(10).FixedLineHeight(13).Padding(1, 5).Radius(4).Background(badgeBg).TextColor(badgeFg)
@@ -315,6 +353,9 @@ func (s LeftoverAlert) renderGroup(c *ui.Context, a LeftoverAlertActions, t left
 						ui.Text(c, item.Path).MinWidth(0).Shrink(1).FontSize(10).FixedLineHeight(13).TextColor(muted).SingleLine().Tooltip(item.Path)
 					}
 				})
+				if item.Auth {
+					ui.Text(c, t.authBadge).Shrink(0).FontSize(10).FixedLineHeight(13).Padding(1, 4).Radius(4).TextColor(caution).Background(cautionContainer)
+				}
 				ui.Text(c, item.Size).Shrink(0).FontSize(12).FixedLineHeight(15).TextColor(outline).SingleLine()
 			})
 		}

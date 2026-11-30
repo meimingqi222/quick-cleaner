@@ -163,6 +163,9 @@ func (r *Root) scanDisk() {
 				}
 			}
 			r.diskSelected.Clear()
+			// blocked subtrees are internal coverage metadata, never a
+			// user-facing warning: transient gaps self-heal via retryableGaps,
+			// system-protected dirs are expected and uncountable.
 			r.rebuildDisk()
 			r.search.Ready = true
 			r.syncSearchStale()

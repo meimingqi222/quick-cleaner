@@ -1,0 +1,7 @@
+$ go test ./internal/platform -run ^TestMacSpotlightInventoryUsesSharedLocationPolicy$ -count=1 -v
+=== RUN   TestMacSpotlightInventoryUsesSharedLocationPolicy
+    apps_inventory_darwin_test.go:136: excluded copy reached metadata: [-raw -name kMDItemCFBundleIdentifier /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacSpotlightInventoryUsesSharedLocationPolicy3787286740/001/Library/Caches/Backup.app /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacSpotlightInventoryUsesSharedLocationPolicy3787286740/001/.Trash/Gone.app /var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacSpotlightInventoryUsesSharedLocationPolicy3787286740/001/Mounted Installer/Installer.app]
+--- FAIL: TestMacSpotlightInventoryUsesSharedLocationPolicy (0.01s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.366s
+FAIL

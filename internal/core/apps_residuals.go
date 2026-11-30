@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -163,7 +164,21 @@ func (i ResidualItem) Owner() (string, bool) {
 	}
 	return *i.OwnerBundleID, true
 }
-func (i ResidualItem) Size() uint64         { return i.Kind.Size() }
+func (i ResidualItem) Size() uint64 { return i.Kind.Size() }
+
+// ResidualNeedsAuthorization 判断清理该条目是否走提权路径。必须与
+// cleanMacResidualsWith 分流到 native.elevated 的谓词保持一致：弹窗徽标与
+// 实际清理对「哪些项会弹授权」不能有分歧。
+func ResidualNeedsAuthorization(item ResidualItem) bool {
+	if item.Kind.Type != ResidualFile && item.Kind.Type != ResidualDirectory {
+		return false
+	}
+	return residualNeedsElevation(item.Kind.Path, platform.NeedsResidualElevation)
+}
+
+func residualNeedsElevation(path string, needsPrivilege func(string) bool) bool {
+	return IsElevatedResidualTarget(path) || !IsProtected(path) && needsPrivilege(path)
+}
 func (i ResidualItem) DisplayLabel() string { return i.DisplayLabelLang(Chinese) }
 func (i ResidualItem) DisplayLabelLang(l Language) string {
 	return "[" + i.Source.LabelLang(l) + "] " + i.Kind.DisplayLabel()

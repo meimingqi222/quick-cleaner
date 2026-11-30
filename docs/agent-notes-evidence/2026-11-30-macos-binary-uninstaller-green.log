@@ -1,0 +1,28 @@
+=== RUN   TestDockerBinaryUninstallerPolicyAndDataWarning
+--- PASS: TestDockerBinaryUninstallerPolicyAndDataWarning (0.03s)
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/success-trashes-remaining-bundle
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/signature-failure-refuses-execution-and-trash
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/official-failure-never-falls-back-to-trash
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/symlink-binary-rejected
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/zero-error-trash-still-requires-bundle-absence
+=== RUN   TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/system-volume-and-non-app-rejected
+--- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess (5.07s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/success-trashes-remaining-bundle (0.00s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/signature-failure-refuses-execution-and-trash (0.00s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/official-failure-never-falls-back-to-trash (0.00s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/symlink-binary-rejected (0.00s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/zero-error-trash-still-requires-bundle-absence (5.05s)
+    --- PASS: TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess/system-volume-and-non-app-rejected (0.00s)
+=== RUN   TestReviewedBinaryUninstallerPreflightMatchesRealApplicationsBundle
+--- PASS: TestReviewedBinaryUninstallerPreflightMatchesRealApplicationsBundle (1.89s)
+=== RUN   TestRuleValidationRejectsBadBinaryUninstaller
+=== RUN   TestRuleValidationRejectsBadBinaryUninstaller/bad-team
+=== RUN   TestRuleValidationRejectsBadBinaryUninstaller/outside-contents
+=== RUN   TestRuleValidationRejectsBadBinaryUninstaller/overlap-manual
+--- PASS: TestRuleValidationRejectsBadBinaryUninstaller (0.00s)
+    --- PASS: TestRuleValidationRejectsBadBinaryUninstaller/bad-team (0.00s)
+    --- PASS: TestRuleValidationRejectsBadBinaryUninstaller/outside-contents (0.00s)
+    --- PASS: TestRuleValidationRejectsBadBinaryUninstaller/overlap-manual (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	9.507s

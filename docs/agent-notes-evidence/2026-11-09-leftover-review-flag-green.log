@@ -1,0 +1,7 @@
+$ go test ./internal/app -run ^TestTrayLeftoverInfosSeparatesReviewFromAuthorization$/flags$ -count=1 -v
+=== RUN   TestTrayLeftoverInfosSeparatesReviewFromAuthorization
+=== RUN   TestTrayLeftoverInfosSeparatesReviewFromAuthorization/flags
+--- PASS: TestTrayLeftoverInfosSeparatesReviewFromAuthorization (0.00s)
+    --- PASS: TestTrayLeftoverInfosSeparatesReviewFromAuthorization/flags (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/app	0.371s

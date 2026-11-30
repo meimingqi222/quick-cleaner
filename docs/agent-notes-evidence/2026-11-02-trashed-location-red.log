@@ -1,0 +1,7 @@
+=== RUN   TestUninstallReportFeedsTrashedBundleLocationToScan
+2026/11/02 13:30:29 com.macpaw.cleanmymac5 已卸载但未发现残留
+    trash_watch_darwin_test.go:94: scan lost the trashed bundle location: {Discovery:<nil> ID:com.macpaw.cleanmymac5 Name:CleanMyMac Version: Publisher: LastUsedDate:<nil> InstallDate:<nil> LastUsedRaw:0 InstallDateRaw:0 InstallLocation:<nil> DisplayIcon:<nil> UninstallString:<nil> QuietUninstallString:<nil> EstimatedSize:0 RegistryRoot:0 RegistrySubpath:com.macpaw.cleanmymac5 IsSystemComponent:false UninstallerMissing:false}
+--- FAIL: TestUninstallReportFeedsTrashedBundleLocationToScan (0.86s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	1.334s
+FAIL

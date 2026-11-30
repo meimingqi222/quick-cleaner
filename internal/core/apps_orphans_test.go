@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -95,5 +96,107 @@ func TestOrphanClassificationRequiresExactRemovedOwnerAndFreshWholeBatchGate(t *
 	classifyOrphanEvidence(&result, map[string]struct{}{"com.mitchellh.ghostty": {}}, map[string]struct{}{"com.mitchellh.ghostty": {}})
 	if len(result.Items) != 1 || result.Items[0].OwnerBundleID == nil || *result.Items[0].OwnerBundleID != "com.hackemist.sdimagecache" {
 		t.Fatal("live vendor did not suppress siblings despite trashed copy", result.Items)
+	}
+}
+
+// review_dirs 声明的共享 SDK 父目录不归任何应用：孤儿扫描只按子项的 Bundle ID
+// 归因，父目录本身绝不能成为残留目标（P31）。
+func TestOrphanScanAttributesSharedSDKParentsByChildOnly(t *testing.T) {
+	home := t.TempDir()
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, relative := range []string{
+		"Caches/com.plausiblelabs.crashreporter.data/com.gone.App/live.plcrash",
+		"Caches/com.plausiblelabs.crashreporter.data/com.alive.Vendor/x",
+		"Caches/com.hackemist.SDImageCache/default/0a1b2c3d",
+		"Caches/com.hackemist.SDImageCache/com.gone.Namespace/image",
+		"Caches/com.github.wasilibs/wazero-v1.12.0-arm64-darwin/hash",
+		"Caches/com.github.wasilibs/com.gone.Namespace/hash",
+		"Caches/com.crashlytics.data/com.gone.Other/x",
+		"Application Support/com.bugsnag.Bugsnag/com.gone.App/x",
+		"Caches/com.gone.Plain/x",
+	} {
+		sourceFixtureFile(t, filepath.Join(home, "Library", filepath.FromSlash(relative)), "fixture")
+	}
+	installed := lowerBundleIDs(map[string]struct{}{"com.alive.Vendor": {}})
+	result, err := scanOrphanResidualsIn(context.Background(), home, installed, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := filepath.Join(home, "Library")
+	rel := func(path string) string {
+		t.Helper()
+		out, err := filepath.Rel(library, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(out)
+	}
+	byPath := map[string]ResidualItem{}
+	var paths []string
+	for _, item := range result.Items {
+		byPath[rel(item.Kind.Path)] = item
+		paths = append(paths, rel(item.Kind.Path))
+		if item.Confidence != Possible || !item.RequiresConfirmation || item.Rule == nil {
+			t.Fatalf("missing orphan evidence: %+v", item)
+		}
+		if _, ok := item.Owner(); !ok {
+			t.Fatalf("missing exact owner: %+v", item)
+		}
+	}
+	slices.Sort(paths)
+	want := []string{
+		"Application Support/com.bugsnag.Bugsnag/com.gone.App",
+		"Caches/com.crashlytics.data/com.gone.Other",
+		"Caches/com.gone.Plain",
+		"Caches/com.plausiblelabs.crashreporter.data/com.gone.App",
+	}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("paths=%q want=%q", paths, want)
+	}
+	for path, source := range map[string]ResidualSource{
+		"Application Support/com.bugsnag.Bugsnag/com.gone.App":     ResidualAppSupportDir,
+		"Caches/com.crashlytics.data/com.gone.Other":               ResidualCacheDir,
+		"Caches/com.gone.Plain":                                    ResidualCacheDir,
+		"Caches/com.plausiblelabs.crashreporter.data/com.gone.App": ResidualCacheDir,
+	} {
+		item, ok := byPath[path]
+		if !ok {
+			t.Fatalf("missing item %s", path)
+		}
+		if item.Source != source {
+			t.Fatalf("%s source=%s want=%s", path, item.Source, source)
+		}
+	}
+	for path, owner := range map[string]string{
+		"Application Support/com.bugsnag.Bugsnag/com.gone.App":     "com.gone.app",
+		"Caches/com.crashlytics.data/com.gone.Other":               "com.gone.other",
+		"Caches/com.gone.Plain":                                    "com.gone.plain",
+		"Caches/com.plausiblelabs.crashreporter.data/com.gone.App": "com.gone.app",
+	} {
+		item, ok := byPath[path]
+		if !ok {
+			t.Fatalf("missing item %s", path)
+		}
+		id, _ := item.Owner()
+		if id != owner {
+			t.Fatalf("%s owner=%q want=%q", path, id, owner)
+		}
+	}
+	definition := snapshot.Definition("residual-macos")
+	for _, row := range definition.Locations["review_dirs"] {
+		for _, item := range result.Items {
+			if strings.EqualFold(rel(item.Kind.Path), filepath.ToSlash(row.Path)) {
+				t.Fatalf("shared parent %s became an orphan target", row.Path)
+			}
+		}
+	}
+	for _, item := range result.Items {
+		p := strings.ToLower(rel(item.Kind.Path))
+		if p == "caches/com.hackemist.sdimagecache" || strings.HasPrefix(p, "caches/com.hackemist.sdimagecache/") {
+			t.Fatalf("SDImageCache entry leaked into orphans: %s", p)
+		}
 	}
 }

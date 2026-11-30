@@ -266,7 +266,7 @@ func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
 			r.installed = []core.InstalledApp{tc.app, other}
 			r.rebuildApps()
 			r.residualAuthority = func(context.Context, core.InstalledApp, []core.ResidualItem) bool { return true }
-			r.cleanResiduals = func(_ context.Context, items []core.ResidualItem, _ *core.CleanProgress) core.CleanReport {
+			r.cleanResiduals = func(_ context.Context, items []core.ResidualItem, _ *core.CleanProgress, _ ...string) core.CleanReport {
 				keep := map[string]bool{}
 				for _, p := range tc.survive {
 					keep[p] = true

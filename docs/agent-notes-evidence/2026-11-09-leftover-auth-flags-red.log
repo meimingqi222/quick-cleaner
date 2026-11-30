@@ -1,0 +1,11 @@
+# github.com/meimingqi222/quick-cleaner/internal/app [github.com/meimingqi222/quick-cleaner/internal/app.test]
+internal/app/tray_leftover_info_test.go:34:39: entries[0].Review undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Review)
+internal/app/tray_leftover_info_test.go:34:60: entries[0].Auth undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Auth)
+internal/app/tray_leftover_info_test.go:37:41: entries[1].Review undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Review)
+internal/app/tray_leftover_info_test.go:37:62: entries[1].Auth undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Auth)
+internal/app/tray_leftover_info_test.go:40:40: entries[2].Review undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Review)
+internal/app/tray_leftover_info_test.go:40:61: entries[2].Auth undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Auth)
+internal/app/tray_leftover_info_test.go:43:39: entries[3].Auth undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Auth)
+internal/app/tray_leftover_info_test.go:77:27: infos[0].Entries[0].Auth undefined (type "github.com/meimingqi222/quick-cleaner/internal/ui".TrayLeftoverItem has no field or method Auth)
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app [build failed]
+FAIL

@@ -1,0 +1,28 @@
+$ go test ./internal/ui -run ^TestLeftoverAlertReportsObservedStatusAndAuthorization$ -count=1 -v
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/orphan
+    leftover_alert_test.go:103: trash status has no matching observation: [Example 已入废纸篓 发现 1 处关联残留 · 共计 2.6 MB 详情 已选 1 项 · 0 B 全选 | 仅选常规 待核对归属 (1) 手动勾选 cache  稍后 / 跳过 一键彻底清理 0 B]
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/removed
+    leftover_alert_test.go:103: trash status has no matching observation: [Example 已入废纸篓 发现 1 处关联残留 · 共计 2.6 MB 详情 已选 1 项 · 0 B 全选 | 仅选常规 待核对归属 (1) 手动勾选 cache  稍后 / 跳过 一键彻底清理 0 B]
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/trashed
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/0/authorization
+    leftover_alert_test.go:103: trash status has no matching observation: [Example 已入废纸篓 发现 1 处关联残留 · 共计 2.6 MB 详情 已选 1 项 · 0 B 全选 | 仅选常规 待核对归属 (1) 手动勾选 cache 需系统授权  清理标记“需系统授权”的项目时会触发一次 Touch ID / 密码确认 稍后 / 跳过 一键彻底清理 0 B]
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/orphan
+    leftover_alert_test.go:103: trash status has no matching observation: [Example In Trash 1 leftover items · 2.6 MB Details 1 selected · 0 B Select all | Safe only Ownership Unverified (1) Select manually cache  Skip Clean All 0 B]
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/removed
+    leftover_alert_test.go:103: trash status has no matching observation: [Example In Trash 1 leftover items · 2.6 MB Details 1 selected · 0 B Select all | Safe only Ownership Unverified (1) Select manually cache  Skip Clean All 0 B]
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/trashed
+=== RUN   TestLeftoverAlertReportsObservedStatusAndAuthorization/1/authorization
+    leftover_alert_test.go:103: trash status has no matching observation: [Example In Trash 1 leftover items · 2.6 MB Details 1 selected · 0 B Select all | Safe only Ownership Unverified (1) Select manually cache Auth required  Items marked Auth required will prompt for Touch ID or your admin password Skip Clean All 0 B]
+--- FAIL: TestLeftoverAlertReportsObservedStatusAndAuthorization (0.09s)
+    --- FAIL: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/orphan (0.07s)
+    --- FAIL: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/removed (0.00s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/trashed (0.00s)
+    --- FAIL: TestLeftoverAlertReportsObservedStatusAndAuthorization/0/authorization (0.01s)
+    --- FAIL: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/orphan (0.01s)
+    --- FAIL: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/removed (0.00s)
+    --- PASS: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/trashed (0.00s)
+    --- FAIL: TestLeftoverAlertReportsObservedStatusAndAuthorization/1/authorization (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.541s
+FAIL

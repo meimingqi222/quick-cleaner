@@ -43,7 +43,7 @@ func TestDatabaseGuardEvidence(t *testing.T) {
 	write(wal)
 	calls := 0
 	clear := func(string) (bool, bool) { calls++; return false, true }
-	if !liveDatabaseWithProbe(db, clear) || calls != 0 {
+	if !liveDatabaseWithProbe(db, clear, true) || calls != 0 {
 		t.Fatal("fresh family must not probe")
 	}
 	old := time.Now().Add(-2 * time.Hour)
@@ -52,18 +52,18 @@ func TestDatabaseGuardEvidence(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if liveDatabaseWithProbe(db, clear) || liveDatabaseWithProbe(dir, clear) {
+	if liveDatabaseWithProbe(db, clear, true) || liveDatabaseWithProbe(dir, clear, true) {
 		t.Fatal("stale clear family")
 	}
 	for _, probe := range []func(string) (bool, bool){func(string) (bool, bool) { return false, false }, func(string) (bool, bool) { return true, true }} {
-		if !liveDatabaseWithProbe(db, probe) {
+		if !liveDatabaseWithProbe(db, probe, true) {
 			t.Fatal("unknown or held must protect")
 		}
 	}
 	if e := os.Chtimes(wal, time.Now(), time.Now()); e != nil {
 		t.Fatal(e)
 	}
-	if !liveDatabaseWithProbe(db, clear) {
+	if !liveDatabaseWithProbe(db, clear, true) {
 		t.Fatal("fresh sibling protects stale main")
 	}
 	if !IsLiveDatabase(filepath.Join(dir, "missing")) || !HoldsLiveDatabase(filepath.Join(dir, "missing")) {

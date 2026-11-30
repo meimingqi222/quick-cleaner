@@ -431,3 +431,86 @@ func TestMacDiskIndexLargeEventIDGapReplaysDeliveredHistory(t *testing.T) {
 		}
 	}
 }
+
+// A still-readable blocked directory earns one subtree rescan and its data
+// comes back silently; EACCES gaps never enter the rescan set, and a gap whose
+// directory was deleted since the scan heals via its nearest living ancestor
+// instead of staying blocked forever.
+func TestMacDiskIndexRetriesReadableGapOnceAndSkipsUnreadable(t *testing.T) {
+	ctx := context.Background()
+	root := diskCacheVolumeDir(t)
+	gap := filepath.Join(root, "gap")
+	macIndexWrite(t, filepath.Join(gap, "data.bin"), 4096)
+	denied := filepath.Join(root, "denied")
+	macIndexWrite(t, denied, 4096)
+	unreadable := os.Getuid() != 0
+	if unreadable {
+		if err := os.Chmod(denied, 0); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(denied, 0o755)
+	}
+	living := filepath.Join(root, "living")
+	macIndexWrite(t, filepath.Join(living, "keep.bin"), 4096)
+	ghost := filepath.Join(living, "gone", "nested")
+	volume := VolumeFromMountPoint(root)
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed the cache exactly like a session loading a snapshot written before
+	// the gaps existed: retryableGaps reads them off the loaded coverage.
+	seed := NewSizeTree(volume, []TreeIndexEntry{{Used: true, IsDir: true, Name: "/"}})
+	seed.SetBlockedSubtrees([]string{gap, denied, ghost})
+	if _, err := cache.Save(volume, seed, 10); err != nil {
+		t.Fatal(err)
+	}
+	source := &macIndexFixture{current: 10}
+	owner := NewDiskIndexWithCache(ctx, cache, source)
+	defer func() { owner.Close(); flushMacIndex(t, owner) }()
+	loaded, err := owner.Load(ctx, volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Load itself replays against the seeded cache: the retry set is resolved
+	// there, so readable and ghost-backed gaps are already gone; only the
+	// unreadable one survives.
+	gaps := loaded.Tree.BlockedSubtrees()
+	if slices.Contains(gaps, gap) || slices.Contains(gaps, ghost) {
+		t.Fatalf("reachable gaps must heal on retry: %v", gaps)
+	}
+	if unreadable && !slices.Contains(gaps, denied) {
+		t.Fatalf("unreadable gap must stay marked: %v", gaps)
+	}
+	source.forbidFull, source.current = true, 11
+	source.changes = &IndexChanges{Watermark: IndexWatermark{Position: 11}}
+	if _, err := owner.Advance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	flushMacIndex(t, owner)
+	updated := owner.Peek(volume)
+	// A retried path is consumed: reblocking it must not rescan again.
+	updated.Tree.SetBlockedSubtrees([]string{gap})
+	source.started = make(chan struct{}, 8)
+	if _, err := owner.Advance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-source.started:
+		t.Fatal("gap retried more than once")
+	default:
+	}
+	if retry := owner.retryableGaps(ctx, owner.volumeEntry(volume), updated.Tree); len(retry) != 0 {
+		t.Fatalf("already-retried path re-entered rescan set: %v", retry)
+	}
+	// A vanished gap under a living ancestor retries that ancestor (as the
+	// seeded `ghost` case proved at Load). A gap whose only living ancestor
+	// is the volume root gets no retry: nothing cheaper than a full rebuild
+	// can clear it, and a blocked path under an un-selectable parent is
+	// harmless — the parent itself isn't covered either way.
+	dead := filepath.Join(root, "dead", "nested")
+	updated.Tree.SetBlockedSubtrees([]string{dead})
+	if retry := owner.retryableGaps(ctx, owner.volumeEntry(volume), updated.Tree); len(retry) != 0 {
+		t.Fatalf("root-level ghost must not force a full rescan: %v", retry)
+	}
+}

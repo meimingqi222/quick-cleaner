@@ -1,0 +1,13 @@
+$ go test ./internal/core -run ^TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards$ -count=1 -v
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/fresh-db
+    apps_residual_clean_test.go:312: unsafe elevated target authorized: true {PlanExecutions:[] OK:0 Skipped:0 SkippedItems:[] Failed:[{Path:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuardsfre4037144530/001/target ID:}] Manual:[] RemainingLive:[] FailInfo:[]}
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/replaced
+=== RUN   TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/protected
+--- FAIL: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards (0.00s)
+    --- FAIL: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/fresh-db (0.00s)
+    --- PASS: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/replaced (0.00s)
+    --- PASS: TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards/protected (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.417s
+FAIL

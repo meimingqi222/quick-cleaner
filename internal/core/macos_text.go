@@ -58,6 +58,19 @@ func parseLaunchdRegistered(output, needle string) []string {
 		return nil
 	}
 	var labels []string
+	for _, label := range parseLaunchdLabels(output) {
+		if strings.Contains(asciiLower(label), needle) && !slices.Contains(labels, label) {
+			labels = append(labels, label)
+		}
+	}
+	return labels
+}
+
+// parseLaunchdLabels lists every registered and persisted label in a
+// `launchctl print gui/<uid>` dump — services entries plus the
+// disabled/enabled persistence map — without identity filtering.
+func parseLaunchdLabels(output string) []string {
+	var labels []string
 	section := ""
 	for line := range strings.SplitSeq(output, "\n") {
 		trimmed := strings.TrimLeft(line, " \t\r")
@@ -86,8 +99,39 @@ func parseLaunchdRegistered(output, needle string) []string {
 				}
 			}
 		}
-		if strings.Contains(asciiLower(label), needle) && !slices.Contains(labels, label) {
+		if label != "" && !slices.Contains(labels, label) {
 			labels = append(labels, label)
+		}
+	}
+	return labels
+}
+
+// parseLaunchdServices lists only the labels launchd currently has loaded in
+// the `services` section — the entries bootout can actually unload. The
+// `disabled services` map is persistence metadata: enabled entries survive a
+// bootout and bootout on them always fails, so they must not decide whether
+// the database guard may relax.
+func parseLaunchdServices(output string) []string {
+	var labels []string
+	inServices := false
+	for line := range strings.SplitSeq(output, "\n") {
+		trimmed := strings.TrimLeft(line, " \t\r")
+		switch trimmed {
+		case "services = {":
+			inServices = true
+			continue
+		case "}":
+			inServices = false
+			continue
+		}
+		if !inServices {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 3 && (fields[0] == "-" || macDecimal(fields[0])) {
+			if label := fields[len(fields)-1]; label != "" && !slices.Contains(labels, label) {
+				labels = append(labels, label)
+			}
 		}
 	}
 	return labels
