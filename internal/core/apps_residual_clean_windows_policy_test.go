@@ -268,3 +268,18 @@ func TestWindowsResidualCleanRuleGenerationAndShutdownOrdering(t *testing.T) {
 		t.Fatalf("shutdown order or reports: %v %+v", events, report)
 	}
 }
+
+// Rule-carrying items must not trigger a bundle deep clone per plan. The clone
+// costs thousands of allocations per item; without the guard a 1261-item
+// registry cleanup spends seconds in JSON round trips before any native work.
+func TestWindowsResidualCleanPlanReusesItemRuleWithoutClone(t *testing.T) {
+	rule := EngineRuleRef()
+	item := CertainResidual(ResidualKind{Type: ResidualRegistryValue, Path: `Software\X`, Name: "v", Root: AppHKCU}, ResidualInstallerFolderEntry)
+	item.Rule = &rule
+	allocs := testing.AllocsPerRun(50, func() {
+		windowsResidualCleanPlan(item)
+	})
+	if allocs > 100 {
+		t.Fatalf("plan construction deep-cloned the rule bundle: %.0f allocations, want <= 100", allocs)
+	}
+}
