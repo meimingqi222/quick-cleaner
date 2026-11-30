@@ -133,3 +133,43 @@ func TestWindowsResidualFamilyDirectoryFollowsGenerationEvidence(t *testing.T) {
 		t.Fatal("generation-free single-instance directory no longer claimed")
 	}
 }
+
+// When suite family products are still registered with Windows Installer, the
+// install tree is NOT safe residue: deleting it would orphan live products and
+// manufacture the broken installations the suite recovery exists to remove.
+// The tree must drop to Possible so it is never default-selected.
+func TestSuiteInstallTreeDemotedWhileFamilyProductsRegistered(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "Microsoft Visual Studio 11.0")
+	if err := os.MkdirAll(install, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(install, "devenv.exe"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suite := SuiteInstallation{ID: "microsoft-visual-studio-2012"}
+	app := InstalledApp{ID: "suite:microsoft-visual-studio-2012", Name: "Microsoft Visual Studio 2012", Publisher: "Microsoft Corporation", InstallLocation: &install, Suite: &suite}
+	reader := newWindowsResidualFixture()
+	roots := windowsResidualRoots{system: filepath.Join(root, "Windows")}
+
+	claim := func(items []ResidualItem) Confidence {
+		for _, item := range items {
+			if item.Source == ResidualInstallDir && Norm(item.Kind.Path) == Norm(install) {
+				return item.Confidence
+			}
+		}
+		return Possible
+	}
+	c := newWindowsResidualContext(app, snapshot)
+	if got := claim(scanWindowsResidualFiles(context.Background(), app, c, reader, roots)); got != Certain {
+		t.Fatalf("no family products registered: tree confidence=%v, want Certain", got)
+	}
+	c.suiteFamilyInstalled = true
+	if got := claim(scanWindowsResidualFiles(context.Background(), app, c, reader, roots)); got != Possible {
+		t.Fatalf("family products still registered: tree confidence=%v, want Possible (never default-selected)", got)
+	}
+}

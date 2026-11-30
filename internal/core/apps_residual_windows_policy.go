@@ -41,6 +41,10 @@ type windowsResidualContext struct {
 	nameWords  []string
 	exes       []string
 	snapshot   *RuleSnapshot
+	// suiteFamilyInstalled reports that products of the suite family are still
+	// registered with Windows Installer while residuals are being scanned: the
+	// install tree then holds live product files and is not safe residue.
+	suiteFamilyInstalled bool
 }
 
 // windowsResidualShortName drops a trailing version from a display name.
@@ -368,6 +372,9 @@ func scanWindowsAppResiduals(ctx context.Context, app InstalledApp, reader windo
 		}
 	}
 	c := newWindowsResidualContext(app, snapshot)
+	if app.Suite != nil {
+		c.suiteFamilyInstalled = suiteFamilyProductsRegistered(ctx, app.Suite.ID)
+	}
 	items := scanWindowsResidualFiles(ctx, app, c, reader, roots)
 	items = append(items, scanWindowsResidualRegistry(ctx, app, c, reader)...)
 	if app.Discovery != nil {

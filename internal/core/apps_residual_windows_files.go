@@ -31,7 +31,13 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 			}
 		}
 	} else if app.InstallLocation != nil {
-		push(*app.InstallLocation, ResidualInstallDir, Certain, false)
+		installConfidence := Certain
+		if c.suiteFamilyInstalled {
+			// Registered family products can still own files inside the tree;
+			// deleting it would orphan them into broken installations.
+			installConfidence = Possible
+		}
+		push(*app.InstallLocation, ResidualInstallDir, installConfidence, false)
 		for p := filepath.Dir(*app.InstallLocation); p != filepath.Dir(p); p = filepath.Dir(p) {
 			if ctx.Err() != nil || IsProtectedResidualPath(p) {
 				break

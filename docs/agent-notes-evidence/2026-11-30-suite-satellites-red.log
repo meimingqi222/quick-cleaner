@@ -1,0 +1,12 @@
+--- FAIL: TestVisualStudio2012SuiteGroupsGenerationAndCuratedSatellites (0.00s)
+    apps_suite_test.go:287: {SQLCTOOLS} role=0, want satellite — generation-mates must ride with the suite
+    apps_suite_test.go:287: {NUGET} role=0, want satellite — generation-mates must ride with the suite
+    apps_suite_test.go:287: {WCF} role=0, want satellite — generation-mates must ride with the suite
+    apps_suite_test.go:287: {WCFLP} role=0, want satellite — generation-mates must ride with the suite
+    apps_suite_test.go:287: {PREEMPT} role=0, want satellite — generation-mates must ride with the suite
+    apps_suite_test.go:287: {PREEMPTLP} role=0, want satellite — generation-mates must ride with the suite
+--- FAIL: TestSuiteRecoveryUninstallsSatellitesBeforeCore (0.00s)
+    apps_suite_test.go:323: calls=[{CORE}], satellites must uninstall before the suite core
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.050s
+FAIL

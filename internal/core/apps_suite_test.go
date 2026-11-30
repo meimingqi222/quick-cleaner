@@ -244,3 +244,82 @@ func TestSuiteRowGoneWhenNoProductsAndNoEvidence(t *testing.T) {
 		t.Fatalf("suites=%v, want none without products or evidence", suites)
 	}
 }
+
+// Satellites are healthy generation-mates whose evidence never satisfies the
+// core gate: SQL Compact tools carry "Visual Studio 2012" in the name but a
+// 4.x version, NuGet/WCF tools the same, and PreEmptive ships under its own
+// publisher. They are useless without the host IDE, so the suite must carry
+// them out FIRST through the same verified MSI path — leaving them behind
+// strands permanent garbage, while deleting their files as residuals would
+// manufacture the broken installations this feature exists to eliminate.
+func TestVisualStudio2012SuiteGroupsGenerationAndCuratedSatellites(t *testing.T) {
+	satellite := func(code, name, version, publisher string) platform.MSIProduct {
+		return platform.MSIProduct{
+			ProductCode: code, ProductName: name, Version: version, Publisher: publisher,
+			CachedPackagePresent: true, CachedPackageValid: true,
+		}
+	}
+	products := []platform.MSIProduct{
+		vsProduct("{MAIN}", "Microsoft Visual Studio Ultimate 2012", "11.0.50727", true),
+		satellite("{SQLCTOOLS}", `用于 SQL Server Compact 4.0 的 Microsoft Visual Studio 2012 工具 SP1 简体中文版`, "4.0.8876.1", "Microsoft Corporation"),
+		satellite("{NUGET}", "Microsoft NuGet - Visual Studio 2012", "2.0.30625.9003", "Microsoft Corporation"),
+		satellite("{WCF}", "WCF Data Services Tools for Microsoft Visual Studio 2012", "5.0.50710.0", "Microsoft Corporation"),
+		satellite("{WCFLP}", "WCF Data Services Tools for Visual Studio 11 CHS Language Pack", "5.0.50710.0", "Microsoft Corporation"),
+		satellite("{PREEMPT}", "PreEmptive Analytics Visual Studio Components", "1.0.2180.1", "PreEmptive Solutions"),
+		satellite("{PREEMPTLP}", "PreEmptive Analytics Client zh-Hans Language Pack", "1.0.2180.1", "PreEmptive Solutions"),
+		// Counter-evidence, all real products from the reference machine:
+		satellite("{EF2022}", "Entity Framework 6.5.0 Tools  for Visual Studio 2022", "6.5.0.0", "Microsoft Corporation"),
+		satellite("{VSTO2010}", "Microsoft Visual Studio 2010 Tools for Office Runtime (x64)", "10.0.31130", "Microsoft Corporation"),
+		satellite("{SQLCRUNTIME}", "Microsoft SQL Server Compact 4.0 SP1 x64 简体中文版", "4.0.8876.1", "Microsoft Corporation"),
+		satellite("{WMI2022}", "Microsoft Visual Studio Setup WMI Provider", "3.12.2140.44225", "Microsoft Corporation"),
+	}
+	suites := BuildSuiteInstallations(products, nil)
+	if len(suites) != 1 {
+		t.Fatalf("suites=%d, want 1", len(suites))
+	}
+	suite := suites[0]
+	roles := map[string]SuiteProductRole{}
+	for _, product := range suite.Products {
+		roles[product.Product.ProductCode] = product.Role
+	}
+	for _, code := range []string{"{SQLCTOOLS}", "{NUGET}", "{WCF}", "{WCFLP}", "{PREEMPT}", "{PREEMPTLP}"} {
+		if roles[code] != SuiteProductSatellite {
+			t.Errorf("%s role=%v, want satellite — generation-mates must ride with the suite", code, roles[code])
+		}
+	}
+	for _, code := range []string{"{EF2022}", "{VSTO2010}", "{SQLCRUNTIME}", "{WMI2022}"} {
+		if _, present := roles[code]; present {
+			t.Errorf("%s wrongly grouped: shared runtimes and other generations must stay out", code)
+		}
+	}
+	sequence := suite.RecoveryProducts()
+	if len(sequence) == 0 || sequence[len(sequence)-1].Product.ProductCode != "{MAIN}" {
+		codes := []string{}
+		for _, product := range sequence {
+			codes = append(codes, product.Product.ProductCode)
+		}
+		t.Fatalf("sequence=%v, satellites must run first and the suite core last", codes)
+	}
+	for _, product := range sequence[:len(sequence)-1] {
+		if product.Role != SuiteProductSatellite {
+			t.Fatalf("core product %s ordered before satellites", product.Product.ProductCode)
+		}
+	}
+}
+
+// A satellite that cannot be verified through the same MSI path still blocks
+// the sequence with a typed error: silent skipping would re-create the very
+// leftovers this design exists to prevent.
+func TestSuiteRecoveryUninstallsSatellitesBeforeCore(t *testing.T) {
+	runtime, fake := suiteRuntime(suiteProducts("{SAT}", "{CORE}"))
+	app := suiteTestApp("{CORE}")
+	app.Suite.Products = append([]SuiteProduct{
+		{Order: 0, Role: SuiteProductSatellite, Product: platform.MSIProduct{ProductCode: "{SAT}", ProductName: "PSAT", CachedPackagePresent: true, CachedPackageValid: true}},
+	}, app.Suite.Products...)
+	if err := runSuiteRecoveryUninstaller(app, runtime); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fake.calls, []string{"{SAT}", "{CORE}"}) {
+		t.Fatalf("calls=%v, satellites must uninstall before the suite core", fake.calls)
+	}
+}

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,11 @@ type SuiteProductRole uint8
 const (
 	SuiteProductCore SuiteProductRole = iota
 	SuiteProductShared
+	// SuiteProductSatellite marks healthy generation-mates (integration tooling
+	// that is useless without the host IDE). They uninstall first through the
+	// same verified MSI path; they never need recovery because they are not
+	// broken — they only need inclusion.
+	SuiteProductSatellite
 )
 
 type SuiteProduct struct {
@@ -44,11 +50,18 @@ type SuiteInstallation struct {
 	Missing                      []string
 }
 
+// RecoveryProducts is the full orchestrated sequence: satellites first
+// (plugins leave before their host), then the core in dependency order.
+// Satellites ride the same verified MSI path — they are healthy, but they
+// were Burn-chained into the suite installer, so they need the exact same
+// IGNOREDEPENDENCIES treatment.
 func (s SuiteInstallation) RecoveryProducts() []SuiteProduct {
 	out := make([]SuiteProduct, 0, len(s.Products))
-	for _, product := range s.Products {
-		if product.Role == SuiteProductCore {
-			out = append(out, product)
+	for _, role := range []SuiteProductRole{SuiteProductSatellite, SuiteProductCore} {
+		for _, product := range s.Products {
+			if product.Role == role {
+				out = append(out, product)
+			}
 		}
 	}
 	return out
@@ -64,15 +77,35 @@ func (s SuiteInstallation) CanRecover() bool {
 type SuiteProfile struct {
 	ID, Name, Publisher, VersionPrefix string
 	NameTokens                         []string
-	InstallDirs                        []string
-	IconRelative                       string
+	// GenerationTokens evidence suite membership through the product name
+	// itself ("visual studio 2012", "visual studio 11") when the version
+	// number belongs to the satellite's own lineage (SQL Compact tools carry
+	// 4.x, NuGet 2.x). Tokens must be generation-specific: "visual studio
+	// 2012" never matches the 2013/2022 generations as a substring.
+	GenerationTokens []string
+	// Satellites cover integration tooling published outside the suite
+	// publisher (PreEmptive ships under "PreEmptive Solutions"). Every rule
+	// is a reviewed judgement that the product is useless without the host;
+	// shared runtimes must never appear here.
+	Satellites   []SuiteSatelliteRule
+	InstallDirs  []string
+	IconRelative string
+}
+
+type SuiteSatelliteRule struct {
+	Publisher  string
+	NameTokens []string
 }
 
 func builtInSuiteProfiles() []SuiteProfile {
 	return []SuiteProfile{{
 		ID: "microsoft-visual-studio-2012", Name: "Microsoft Visual Studio 2012",
 		Publisher: "Microsoft Corporation", VersionPrefix: "11.",
-		NameTokens: []string{"visual studio", "team foundation server"},
+		NameTokens:       []string{"visual studio", "team foundation server"},
+		GenerationTokens: []string{"visual studio 2012", "visual studio 11"},
+		Satellites: []SuiteSatelliteRule{
+			{Publisher: "PreEmptive Solutions", NameTokens: []string{"preemptive analytics"}},
+		},
 		InstallDirs: []string{
 			`C:\Program Files (x86)\Microsoft Visual Studio 11.0`,
 			`C:\Program Files\Microsoft Visual Studio 11.0`,
@@ -90,6 +123,24 @@ func suiteProfileMatches(profile SuiteProfile, product platform.MSIProduct) bool
 	}
 	name := asciiLower(product.ProductName)
 	return slices.ContainsFunc(profile.NameTokens, func(token string) bool { return strings.Contains(name, token) })
+}
+
+func suiteSatelliteMatches(profile SuiteProfile, product platform.MSIProduct) bool {
+	name := asciiLower(product.ProductName)
+	if strings.EqualFold(strings.TrimSpace(product.Publisher), profile.Publisher) &&
+		slices.ContainsFunc(profile.GenerationTokens, func(token string) bool { return strings.Contains(name, token) }) {
+		return true
+	}
+	return slices.ContainsFunc(profile.Satellites, func(rule SuiteSatelliteRule) bool {
+		return strings.EqualFold(strings.TrimSpace(product.Publisher), rule.Publisher) &&
+			slices.ContainsFunc(rule.NameTokens, func(token string) bool { return strings.Contains(name, token) })
+	})
+}
+
+// suiteProfileClaims reports any membership — core or satellite — so ARP
+// rows for absorbed products never surface as standalone apps.
+func suiteProfileClaims(profile SuiteProfile, product platform.MSIProduct) bool {
+	return suiteProfileMatches(profile, product) || suiteSatelliteMatches(profile, product)
 }
 
 func suiteOrder(product platform.MSIProduct) int {
@@ -132,10 +183,21 @@ func buildSuiteInstallations(products []platform.MSIProduct, profiles []SuitePro
 	for _, profile := range profiles {
 		suite := SuiteInstallation{ID: profile.ID, Name: profile.Name, Publisher: profile.Publisher, State: SuiteRecoveryUnsupported}
 		for _, product := range products {
-			if !suiteProfileMatches(profile, product) {
+			role := SuiteProductShared
+			order := suiteOrder(product)
+			switch {
+			case suiteProfileMatches(profile, product):
+				role = SuiteProductCore
+			case suiteSatelliteMatches(profile, product):
+				role = SuiteProductSatellite
+				// Satellites are independent normal products: their internal
+				// order is irrelevant as long as every one of them leaves
+				// before the host core starts uninstalling.
+				order = 0
+			default:
 				continue
 			}
-			suite.Products = append(suite.Products, SuiteProduct{Product: product, Role: SuiteProductCore, Order: suiteOrder(product)})
+			suite.Products = append(suite.Products, SuiteProduct{Product: product, Role: role, Order: order})
 		}
 		if len(suite.Products) == 0 {
 			// Products uninstalled already does not mean the suite is gone: the
@@ -161,6 +223,11 @@ func buildSuiteInstallations(products []platform.MSIProduct, profiles []SuitePro
 			return strings.Compare(asciiLower(a.Product.ProductName), asciiLower(b.Product.ProductName))
 		})
 		for _, product := range suite.Products {
+			// Satellite versions belong to their own lineage (SQL Compact
+			// tools 4.x, NuGet 2.x); only the core speaks for the suite.
+			if product.Role != SuiteProductCore {
+				continue
+			}
 			if suite.Version == "" || product.Product.Version > suite.Version {
 				suite.Version = product.Product.Version
 			}
@@ -217,7 +284,7 @@ func appFromSuite(suite SuiteInstallation) InstalledApp {
 
 func SuiteApps(products []platform.MSIProduct) []InstalledApp {
 	for i, product := range products {
-		if slices.ContainsFunc(builtInSuiteProfiles(), func(profile SuiteProfile) bool { return suiteProfileMatches(profile, product) }) {
+		if slices.ContainsFunc(builtInSuiteProfiles(), func(profile SuiteProfile) bool { return suiteProfileClaims(profile, product) }) {
 			products[i] = platform.ValidateMSIProduct(product)
 		}
 	}
@@ -227,4 +294,19 @@ func SuiteApps(products []platform.MSIProduct) []InstalledApp {
 		apps = append(apps, appFromSuite(suite))
 	}
 	return apps
+}
+
+// suiteFamilyProductsRegistered reports whether any product the suite profile
+// claims — core or satellite — is still registered with Windows Installer.
+// Residual scanning uses it as the ownership gate for the install tree.
+func suiteFamilyProductsRegistered(ctx context.Context, suiteID string) bool {
+	for _, profile := range builtInSuiteProfiles() {
+		if profile.ID != suiteID {
+			continue
+		}
+		return slices.ContainsFunc(platform.ReadMSIProducts(ctx), func(product platform.MSIProduct) bool {
+			return suiteProfileClaims(profile, product)
+		})
+	}
+	return false
 }

@@ -1,0 +1,4 @@
+    apps_residual_windows_test.go:173: family products still registered: tree confidence=1, want Possible (never default-selected)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.044s
+FAIL
