@@ -323,3 +323,81 @@ func TestSuiteRecoveryUninstallsSatellitesBeforeCore(t *testing.T) {
 		t.Fatalf("calls=%v, satellites must uninstall before the suite core", fake.calls)
 	}
 }
+
+// Satellites are independent products: one dead satellite must not block the
+// healthy ones behind it, or nothing would ever progress. Deaths are recorded
+// as typed evidence (which is what later opens the strip path) and the sequence
+// continues; core failures still stop everything because of interdependency.
+func TestSuiteRecoverySatelliteFailureRecordsEvidenceAndContinues(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("QC_TEST_CONFIG_DIR", dir)
+	runtime, fake := suiteRuntime(suiteProducts("{SATDEAD}", "{SATOK}", "{CORE}"))
+	fake.failAt, fake.exit = "{SATDEAD}", 0x643
+	app := suiteTestApp("{CORE}")
+	app.Suite.Products = append([]SuiteProduct{
+		{Order: 0, Role: SuiteProductSatellite, Product: platform.MSIProduct{ProductCode: "{SATDEAD}", ProductName: "PSATDEAD", CachedPackagePresent: true, CachedPackageValid: true}},
+		{Order: 0, Role: SuiteProductSatellite, Product: platform.MSIProduct{ProductCode: "{SATOK}", ProductName: "PSATOK", CachedPackagePresent: true, CachedPackageValid: true}},
+	}, app.Suite.Products...)
+	err := runSuiteRecoveryUninstaller(app, runtime)
+	var step *SuiteStepError
+	if !errors.As(err, &step) {
+		t.Fatalf("err=%v, want the first satellite failure reported", err)
+	}
+	if !slices.Equal(fake.calls, []string{"{SATDEAD}", "{SATOK}", "{CORE}"}) {
+		t.Fatalf("calls=%v, healthy products behind a dead satellite must still run", fake.calls)
+	}
+	found := false
+	for _, entry := range readDeadMSIEvidence(dir) {
+		if entry.ProductCode == "{SATDEAD}" && entry.ExitCode == 0x643 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("satellite death was not recorded as typed evidence")
+	}
+}
+
+// A product with death evidence is beyond the official path: retrying the
+// sequence must not waste minutes failing on it again — it waits for the
+// strip path instead.
+func TestSuiteRecoverySkipsProductsWithDeathEvidence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("QC_TEST_CONFIG_DIR", dir)
+	recordDeadMSIProductForTest(dir, DeadMSIProductEvidence{
+		SuiteID: "suite", ProductCode: "{SATDEAD}", ProductName: "PSATDEAD",
+		Kind: "step", ExitCode: 0x643, Timestamp: time.Now().Format(time.RFC3339),
+	})
+	runtime, fake := suiteRuntime(suiteProducts("{SATDEAD}", "{CORE}"))
+	fake.failAt, fake.exit = "{SATDEAD}", 0x643
+	app := suiteTestApp("{CORE}")
+	app.Suite.ID = "suite"
+	app.Suite.Products = append([]SuiteProduct{
+		{Order: 0, Role: SuiteProductSatellite, Product: platform.MSIProduct{ProductCode: "{SATDEAD}", ProductName: "PSATDEAD", CachedPackagePresent: true, CachedPackageValid: true}},
+	}, app.Suite.Products...)
+	if err := runSuiteRecoveryUninstaller(app, runtime); err != nil {
+		t.Fatalf("err=%v, dead products must be skipped, not retried", err)
+	}
+	if !slices.Equal(fake.calls, []string{"{CORE}"}) {
+		t.Fatalf("calls=%v, evidence-dead product must not be attempted again", fake.calls)
+	}
+}
+
+// Core chain failures remain fatal: interdependent components must not
+// continue past a failure into an inconsistent half-state.
+func TestSuiteRecoveryCoreFailureStillStopsEverything(t *testing.T) {
+	t.Setenv("QC_TEST_CONFIG_DIR", t.TempDir())
+	runtime, fake := suiteRuntime(suiteProducts("{SAT}", "{COREA}", "{COREB}"))
+	fake.failAt, fake.exit = "{COREA}", 5
+	app := suiteTestApp("{COREA}", "{COREB}")
+	app.Suite.Products = append([]SuiteProduct{
+		{Order: 0, Role: SuiteProductSatellite, Product: platform.MSIProduct{ProductCode: "{SAT}", ProductName: "PSAT", CachedPackagePresent: true, CachedPackageValid: true}},
+	}, app.Suite.Products...)
+	err := runSuiteRecoveryUninstaller(app, runtime)
+	var step *SuiteStepError
+	if !errors.As(err, &step) {
+		t.Fatalf("err=%v, want SuiteStepError", err)
+	}
+	if slices.Contains(fake.calls, "{COREB}") {
+		t.Fatalf("core chain continued past failure: %v", fake.calls)
+	}
+}

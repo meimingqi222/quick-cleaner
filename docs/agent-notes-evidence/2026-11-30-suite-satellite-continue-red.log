@@ -1,0 +1,5 @@
+--- FAIL: TestSuiteRecoverySatelliteFailureRecordsEvidenceAndContinues (0.00s)
+    apps_suite_test.go:347: calls=[{SATDEAD}], healthy products behind a dead satellite must still run
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.036s
+FAIL
