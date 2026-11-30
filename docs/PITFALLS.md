@@ -1967,3 +1967,14 @@ Paths: `internal/platform/msi_windows.go`
 - **防护**：`ReadMSIProducts` 只在收到 `ERROR_NO_MORE_ITEMS` 时认为枚举完整；中途其他错误整轮重启枚举，最多 4 轮，实测稳定收敛到完整清单。输出缓冲大于文档的 39 字符（用 64）。
 - **禁止回退**：不能把重试改成「遇到第一个错误就采用部分清单」——部分清单会让套件聚合静默漏组件，比枚举失败更隐蔽；不能改用 `MsiEnumProductsExW` 指望它免疫（实测同样间歇失败）；不能把缓冲区缩回精确的 39。
 - **测试**：套件聚合与执行器行为由 Note 绑定的 focused 测试锁住；枚举重试本身的稳定性依赖真实损坏登记机器，无法在小数据 fixture 上复现。
+
+## P143 Burn 链式 MSI 直卸不带 IGNOREDEPENDENCIES=ALL 会得到退出码 0 的假卸载
+
+Note: `2026-11-30-msi-noop-uninstall-ignoredependencies.md`
+Paths: `internal/core/apps_suite_uninstall.go`
+
+- **症状**：恢复卸载 VS2012 组件，`msiexec /x` 退出码 0、事件日志写「删除成功或错误状态: 0」，两分钟后产品登记仍完整存在，什么都被没卸。
+- **根因**：VS2012 这类 WiX Burn 链式包内置 `CA_BlockDirectInstall`/`WixDependencyCheck` 防直卸自定义动作；脱离 bundle 直卸时动作序列在 `WixDependencyCheck` 处中止，根本不执行任何删除动作，但引擎照样返回 0 并写成功事件。
+- **防护**：套件恢复卸载的 msiexec 参数固定携带 `IGNOREDEPENDENCIES=ALL`；每步后的 Windows Installer 状态核验是核心正确性依赖，不是额外保险。
+- **禁止回退**：不能把该属性当作「激进选项」删掉或做成可关；不能改成「先试不带、失败再带」（每次白等 2 分钟核验超时且产生虚假事务）；不能因此把共享运行库纳入直卸范围——属性只作用于 profile 归组的核心套件产品。
+- **测试**：`TestSuiteRecoveryPassesIgnoreDependenciesToMsiexec`，自然红绿证据见 Note。

@@ -87,6 +87,7 @@ func TestSuiteInstallLocationCoversShortcutDiscoveredExecutable(t *testing.T) {
 type fakeMSIRuntime struct {
 	installed map[string]platform.MSIProduct
 	calls     []string
+	argv      [][]string
 	failAt    string
 	exit      uint32
 }
@@ -98,6 +99,7 @@ func suiteRuntime(installed map[string]platform.MSIProduct) (suiteUninstallRunti
 		executable: func(_ string, args []string) (uint32, error) {
 			code := args[1]
 			fake.calls = append(fake.calls, code)
+			fake.argv = append(fake.argv, slices.Clone(args))
 			if code == fake.failAt {
 				if fake.exit != 0 {
 					return fake.exit, nil
@@ -181,5 +183,24 @@ func TestSuiteRecoveryDoesNotTrustExitZero(t *testing.T) {
 	var incomplete *SuiteStepIncompleteError
 	if !errors.As(err, &incomplete) {
 		t.Fatalf("err=%v, want SuiteStepIncompleteError", err)
+	}
+}
+
+// Burn-chained MSIs exit 0 and log a successful removal while doing nothing
+// unless IGNOREDEPENDENCIES=ALL is passed (real-machine evidence in the note).
+func TestSuiteRecoveryPassesIgnoreDependenciesToMsiexec(t *testing.T) {
+	runtime, fake := suiteRuntime(suiteProducts("{A}"))
+	if err := runSuiteRecoveryUninstaller(suiteTestApp("{A}"), runtime); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.argv) != 1 {
+		t.Fatalf("argv=%v", fake.argv)
+	}
+	args := fake.argv[0]
+	if !slices.Contains(args, "IGNOREDEPENDENCIES=ALL") {
+		t.Fatalf("msiexec args %v lack IGNOREDEPENDENCIES=ALL: Burn-chained packages silently no-op without it", args)
+	}
+	if len(args) < 2 || args[0] != "/x" || args[1] != "{A}" {
+		t.Fatalf("msiexec args %v must start with /x and the exact product code", args)
 	}
 }

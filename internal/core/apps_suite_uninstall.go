@@ -65,7 +65,14 @@ func runSuiteRecoveryUninstaller(app InstalledApp, r suiteUninstallRuntime) erro
 		if !fact.CachedPackagePresent || !fact.CachedPackageValid {
 			return &SuiteCacheInvalidError{ProductName: step.Product.ProductName, ProductCode: code}
 		}
-		exit, err := r.executable(msiexec, []string{"/x", code, "/passive", "/norestart"})
+		// Burn-chained MSIs (the exact damage class this recovery targets) abort
+		// their uninstall sequence inside WixDependencyCheck when run outside the
+		// bundle, yet still exit 0 and log a fake removal success. Real-machine
+		// evidence 2026-11-30: VS2012 Devenv 资源 "uninstalled" twice with status
+		// 0 while registration stayed fully intact; IGNOREDEPENDENCIES=ALL made
+		// the same product actually unregister. Verification below is what caught
+		// the no-op — never trust the exit code alone.
+		exit, err := r.executable(msiexec, []string{"/x", code, "IGNOREDEPENDENCIES=ALL", "/passive", "/norestart"})
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,45 @@
+﻿=== 2026-11-30 real-machine red evidence: msiexec /x WITHOUT IGNOREDEPENDENCIES=ALL ===
+command: msiexec /x {F1054EDC-574C-44A4-9C95-15D3B85132DD} /passive /norestart /l*v (exit code 0)
+
+MSI (s) (BC:88) [09:39:06:782]: Command Line: REBOOTPROMPT=S REBOOT=ReallySuppress REMOVE=ALL CURRENTDIRECTORY=H:\Codes\quick-cleaner CLIENTUILEVEL=2 CLIENTPROCESSID=27136 
+MSI (s) (BC:88) [09:39:06:782]: Product registered: entering maintenance mode
+MSI (s) (BC:88) [09:39:18:513]: Disallowing uninstallation of component: {DB786F13-64A8-45D7-8C03-0E819DF9F7B3} since another client exists
+MSI (s) (BC:88) [09:39:18:513]: Disallowing uninstallation of component: {DB786F13-64A8-45D7-8C03-0E819DF9F7B3} since another client exists
+MSI (s) (BC:88) [09:39:18:513]: Disallowing uninstallation of component: {DB786F13-64A8-45D7-8C03-0E819DF9F7B3} since another client exists
+MSI (s) (BC:88) [09:39:18:513]: Disallowing uninstallation of component: {DB786F13-64A8-45D7-8C03-0E819DF9F7B3} since another client exists
+MSI (s) (BC:88) [09:39:18:513]: Disallowing uninstallation of component: {DB786F13-64A8-45D7-8C03-0E819DF9F7B3} since another client exists
+MSI (s) (BC:88) [09:39:18:513]: Disallowing uninstallation of component: {DB786F13-64A8-45D7-8C03-0E819DF9F7B3} since another client exists
+MSI (s) : CustomAction WixDependencyCheck returned actual error code 259
+
+action sequence executed (INSTALL..WixDependencyCheck, then stops - no removal actions):
+  INSTALL
+  FindRelatedProducts
+  AppSearch
+  LaunchConditions
+  ValidateProductID
+  CA_AdminToolsFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_AppDataFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_CommonAppDataFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_CommonFilesFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_DesktopFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_ProgramFilesFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_ProgramFilesFolder2_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_ProgramMenuFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_StartMenuFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_System16Folder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_System64Folder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_SystemFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_TempFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_VIntegration_Exec_VS7_x86_chs.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_WindowsFolder_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CA_WindowsVolume_x86.3643236F_FC70_11D3_A536_0090278A1BB8
+  CostInitialize
+  FileCost
+  CostFinalize
+  MigrateFeatureStates
+  InstallValidate
+  WixDependencyCheck
+
+AFTER exit 0 + event-log 'removal successful': registration HKLM:...Installer/UserData/S-1-5-18/Products/CDE4501FC4754A44C959513D8B1523DD still existed (Test-Path True), MsiGetProductInfoEx machine context still returned the product name.
+
+=== green: same command + IGNOREDEPENDENCIES=ALL -> registration Test-Path False ===
