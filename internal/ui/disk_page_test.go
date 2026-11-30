@@ -191,7 +191,7 @@ func TestDiskPageBreadcrumbsAndVolumes(t *testing.T) {
 }
 
 func TestDiskPageStatesAndSnapshots(t *testing.T) {
-	for _, mode := range []string{"tree", "files", "prompt", "loading", "error", "partial", "empty", "chinese", "deep"} {
+	for _, mode := range []string{"tree", "files", "prompt", "loading", "error", "empty", "chinese", "deep"} {
 		t.Run(mode, func(t *testing.T) {
 			s := diskPageFixture()
 			switch mode {
@@ -206,10 +206,6 @@ func TestDiskPageStatesAndSnapshots(t *testing.T) {
 				s.IndexStatus = "Reading native index"
 			case "error":
 				s.Error = "Access denied"
-			case "partial":
-				s.Partial = true
-				s.IndexStatus = "Some folders were inaccessible"
-				s.CanRequestDelete = false
 			case "empty":
 				s.Rows = nil
 				s.CurrentSize = 0
@@ -226,7 +222,7 @@ func TestDiskPageStatesAndSnapshots(t *testing.T) {
 			}
 			a := DiskPageActions{StartScan: func() {}, Up: func() {}, ClearSelection: func() {}, RequestDeleteSelected: func() {}, SwitchVolume: func(core.VolumeID) {}, SetTab: func(DiskTab) {}, Navigate: func(uint32) {}, SetCrumbsExpanded: func(bool) {}, ToggleSelected: func(DiskPageRow) {}, RequestDelete: func(DiskPageRow) {}, SetViewSelected: func(bool) {}, SetRecycleBin: func(bool) {}, CopyPath: func(string) {}}
 			tt := diskPageTester(&s, a)
-			want := map[string]string{"tree": "Directory Tree", "files": "Largest Files", "prompt": "Select a drive to analyze storage hierarchy", "loading": "Reading native index", "error": "Disk analysis failed: Access denied", "partial": "Partial index · Some folders were inaccessible", "empty": "Directory is empty", "chinese": "Disk Lens 磁盘透镜", "deep": core.FmtSize(s.UniqueSize) + " Scanned"}[mode]
+			want := map[string]string{"tree": "Directory Tree", "files": "Largest Files", "prompt": "Select a drive to analyze storage hierarchy", "loading": "Reading native index", "error": "Disk analysis failed: Access denied", "empty": "Directory is empty", "chinese": "Disk Lens 磁盘透镜", "deep": core.FmtSize(s.UniqueSize) + " Scanned"}[mode]
 			if !tt.HasText(want) {
 				t.Fatalf("missing %q: %v", want, tt.Texts())
 			}
@@ -335,7 +331,6 @@ func TestDiskPageStaleBannerLocalization(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		lang    Language
-		partial bool
 		stale   bool
 		want    string
 		absent  string
@@ -353,13 +348,6 @@ func TestDiskPageStaleBannerLocalization(t *testing.T) {
 			want:  "Index may be outdated · Rescan to update",
 		},
 		{
-			name:    "english-partial-and-stale",
-			lang:    English,
-			partial: true,
-			stale:   true,
-			want:    "Partial index · Index may be outdated · Rescan to update",
-		},
-		{
 			name:  "chinese-stale",
 			lang:  Chinese,
 			stale: true,
@@ -369,7 +357,6 @@ func TestDiskPageStaleBannerLocalization(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := diskPageFixture()
 			s.Language = tc.lang
-			s.Partial = tc.partial
 			s.Stale = tc.stale
 			tt := diskPageTester(&s, DiskPageActions{})
 			if tc.want != "" && !tt.HasText(tc.want) {

@@ -5,7 +5,7 @@ import "github.com/meimingqi222/quick-cleaner/internal/core"
 // Product copy is transcribed from src/ui/i18n/{categories,mod,views}.rs.
 type junkCopy struct {
 	headingSub, found, exclusions, exclusionsHint, exclusionsEmpty, remove    string
-	loadingTitle, loadingSub, empty, manual, partial, discovering             string
+	loadingTitle, loadingSub, empty, manual, discovering             string
 	cleanTitle, cleanSub                                                      string
 	unscannedTitle, startScan                                                 string
 	selected, items, selectedItems, clean, preparing, exclude, release, files string
@@ -21,7 +21,7 @@ func junkStrings(l Language) junkCopy {
 			found:      "Cleanable Found", exclusions: "Exclusions (%d)", exclusionsHint: "These paths are never touched by any cleanup",
 			exclusionsEmpty: "No exclusions yet. Click \"Exclude\" on an item below to add one", remove: "Remove",
 			loadingTitle: "Scanning system junk files…", loadingSub: "Safely checking system temp, caches, logs and Recycle Bin",
-			empty: "Nothing cleanable found in this category", manual: "Manual Select", partial: "Partial", discovering: "Scanning…",
+			empty: "Nothing cleanable found in this category", manual: "Manual Select", discovering: "Scanning…",
 			cleanTitle: "Your system is clean", cleanSub: "Nothing cleanable was found. Scan again later to check.",
 			unscannedTitle: "System Junk Not Scanned Yet", startScan: "Start Full Scan",
 			selected: "Selected for Cleaning", items: "%d items", selectedItems: "(%d items)", clean: "Clean Now", preparing: "Preparing…", exclude: "Exclude", release: "Quit apps and clean", files: "%s files",
@@ -35,7 +35,7 @@ func junkStrings(l Language) junkCopy {
 		found:      "发现可清理内容", exclusions: "排除清单 (%d)", exclusionsHint: "这些路径不会被任何清理操作触碰",
 		exclusionsEmpty: "还没有排除项。在下方列表里点击条目的「排除」即可加入", remove: "移除",
 		loadingTitle: "正在全面扫描系统冗余垃圾", loadingSub: "安全检索系统临时缓存、应用日志与回收站，准备释放空间",
-		empty: "此类别未发现可清理内容", manual: "需手动勾选", partial: "部分统计", discovering: "检索中…",
+		empty: "此类别未发现可清理内容", manual: "需手动勾选", discovering: "检索中…",
 		cleanTitle: "系统很干净", cleanSub: "没有发现可清理的内容，可以稍后再扫描一次。",
 		unscannedTitle: "尚未扫描系统冗余垃圾", startScan: "开始全面扫描",
 		selected: "已选择清理", items: "共 %d 项", selectedItems: "(%d 项)", clean: "立即清理", preparing: "准备中…", exclude: "排除", release: "退出应用后清理", files: "%s 个文件",

@@ -46,9 +46,13 @@ func ParseWindowsPendingRenamePaths(words []uint16) map[string]bool {
 }
 
 func windowsResidualCleanPlan(item ResidualItem) *CleanupPlan {
-	rule := EngineRuleRef()
+	// EngineRuleRef deep-clones the whole rule bundle; it must only run as a
+	// fallback for rule-less items, never unconditionally per item.
+	var rule RuleRef
 	if item.Rule != nil {
 		rule = *item.Rule
+	} else {
+		rule = EngineRuleRef()
 	}
 	op := item.Kind.Operation()
 	path, disposal := item.Kind.Path, RecycleBin

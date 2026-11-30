@@ -1,0 +1,5 @@
+--- FAIL: TestWindowsResidualCleanPlanReusesItemRuleWithoutClone (0.10s)
+    apps_residual_clean_windows_policy_test.go:283: plan construction deep-cloned the rule bundle: 3489 allocations, want <= 100
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.136s
+FAIL

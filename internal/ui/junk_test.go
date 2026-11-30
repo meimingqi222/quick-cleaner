@@ -49,10 +49,14 @@ func TestJunkPageSelectionAndIndependentActions(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		appui.Dashboard{Language: page.Language}.RenderPage(c, appui.Junk, appui.DashboardActions{}, func() { page.RenderContent(c, actions) })
 	}, 1280, 880)
-	for _, text := range []string{"Example running", "1,234 files", "Manual Select", "Partial", "≥ 23 B", "7 B", "(2 items)", "3 items"} {
+	for _, text := range []string{"Example running", "1,234 files", "Manual Select", "≥ 23 B", "7 B", "(2 items)", "3 items"} {
 		if !tt.HasText(text) {
 			t.Fatalf("missing result/selection fact %q; texts: %v", text, tt.Texts())
 		}
+	}
+	// Discovery budget exhaustion is not user-actionable: no partial-statistics badge.
+	if tt.HasText("Partial") {
+		t.Fatal("dead-end partial badge is back")
 	}
 	// Quitting owner apps is asked once in the cleanup confirmation, never per row.
 	if tt.HasText("Quit apps and clean") {

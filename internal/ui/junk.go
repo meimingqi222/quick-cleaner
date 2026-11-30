@@ -193,9 +193,6 @@ func (s *JunkPage) category(c *ui.Context, category core.CategorySummary, action
 						if id.IsDeveloper() {
 							junkBadge(c, t.manual, fg, bg)
 						}
-						if category.Partial {
-							junkBadge(c, t.partial, caution, cautionContainer)
-						}
 					})
 					ui.Text(c, copy[1].Get(s.Language)).FontSize(12).TextColor(muted)
 				})

@@ -1,0 +1,6 @@
+--- FAIL: TestDiskIndexPruneProofGovernsV7Uncertainty (0.03s)
+    --- FAIL: TestDiskIndexPruneProofGovernsV7Uncertainty/exact-probe-clears-pessimism (0.01s)
+        disk_mft_test.go:471: stale = true, want false (proof=1)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.056s
+FAIL

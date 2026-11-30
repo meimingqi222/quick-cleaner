@@ -902,7 +902,7 @@ func TestDiskIndexPrunePathsKeepsReplay(t *testing.T) {
 	if err := os.Remove(gonePath); err != nil {
 		t.Fatal(err)
 	}
-	pruned, changed, err := idx.PrunePaths(ctx, vol, []string{gonePath})
+	pruned, changed, err := idx.PrunePaths(ctx, vol, []string{gonePath}, PruneProofUnknown)
 	if err != nil || !changed || pruned == nil {
 		t.Fatalf("PrunePaths = (%v, %v, %v), want changed non-nil", pruned, changed, err)
 	}
@@ -1191,7 +1191,7 @@ func TestDiskIndexPrunePathsKeepsStale(t *testing.T) {
 	if err := os.Remove(gonePath); err != nil {
 		t.Fatal(err)
 	}
-	pruned, changed, err := idx.PrunePaths(ctx, vol, []string{gonePath})
+	pruned, changed, err := idx.PrunePaths(ctx, vol, []string{gonePath}, PruneProofUnknown)
 	if err != nil || !changed || pruned == nil {
 		t.Fatalf("PrunePaths = (%v, %v, %v)", pruned, changed, err)
 	}

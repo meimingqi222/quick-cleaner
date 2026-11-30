@@ -404,7 +404,7 @@ func staleDiskSnapshot(scan *ScanResult) *ScanResult {
 // removes confirmed-gone paths from it while keeping v.watermark strictly bound
 // to the latest replayed tree. This prevents a stale UI snapshot from
 // overwriting a newer background-replayed snapshot with an advanced watermark.
-func (m *DiskIndex) PrunePaths(ctx context.Context, volume VolumeID, gone []string) (*ScanResult, bool, error) {
+func (m *DiskIndex) PrunePaths(ctx context.Context, volume VolumeID, gone []string, proof PruneProof) (*ScanResult, bool, error) {
 	if len(gone) == 0 {
 		return nil, false, nil
 	}
@@ -430,7 +430,7 @@ func (m *DiskIndex) PrunePaths(ctx context.Context, volume VolumeID, gone []stri
 	if v.cached == nil || v.cached.Tree == nil {
 		return nil, false, nil
 	}
-	updated, needsRebuild := v.cached.PruneGonePaths(gone)
+	updated, needsRebuild := v.cached.PruneGonePaths(gone, proof)
 	if updated == v.cached {
 		return v.cached, false, nil
 	}

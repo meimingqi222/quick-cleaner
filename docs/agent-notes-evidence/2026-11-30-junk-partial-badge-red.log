@@ -1,0 +1,5 @@
+--- FAIL: TestJunkPageSelectionAndIndependentActions (0.01s)
+    junk_test.go:59: dead-end partial badge is back
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.210s
+FAIL

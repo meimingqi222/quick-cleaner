@@ -1776,9 +1776,24 @@ type ScanResult struct {
 	Incomplete bool
 }
 
+// PruneProof is deletion-time hard-link evidence about the pruned targets.
+type PruneProof uint8
+
+const (
+	// PruneProofUnknown carries no deletion-time evidence: v7 trees fall back
+	// to volume-wide hard-link pessimism.
+	PruneProofUnknown PruneProof = iota
+	// PruneProofExact means every standalone file target was probed single-link
+	// before deletion, so pruning cannot miscount hard-linked bytes.
+	PruneProofExact
+	// PruneProofMultiLink means deletion-time probing found a multiply-linked
+	// or uninspectable file target.
+	PruneProofMultiLink
+)
+
 // PruneGonePaths returns a display snapshot with confirmed-gone paths removed.
 // The boolean reports whether the result needs fresh acquisition before replay.
-func (s *ScanResult) PruneGonePaths(gone []string) (*ScanResult, bool) {
+func (s *ScanResult) PruneGonePaths(gone []string, proof PruneProof) (*ScanResult, bool) {
 	if s.Tree == nil {
 		return s, false
 	}
@@ -1794,7 +1809,7 @@ func (s *ScanResult) PruneGonePaths(gone []string) (*ScanResult, bool) {
 			}
 		}
 	}
-	uncertain := tree.pruneMayAffectHardLinks(ids, missingParents)
+	uncertain := tree.pruneMayAffectHardLinks(ids, missingParents, proof)
 	if len(ids) == 0 && (!uncertain || tree.prunedHardLinks != nil) {
 		return s, false
 	}
@@ -1813,15 +1828,22 @@ func (s *ScanResult) PruneGonePaths(gone []string) (*ScanResult, bool) {
 	return &updated, uncertain
 }
 
-func (t *SizeTree) pruneMayAffectHardLinks(ids, missingParents []uint32) bool {
+func (t *SizeTree) pruneMayAffectHardLinks(ids, missingParents []uint32, proof PruneProof) bool {
 	if !t.ntfs || (len(ids) == 0 && len(missingParents) == 0) {
 		return false
 	}
 	if t.prunedHardLinks != nil {
 		return true
 	}
-	// v7 stores directory aggregates without the link-to-parent associations.
+	// v7 stores directory aggregates without the link-to-parent associations,
+	// so the tree itself cannot tell whether the pruned files were linked
+	// elsewhere. Positive deletion-time probe evidence is the only honest
+	// uncertainty signal: volume-wide hard-link existence holds on every
+	// real NTFS volume (WinSxS) and therefore carries no information.
 	if len(t.extraParents) == 0 {
+		if proof != PruneProofUnknown {
+			return proof == PruneProofMultiLink
+		}
 		return t.FileCountOf(0) != t.CountUsedFiles()
 	}
 	if len(missingParents) > 0 {

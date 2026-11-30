@@ -72,6 +72,7 @@ python -X utf8 scripts/check-anchors-vs-tests.py anchors.txt $RETIRED
 - 路径能不能删，只问中央安全模块 `internal/core/safety.go`。不要在 cleaner / MFT / residuals 里再抄一份黑名单。
 - Windows 卸载走官方 `UninstallString`，成功判据是登记项或安装目录没了，不是进程退出码 0。
 - 界面文案走 `internal/ui/` 下的 i18n 代码；不要在视图里写死中英串。
+- 永远不显示用户无法处理的提示。状态横幅、徽章、警告必须附带用户能执行的动作（或指向动作的路径）；纯事实陈述、用户读了也无事可做的状态（如「部分索引」）不允许出现在界面上——要么给它动作，要么不显示。判断标准：用户看完之后问「所以呢？我该做什么？」，如果答案是什么都做不了，这个提示就是噪音。
 - 注释只写非显然的约束，不要叙述实现步骤。
 
 ## 规则（`rules/*.toml`）

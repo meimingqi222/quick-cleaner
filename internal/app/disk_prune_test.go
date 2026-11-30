@@ -44,7 +44,7 @@ func TestDiskDeletePrunesTreeAndKeepsPosition(t *testing.T) {
 	}
 	r.currentNode = subIdx
 
-	r.pruneDiskPaths([]string{gone, live})
+	r.pruneDiskPaths([]string{gone, live}, core.PruneProofUnknown)
 	// The per-path stat runs on a worker; the index changes only when its
 	// result is posted back.
 	if _, found := r.tree.FindNodeByPath(gone); !found {
@@ -70,7 +70,7 @@ func TestDiskDeletePrunesTreeAndKeepsPosition(t *testing.T) {
 	if err := os.RemoveAll(sub); err != nil {
 		t.Fatal(err)
 	}
-	r.pruneDiskPaths([]string{sub})
+	r.pruneDiskPaths([]string{sub}, core.PruneProofUnknown)
 	dispatchNext(t, q)
 	if r.tree.Valid(subIdx) {
 		t.Fatal("deleted directory stayed valid")
@@ -91,7 +91,7 @@ func TestDiskPruneKeepsDanglingSymlink(t *testing.T) {
 	r.tree = core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: link}})
 	r.disk.Volume = vol
 	r.disk.Loaded = true
-	r.pruneDiskPaths([]string{link})
+	r.pruneDiskPaths([]string{link}, core.PruneProofUnknown)
 	dispatchNext(t, q)
 	if _, found := r.tree.FindNodeByPath(link); !found {
 		t.Fatal("prune removed a dangling symlink that still exists")
@@ -116,7 +116,7 @@ func TestDiskPruneWaitsForSearchReaderAndHoldsNewSearches(t *testing.T) {
 	r.searchCancel = func() { cancelled = true }
 	r.searchDone = reader
 
-	r.pruneDiskPaths([]string{gone})
+	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
 	if !cancelled {
 		t.Fatal("in-flight search was not cancelled before pruning")
 	}
@@ -162,7 +162,7 @@ func TestDiskPruneTakesFreeSpaceFromSystemNotFromPrunedSizes(t *testing.T) {
 		r.disk.Space = &view.DiskPageSpace{Total: 1000, Free: 200}
 		ok := tc.ok
 		r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 1000, 230, ok }
-		r.pruneDiskPaths([]string{moved})
+		r.pruneDiskPaths([]string{moved}, core.PruneProofUnknown)
 		dispatchNext(t, q)
 		if _, found := r.tree.FindNodeByPath(moved); found {
 			t.Fatal("moved path stayed in the index")
@@ -193,7 +193,7 @@ func TestDiskPruneWaitsForEveryEarlierSearchReader(t *testing.T) {
 	r.searchCancel = func() {}
 	r.setSearchQuery("query B") // cancels A, starts B; B leaves at once once cancelled
 
-	r.pruneDiskPaths([]string{gone})
+	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
 	select {
 	case fn := <-q:
 		fn()
@@ -270,7 +270,7 @@ func TestApplyDiskPruneClonesSharedTreeRemembersAndKeepsStale(t *testing.T) {
 		})
 	}
 
-	r.applyDiskPrune([]string{gone})
+	r.applyDiskPrune([]string{gone}, core.PruneProofUnknown)
 	close(stop)
 	readers.Wait()
 
@@ -402,11 +402,11 @@ func (o *pruningDiskOwner) Remember(context.Context, *core.ScanResult) error {
 	o.remWarn++
 	return nil
 }
-func (o *pruningDiskOwner) PrunePaths(_ context.Context, _ core.VolumeID, gone []string) (*core.ScanResult, bool, error) {
+func (o *pruningDiskOwner) PrunePaths(_ context.Context, _ core.VolumeID, gone []string, proof core.PruneProof) (*core.ScanResult, bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.pruned++
-	updated, _ := o.latest.PruneGonePaths(gone)
+	updated, _ := o.latest.PruneGonePaths(gone, core.PruneProofUnknown)
 	if updated == o.latest {
 		return o.latest, false, nil
 	}
@@ -444,7 +444,7 @@ func TestPruneDiskPathsUsesPrunePathsAndPreservesNewerOwnerSnapshot(t *testing.T
 	r.tree = uiOld
 	r.searchTrees[vol.Mount] = uiOld
 
-	r.pruneDiskPaths([]string{gone})
+	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
 	dispatchNext(t, q)
 
 	if owner.remWarn != 0 || owner.pruned != 1 {
