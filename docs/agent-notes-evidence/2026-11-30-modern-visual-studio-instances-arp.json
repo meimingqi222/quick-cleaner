@@ -1,0 +1,102 @@
+{
+    "instances":  [
+                      {
+                          "instance":  "57ddbfec",
+                          "path":  "C:\\Program Files\\Microsoft Visual Studio\\18\\Community",
+                          "version":  "18.12.12412.261",
+                          "channel":  "VisualStudio.18.Release"
+                      },
+                      {
+                          "instance":  "65a8ccf5",
+                          "path":  "C:\\Program",
+                          "version":  "18.12.12412.261",
+                          "channel":  "VisualStudio.18.Release"
+                      },
+                      {
+                          "instance":  "90d0dad3",
+                          "path":  "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community",
+                          "version":  "17.14.37906.3",
+                          "channel":  "VisualStudio.17.Release"
+                      },
+                      {
+                          "instance":  "af8bf663",
+                          "path":  "C:\\Program Files (x86)\\Microsoft Visual Studio\\2017\\Community",
+                          "version":  "15.9.37902.15",
+                          "channel":  "VisualStudio.15.Release"
+                      },
+                      {
+                          "instance":  "b590e92d",
+                          "path":  "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community",
+                          "version":  "16.11.37903.5",
+                          "channel":  "VisualStudio.16.Release"
+                      }
+                  ],
+    "arp":  [
+                {
+                    "name":  "Microsoft Visual Studio Installer",
+                    "version":  "4.12.34.54489",
+                    "uninstall":  "\"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\setup.exe\" /uninstall",
+                    "bundle":  null
+                },
+                {
+                    "name":  "Visual Studio Community 2026 (2)",
+                    "version":  "18.12.1",
+                    "uninstall":  "\"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\setup.exe\" uninstall --installPath \"C:\\Program Files\\Microsoft Visual Studio\\18\\Community\"",
+                    "bundle":  null
+                },
+                {
+                    "name":  "Visual Studio Community 2026",
+                    "version":  "18.12.1",
+                    "uninstall":  "\"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\setup.exe\" uninstall --installPath \"C:\\Program\"",
+                    "bundle":  null
+                },
+                {
+                    "name":  "Visual Studio Community 2022",
+                    "version":  "17.14.45",
+                    "uninstall":  "\"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\setup.exe\" uninstall --installPath \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\"",
+                    "bundle":  null
+                },
+                {
+                    "name":  "Visual Studio Community 2017",
+                    "version":  "15.9.85",
+                    "uninstall":  "\"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\setup.exe\" uninstall --installPath \"C:\\Program Files (x86)\\Microsoft Visual Studio\\2017\\Community\"",
+                    "bundle":  null
+                },
+                {
+                    "name":  "Visual Studio Community 2019",
+                    "version":  "16.11.63",
+                    "uninstall":  "\"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\setup.exe\" uninstall --installPath \"C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community\"",
+                    "bundle":  null
+                },
+                {
+                    "name":  "Microsoft Visual Studio Community 2015 - ENU",
+                    "version":  "14.0.23107",
+                    "uninstall":  null,
+                    "bundle":  null
+                },
+                {
+                    "name":  "Microsoft Visual Studio Community 2013 with Update 5",
+                    "version":  "12.0.40629",
+                    "uninstall":  "\"C:\\ProgramData\\Package Cache\\{693b15f4-4a52-402e-a7ea-862b20443883}\\vs_community.exe\"  /uninstall",
+                    "bundle":  "{693b15f4-4a52-402e-a7ea-862b20443883}"
+                },
+                {
+                    "name":  "Microsoft Visual Studio Community 2015 with Updates",
+                    "version":  "14.0.25420.1",
+                    "uninstall":  "\"C:\\ProgramData\\Package Cache\\{79b486b9-c5f0-4096-a00c-8351f59587c2}\\vs_community.exe\"  /uninstall",
+                    "bundle":  "{79b486b9-c5f0-4096-a00c-8351f59587c2}"
+                },
+                {
+                    "name":  "Microsoft Visual Studio Community 2015",
+                    "version":  "14.0.23107",
+                    "uninstall":  null,
+                    "bundle":  null
+                },
+                {
+                    "name":  "Microsoft Visual Studio Community 2013",
+                    "version":  "12.0.40629",
+                    "uninstall":  "MsiExec.exe /I{F065AD88-FDFC-3D3A-BF67-3EA31C8E88F3}",
+                    "bundle":  null
+                }
+            ]
+}

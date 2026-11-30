@@ -43,4 +43,6 @@ Proved: 制造型红跑撤掉精确 Burn 产品选择后，`TestBurnDependencyEv
 
 review 追加红绿证据：三条防护测试先在未修代码上红（alias 误作 core、HKCU 扩权、SQL Compact VS 工具误作 shared），修复后同 focused 集绿，见 `docs/agent-notes-evidence/2026-11-30-burn-review-hardening-red.log` 和 `docs/agent-notes-evidence/2026-11-30-burn-review-hardening-green.log`。
 
+实机证据：VS2015 Update 3 最小化安装后，不改动磁盘、只把缓存存在性探测替换为缺失进行仿真：精确 Burn 套件为 `state=1 evidence=1 products=135 recovery=33 missing=0`，见 `docs/agent-notes-evidence/2026-11-30-burn-vs2015-real-damaged.log`。VS2017/2019/2022/2026 均以 CoreEditor 最小工作负载真实安装，实例元数据在 `_Instances`（channel 15/16/17/18），ARP 均指向现代 Installer `setup.exe uninstall --installPath ...`、没有 `BundleProviderKey`；矩阵扫描只有既有 VS2012 productless residual row，没有任何现代 VS 进入 legacy suite，见 `docs/agent-notes-evidence/2026-11-30-modern-visual-studio-instances-arp.json` 和 `docs/agent-notes-evidence/2026-11-30-visual-studio-matrix-current-suites.log`。安装实验初期一次 VS2026 installPath 引号错误产生了 `C:\Program` 重复实例，这反而证实了现代实例元数据/ARP 才是事实源；正确路径实例已重新安装，畸形实例未手工删文件。
+
 实机证据：VS2013 Update 5 最小化安装完成后，短暂把 `Package Cache\{693b15f4...}\vs_community.exe` 改名模拟缺失；`SuiteApps` 生成 `state=1 evidence=1 products=107 recovery=59 missing=0` 的可恢复套件，扫描后文件已恢复，见 `docs/agent-notes-evidence/2026-11-30-burn-vs2013-real-damaged.log`。VS2022 最小安装的 ARP uninstall 是 `setup.exe uninstall --installPath ...`，MSI 事实层只见共享 Setup WMI/Configuration；未把它们纳入 legacy 套件。
