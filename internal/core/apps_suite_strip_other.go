@@ -2,7 +2,9 @@
 
 package core
 
-func nativeSuiteStripOps() suiteStripOps { return suiteStripOps{} }
+import "context"
+
+func nativeSuiteStripOps(context.Context) suiteStripOps { return suiteStripOps{} }
 
 type nativeStripFactsUnsupported struct{}
 
