@@ -5,7 +5,7 @@ import "github.com/meimingqi222/quick-cleaner/internal/core"
 // Product copy is transcribed from src/ui/i18n/{categories,mod,views}.rs.
 type junkCopy struct {
 	headingSub, found, exclusions, exclusionsHint, exclusionsEmpty, remove    string
-	loadingTitle, loadingSub, empty, manual, discovering             string
+	loadingTitle, loadingSub, empty, manual, discovering                      string
 	cleanTitle, cleanSub                                                      string
 	unscannedTitle, startScan                                                 string
 	selected, items, selectedItems, clean, preparing, exclude, release, files string

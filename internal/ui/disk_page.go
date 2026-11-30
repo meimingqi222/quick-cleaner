@@ -38,24 +38,24 @@ type DiskPageRow struct {
 // or filesystem handle crosses this boundary. IndexStatus is a native
 // acquisition fact, never a completeness guess made from visible rows.
 type DiskPage struct {
-	Language                                            Language
-	Windows, Scanning, Loaded, Cleaning, Stale    bool
-	Error, IndexStatus                                  string
-	Volume                                              core.VolumeID
-	Volumes                                             []DiskPageVolume
-	Space                                               *DiskPageSpace
-	UniqueSize, CurrentSize                             uint64
-	CurrentName, CurrentPath                            string
-	AtRoot                                              bool
-	Tab                                                 DiskTab
-	Crumbs                                              []DiskPageCrumb
-	CrumbsExpanded                                      bool
-	Rows                                                []DiskPageRow
-	SelectedCount                                       int
-	SelectedSize                                        uint64
-	HeaderSelected, HeaderMixed, CanSelectView          bool
-	CanRequestDelete                                    bool
-	ToRecycleBin                                        bool
+	Language                                   Language
+	Windows, Scanning, Loaded, Cleaning, Stale bool
+	Error, IndexStatus                         string
+	Volume                                     core.VolumeID
+	Volumes                                    []DiskPageVolume
+	Space                                      *DiskPageSpace
+	UniqueSize, CurrentSize                    uint64
+	CurrentName, CurrentPath                   string
+	AtRoot                                     bool
+	Tab                                        DiskTab
+	Crumbs                                     []DiskPageCrumb
+	CrumbsExpanded                             bool
+	Rows                                       []DiskPageRow
+	SelectedCount                              int
+	SelectedSize                               uint64
+	HeaderSelected, HeaderMixed, CanSelectView bool
+	CanRequestDelete                           bool
+	ToRecycleBin                               bool
 }
 
 // RequestDelete and RequestDeleteSelected open controller-owned confirmation;

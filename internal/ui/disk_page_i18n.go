@@ -10,7 +10,7 @@ import (
 type diskCopy struct {
 	heading, subheading, loading, errorPrefix, errorHint, prompt, scan                                                     string
 	tree, files, up, collapse, copy, name, size, action                                                                    string
-	protected, delete, empty, noFiles, stale, selectView, selectItem                                              string
+	protected, delete, empty, noFiles, stale, selectView, selectItem                                                       string
 	selectedBadge, selectedCount, selectedTitle, clear, confirm, recycle, freed, recycled                                  string
 	breakdown, topCategories, total, scanned, free, usedFree, other, otherUsed, folderItems, filesTitle, filesCount, usage string
 	kinds                                                                                                                  [5]string

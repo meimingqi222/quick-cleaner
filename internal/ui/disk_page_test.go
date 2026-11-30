@@ -329,11 +329,11 @@ func TestDiskPagePromptAndResolvedSelection(t *testing.T) {
 
 func TestDiskPageStaleBannerLocalization(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		lang    Language
-		stale   bool
-		want    string
-		absent  string
+		name   string
+		lang   Language
+		stale  bool
+		want   string
+		absent string
 	}{
 		{
 			name:   "english-fresh",
