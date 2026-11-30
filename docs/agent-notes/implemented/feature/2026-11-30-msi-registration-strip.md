@@ -45,4 +45,6 @@ Status: implemented
 - `internal/core/apps_suite_test.go::TestSuiteRecoverySkipsProductsWithDeathEvidence`
 - `internal/core/apps_suite_test.go::TestSuiteRecoveryCoreFailureStillStopsEverything`
 
+真机端到端（2026-11-30）：WCF 工具剥离后 `MsiEnumProducts` 遗忘（installed=false）；WCF 语言包剥离 err=nil（HKLM64 ARP 缺失被正确容忍——由此补了 notFound 容错 seam 与 `TestStripDeadMSIProductToleratesAlreadyAbsentKeys`/`RealDeletionErrorsAreFatal` 两条测试）；SQL Compact 工具经核验 MSI 路径正常卸除（证明健康卫星给定机会就能走官方通道）；终态套件 state=3、安装树置信度回升 Certain（所有权闸门正确放开）、1267 项残留待清。
+
 Proved: 制造型红跑三份——撤卫星继续 `docs/agent-notes-evidence/2026-11-30-suite-satellite-continue-red.log`（健康卫星被阻断）、撤死亡跳过 `docs/agent-notes-evidence/2026-11-30-suite-dead-skip-red.log`（死亡产品被重试）、绕证据门禁 `docs/agent-notes-evidence/2026-11-30-strip-evidence-gate-red.log`（无证据剥离放行 err=nil）；恢复后同 focused 全绿 `docs/agent-notes-evidence/2026-11-30-suite-satellite-green.log`。打包算法的 ground truth 取自真机 `UserData\S-1-5-18\Products` 实际键名。

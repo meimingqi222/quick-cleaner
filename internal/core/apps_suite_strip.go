@@ -166,6 +166,7 @@ func deadSuiteProducts(ctx context.Context, suiteID, dir string, facts stripFact
 
 type suiteStripOps struct {
 	deleteKey   func(root, path string) error
+	notFound    func(err error) bool
 	installed   func(code string) bool
 	productFact func(code string) (name, publisher, version string, ok bool)
 }
@@ -181,7 +182,7 @@ func StripDeadMSIProduct(ctx context.Context, productCode, suiteID string) error
 	if !available {
 		return &SuiteStripGateError{ProductCode: productCode, Reason: "evidence store unavailable"}
 	}
-	return stripDeadMSIProductWithStore(ctx, productCode, suiteID, nativeSuiteStripOps(), dir)
+	return stripDeadMSIProductWithStore(ctx, productCode, suiteID, nativeSuiteStripOps(ctx), dir)
 }
 
 // stripDeadMSIProductWithStore enforces the three gates in order — typed death
@@ -230,7 +231,14 @@ func stripDeadMSIProductWithStore(ctx context.Context, productCode, suiteID stri
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := ops.deleteKey(target[0], target[1]); err != nil {
+		err := ops.deleteKey(target[0], target[1])
+		if err != nil {
+			// Absence is the goal, not the deletion act: a 32-bit product has
+			// no 64-bit ARP key, so one target is legitimately missing. The
+			// end-state verification below remains the real gate.
+			if ops.notFound != nil && ops.notFound(err) {
+				continue
+			}
 			return err
 		}
 	}

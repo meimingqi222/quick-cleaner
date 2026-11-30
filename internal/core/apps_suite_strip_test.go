@@ -136,3 +136,60 @@ func fakeStripOps() (*fakeStripOpsStruct, suiteStripOps) {
 	}
 	return fake, ops
 }
+
+// Absence is the goal, not the deletion act: 32-bit products have no 64-bit
+// ARP key, so deletion targets can legitimately be missing. Tolerating that
+// must not skip the end-state verification — registration absence is the gate.
+func TestStripDeadMSIProductToleratesAlreadyAbsentKeys(t *testing.T) {
+	dir := t.TempDir()
+	fake, ops := fakeStripOps()
+	code := "{148878BD-A2A5-4CF1-A103-2BA632F41953}"
+	fake.installed[code] = true
+	fake.names[code] = "WCF Data Services Tools for Microsoft Visual Studio 2012"
+	fake.publishers[code] = "Microsoft Corporation"
+	fake.versions[code] = "5.0.50710.0"
+	recordDeadMSIProductForTest(dir, DeadMSIProductEvidence{
+		SuiteID: "microsoft-visual-studio-2012", ProductCode: code,
+		ProductName: "WCF Data Services Tools for Microsoft Visual Studio 2012",
+		Kind:        "step", ExitCode: 0x643, Timestamp: time.Now().Format(time.RFC3339),
+	})
+	deletions := 0
+	wrapped := ops.deleteKey
+	ops.deleteKey = func(root, path string) error {
+		deletions++
+		if deletions == 3 {
+			return errStripNotFoundForTest
+		}
+		return wrapped(root, path)
+	}
+	ops.notFound = func(err error) bool { return errors.Is(err, errStripNotFoundForTest) }
+	if err := stripDeadMSIProductWithStore(t.Context(), code, "microsoft-visual-studio-2012", ops, dir); err != nil {
+		t.Fatalf("err=%v, absent deletion targets must not fail the strip", err)
+	}
+	if deletions != 3 {
+		t.Fatalf("deletions=%d, all targets must be attempted", deletions)
+	}
+}
+
+// A genuinely failing deletion (access denied, not absence) still fails the
+// strip — tolerance never extends to real errors.
+func TestStripDeadMSIProductRealDeletionErrorsAreFatal(t *testing.T) {
+	dir := t.TempDir()
+	fake, ops := fakeStripOps()
+	code := "{148878BD-A2A5-4CF1-A103-2BA632F41953}"
+	fake.installed[code] = true
+	fake.names[code] = "WCF Data Services Tools for Microsoft Visual Studio 2012"
+	fake.publishers[code] = "Microsoft Corporation"
+	fake.versions[code] = "5.0.50710.0"
+	recordDeadMSIProductForTest(dir, DeadMSIProductEvidence{
+		SuiteID: "microsoft-visual-studio-2012", ProductCode: code,
+		ProductName: "WCF", Kind: "step", ExitCode: 0x643, Timestamp: time.Now().Format(time.RFC3339),
+	})
+	ops.deleteKey = func(root, path string) error { return errors.New("Access is denied") }
+	ops.notFound = func(err error) bool { return errors.Is(err, errStripNotFoundForTest) }
+	if err := stripDeadMSIProductWithStore(t.Context(), code, "microsoft-visual-studio-2012", ops, dir); err == nil {
+		t.Fatal("access-denied deletion must fail the strip")
+	}
+}
+
+var errStripNotFoundForTest = errors.New("The system cannot find the file specified")
