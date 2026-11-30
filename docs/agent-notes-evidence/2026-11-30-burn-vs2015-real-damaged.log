@@ -1,0 +1,2 @@
+id=microsoft-visual-studio-2012 state=3 evidence=0 products=0 recovery=0 roles=map[] missing=0
+id=microsoft-visual-studio-2015 state=1 evidence=1 products=135 recovery=33 roles=map[0:33 1:102] missing=0

@@ -18,6 +18,16 @@ func vsProduct(code, name, version string, cached bool) platform.MSIProduct {
 	}
 }
 
+func suitesWithProducts(suites []SuiteInstallation) []SuiteInstallation {
+	out := make([]SuiteInstallation, 0, len(suites))
+	for _, suite := range suites {
+		if len(suite.Products) != 0 {
+			out = append(out, suite)
+		}
+	}
+	return out
+}
+
 func TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily(t *testing.T) {
 	root := t.TempDir()
 	products := []platform.MSIProduct{
@@ -28,11 +38,19 @@ func TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily(t *testing.T) {
 		vsProduct("{VS2013}", "Microsoft Visual Studio Ultimate 2013", "12.0.40660", true),
 	}
 	products[2].InstallLocation = root
-	suites := BuildSuiteInstallations(products, nil)
-	if len(suites) != 1 {
-		t.Fatalf("suites=%d, want 1", len(suites))
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
+	if len(suites) != 2 {
+		t.Fatalf("suites=%d, want separate 2012 and 2013 suites", len(suites))
 	}
-	suite := suites[0]
+	var suite SuiteInstallation
+	for _, candidate := range suites {
+		if candidate.ID == "microsoft-visual-studio-2012" {
+			suite = candidate
+		}
+	}
+	if suite.ID == "" {
+		t.Fatalf("missing VS2012 suite: %#v", suites)
+	}
 	if !suite.CanRecover() || suite.State != SuiteRecoveryMSICache {
 		t.Fatalf("suite is not recoverable: state=%v missing=%v", suite.State, suite.Missing)
 	}
@@ -52,12 +70,240 @@ func TestVisualStudio2012SuiteAggregatesOnlyCuratedMSIFamily(t *testing.T) {
 	}
 }
 
+func TestVisualStudio2013And2015SuitesStayInSeparateGenerations(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{VS2013-MAIN}", "Microsoft Visual Studio Community 2013", "12.0.40660", true),
+		vsProduct("{VS2013-DEVENV}", "Microsoft Visual Studio 2013 Devenv", "12.0.40660", true),
+		vsProduct("{VS2015-MAIN}", "Microsoft Visual Studio Community 2015", "14.0.25420", true),
+		vsProduct("{VS2015-DEVENV}", "Microsoft Visual Studio 2015 Devenv", "14.0.25420", true),
+	}
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
+	if len(suites) != 2 {
+		t.Fatalf("suites=%d, want VS2013 and VS2015", len(suites))
+	}
+	byID := map[string][]string{}
+	for _, suite := range suites {
+		for _, product := range suite.Products {
+			byID[suite.ID] = append(byID[suite.ID], product.Product.ProductCode)
+		}
+	}
+	if !slices.Equal(byID["microsoft-visual-studio-2013"], []string{"{VS2013-DEVENV}", "{VS2013-MAIN}"}) {
+		t.Fatalf("VS2013 products=%v", byID["microsoft-visual-studio-2013"])
+	}
+	if !slices.Equal(byID["microsoft-visual-studio-2015"], []string{"{VS2015-DEVENV}", "{VS2015-MAIN}"}) {
+		t.Fatalf("VS2015 products=%v", byID["microsoft-visual-studio-2015"])
+	}
+}
+
+func TestModernVisualStudioDoesNotEnterLegacyMSISuiteRecovery(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{VS2022-IDE}", "Microsoft Visual Studio Community 2022", "17.14.37906", true),
+		vsProduct("{SETUP-WMI}", "Microsoft Visual Studio Setup WMI Provider", "3.12.2140.44225", true),
+		vsProduct("{SETUP-CONFIG}", "Microsoft Visual Studio Setup Configuration", "3.12.2140.44225", true),
+	}
+	if suites := suitesWithProducts(BuildSuiteInstallations(products, nil)); len(suites) != 0 {
+		t.Fatalf("modern Visual Studio entered legacy MSI recovery: %#v", suites)
+	}
+}
+
+func burnTestRecord(name, version, provider, cache string) platform.AppRecord {
+	return platform.AppRecord{
+		Name: name, Version: version, Publisher: "Microsoft Corporation", RegistryRoot: "HKLM",
+		BundleProviderKey: &provider, BundleCachePath: &cache,
+	}
+}
+
+func TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing(t *testing.T) {
+	bundle := "{BUNDLE}"
+	missing := filepath.Join(t.TempDir(), "missing", "vs_community.exe")
+	record := burnTestRecord("Microsoft Visual Studio Community 2013 with Update 5", "12.0.40629", bundle, missing)
+	products := []platform.MSIProduct{
+		vsProduct("{DEVENV}", "Microsoft Visual Studio 2013 Devenv", "12.0.21005", true),
+		vsProduct("{FSHARP}", "Visual F# 3.1 VS", "12.0.21005", true),
+		vsProduct("{VCRUNTIME}", "Microsoft Visual C++ 2013 x64 Minimum Runtime - 12.0.21005", "12.0.21005", true),
+		vsProduct("{SHARED}", "Microsoft Team Foundation Server 2013 Update 5 Object Model (x64)", "12.0.40629", true),
+	}
+	providers := []platform.BurnDependencyProvider{
+		{Key: "Microsoft.VS.devenv,v12", ProductCode: "{DEVENV}", Dependents: []string{bundle}, PerMachine: true},
+		{Key: "Microsoft.VS.FSharpVS,v12", ProductCode: "{FSHARP}", Dependents: []string{bundle}, PerMachine: true},
+		{Key: "runtime", ProductCode: "{VCRUNTIME}", Dependents: []string{bundle}, PerMachine: true},
+		{Key: "tfs", ProductCode: "{SHARED}", Dependents: []string{bundle, "{OTHER-BUNDLE}"}, PerMachine: true},
+		{Key: "duplicate", ProductCode: "{FSHARP}", Dependents: []string{bundle}, PerMachine: true},
+		{Key: "not-installed", ProductCode: "{NOT-INSTALLED}", Dependents: []string{bundle}, PerMachine: true},
+	}
+	suites := suitesWithProducts(BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{record}, providers, nil))
+	if len(suites) != 1 {
+		t.Fatalf("suites=%d, want exact burn suite", len(suites))
+	}
+	suite := suites[0]
+	if suite.Evidence != SuiteEvidenceBurnDependencies || suite.BundleProviderKey != bundle {
+		t.Fatalf("evidence=%v provider=%q", suite.Evidence, suite.BundleProviderKey)
+	}
+	if suite.Name != record.Name || suite.Version != record.Version {
+		t.Fatalf("suite identity=%q %q, want bundle identity", suite.Name, suite.Version)
+	}
+	roles := map[string]SuiteProductRole{}
+	for _, product := range suite.Products {
+		roles[product.Product.ProductCode] = product.Role
+	}
+	want := map[string]SuiteProductRole{"{DEVENV}": SuiteProductCore, "{FSHARP}": SuiteProductCore, "{VCRUNTIME}": SuiteProductShared, "{SHARED}": SuiteProductShared}
+	if len(roles) != len(want) {
+		t.Fatalf("roles=%v, want %v", roles, want)
+	}
+	for code, role := range want {
+		if roles[code] != role {
+			t.Fatalf("role %s=%v, want %v (all roles %v)", code, roles[code], role, roles)
+		}
+	}
+	if !suite.CanRecover() {
+		t.Fatalf("exact suite is not recoverable: state=%v missing=%v", suite.State, suite.Missing)
+	}
+}
+
+func TestBurnDependencyEvidenceMergesAliasesBeforeOwnershipDecision(t *testing.T) {
+	products := []platform.MSIProduct{vsProduct("{ALIAS}", "Microsoft Visual Studio 2013 Component", "12.0.1", true)}
+	providers := []platform.BurnDependencyProvider{
+		{Key: "alias-a", ProductCode: "{ALIAS}", Dependents: []string{"{TARGET}"}, PerMachine: true},
+		{Key: "alias-b", ProductCode: "{ALIAS}", Dependents: []string{"{OTHER}"}, PerMachine: true},
+	}
+	got := exactBurnSuiteProducts("{TARGET}", products, providers)
+	if len(got) != 1 || got[0].Role != SuiteProductShared {
+		t.Fatalf("roles=%v, want provider aliases merged and product shared", got)
+	}
+}
+
+func TestBurnBundleIdentityRequiresMachineRegistration(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "missing.exe")
+	user := burnTestRecord("Microsoft Visual Studio Community 2013", "12.0.40629", "{BUNDLE}", cache)
+	user.RegistryRoot = "HKCU"
+	products := []platform.MSIProduct{vsProduct("{CORE}", "Microsoft Visual Studio 2013 Devenv", "12.0.1", true)}
+	providers := []platform.BurnDependencyProvider{{Key: "core", ProductCode: "{CORE}", Dependents: []string{"{BUNDLE}"}, PerMachine: true}}
+	suites := suitesWithProducts(BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{user}, providers, nil))
+	for _, suite := range suites {
+		if suite.Evidence == SuiteEvidenceBurnDependencies {
+			t.Fatalf("HKCU registration granted machine Burn authority: %#v", suite)
+		}
+	}
+}
+
+func TestBurnHostSpecificSQLToolsAreNotSharedRuntime(t *testing.T) {
+	if burnSharedProductName(`用于 SQL Server Compact 4.0 的 Microsoft Visual Studio 2012 工具 SP1 简体中文版`) {
+		t.Fatal("Visual Studio SQL Compact tools misclassified as shared runtime")
+	}
+	if !burnSharedProductName("Microsoft SQL Server Compact 4.0 SP1 x64") {
+		t.Fatal("SQL Compact runtime itself must stay protected as shared")
+	}
+}
+
+func TestOrphanedSatelliteGateIgnoresSharedMSI(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{VS-SHARED}", "Microsoft Visual Studio 2013 Devenv", "12.0.40629", true),
+	}
+	if suiteOrphanedSatellitePresent(products, "microsoft-visual-studio-2013") {
+		t.Fatal("core-looking MSI outside an orphaned satellite row must not block suite residual cleanup")
+	}
+	products = append(products, vsProduct("{SAT}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true))
+	if !suiteOrphanedSatellitePresent(products, "microsoft-visual-studio-2013") {
+		t.Fatal("orphaned satellite must block suite residual cleanup")
+	}
+}
+
+func TestOrphanedSatelliteGateStillAppliesBesideRecoveredSuiteProducts(t *testing.T) {
+	suite := &SuiteInstallation{ID: "microsoft-visual-studio-2013", Products: []SuiteProduct{{Product: vsProduct("{OLD-CORE}", "Microsoft Visual Studio 2013 Devenv", "12.0.1", true), Role: SuiteProductCore}}}
+	products := []platform.MSIProduct{vsProduct("{SAT}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true)}
+	if !suiteOrphanedSatelliteGateNeeded(suite, products) {
+		t.Fatal("satellite outside the recovered Burn chain must still block file deletion")
+	}
+}
+
+func TestOrphanedSatelliteGateExcludesExactSharedProducts(t *testing.T) {
+	suite := &SuiteInstallation{ID: "microsoft-visual-studio-2013", Products: []SuiteProduct{{Product: vsProduct("{SAT-SHARED}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true), Role: SuiteProductShared}}}
+	products := []platform.MSIProduct{vsProduct("{SAT-SHARED}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true)}
+	if suiteOrphanedSatelliteGateNeeded(suite, products) {
+		t.Fatal("exact shared product must not freeze unrelated suite residual cleanup")
+	}
+}
+
+func TestSuiteResidualCleanupIgnoresSharedProducts(t *testing.T) {
+	suite := &SuiteInstallation{Products: []SuiteProduct{
+		{Product: vsProduct("{SHARED}", "shared", "1", true), Role: SuiteProductShared},
+		{Product: vsProduct("{CORE}", "core", "1", true), Role: SuiteProductCore},
+	}}
+	installed := func(code string) bool { return code == "{SHARED}" }
+	if SuiteResidualCleanupBlocked(suite, installed) {
+		t.Fatal("shared runtime blocked unrelated residual cleanup")
+	}
+	installed = func(code string) bool { return code == "{CORE}" }
+	if !SuiteResidualCleanupBlocked(suite, installed) {
+		t.Fatal("remaining core product must block residual cleanup")
+	}
+}
+
+func TestHealthyBurnBundleKeepsOfficialUninstallerInsteadOfSuite(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "vs_community.exe")
+	if err := os.WriteFile(cache, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	record := burnTestRecord("Microsoft Visual Studio Community 2013 with Update 5", "12.0.40629", "{BUNDLE}", cache)
+	products := []platform.MSIProduct{vsProduct("{DEVENV}", "Microsoft Visual Studio 2013 Devenv", "12.0.21005", true)}
+	providers := []platform.BurnDependencyProvider{{Key: "Microsoft.VS.devenv,v12", ProductCode: "{DEVENV}", Dependents: []string{"{BUNDLE}"}, PerMachine: true}}
+	if suites := suitesWithProducts(BuildSuiteInstallationsWithBundles(products, []platform.AppRecord{record}, providers, nil)); len(suites) != 0 {
+		t.Fatalf("healthy bundle duplicated as recovery suite: %#v", suites)
+	}
+}
+
+func TestBurnDependencyCoverageHidesOnlyOwnedImplementationMSIs(t *testing.T) {
+	bundle := "{BUNDLE}"
+	cache := filepath.Join(t.TempDir(), "missing", "vs_community.exe")
+	records := []platform.AppRecord{burnTestRecord("Microsoft Visual Studio Community 2013 with Update 5", "12.0.40629", bundle, cache)}
+	providers := []platform.BurnDependencyProvider{
+		{Key: "core", ProductCode: "{CORE}", DisplayName: "Microsoft Visual Studio 2013 Devenv", Dependents: []string{bundle}, PerMachine: true},
+		{Key: "shared-ref", ProductCode: "{SHARED-REF}", DisplayName: "Microsoft Visual Studio 2013 Tool", Dependents: []string{bundle, "{OTHER}"}, PerMachine: true},
+		{Key: "runtime", ProductCode: "{RUNTIME}", DisplayName: "Microsoft Visual C++ 2013 x64 Minimum Runtime", Dependents: []string{bundle}, PerMachine: true},
+		{Key: "other", ProductCode: "{OTHER-PRODUCT}", DisplayName: "Microsoft Visual Studio 2013 Other", Dependents: []string{"{OTHER}"}, PerMachine: true},
+		{Key: "user-scope", ProductCode: "{USER-SCOPE}", DisplayName: "Microsoft Visual Studio 2013 User Claim", Dependents: []string{bundle}},
+	}
+	covered := burnOwnedProductCoverage(records, providers)
+	if !covered["{CORE}"] {
+		t.Fatalf("owned implementation product not covered: %v", covered)
+	}
+	for _, code := range []string{"{SHARED-REF}", "{RUNTIME}", "{OTHER-PRODUCT}", "{USER-SCOPE}"} {
+		if covered[code] {
+			t.Fatalf("shared/unrelated product %s covered: %v", code, covered)
+		}
+	}
+}
+
+func TestVisualStudioSatellitesWithoutCoreDoNotCreateSuite(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{VSSDK12}", "Visual Studio 2012 Verification SDK", "12.0.40629", true),
+		vsProduct("{VSSDK14}", "Visual Studio 2012 Verification SDK", "14.0.25420", true),
+	}
+	if suites := suitesWithProducts(BuildSuiteInstallations(products, nil)); len(suites) != 0 {
+		t.Fatalf("satellite-only evidence created host recovery suite: %#v", suites)
+	}
+}
+
+func TestVisualStudioGenerationRejectsForeignYearProducts(t *testing.T) {
+	products := []platform.MSIProduct{
+		vsProduct("{MAIN}", "Microsoft Visual Studio Community 2013", "12.0.40629", true),
+		vsProduct("{RV}", "Microsoft Report Viewer Add-On for Visual Studio 2013", "11.1.3442.2", true),
+	}
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
+	if len(suites) != 1 || suites[0].ID != "microsoft-visual-studio-2013" {
+		t.Fatalf("VS2013 report viewer ownership wrong: %#v", suites)
+	}
+	if suites[0].Products[0].Role != SuiteProductSatellite {
+		t.Fatalf("report viewer role=%v, want satellite", suites[0].Products[0].Role)
+	}
+}
+
 func TestVisualStudio2012SuiteIncompleteWhenAnyCacheInvalid(t *testing.T) {
 	products := []platform.MSIProduct{
 		vsProduct("{MAIN}", "Microsoft Visual Studio Ultimate 2012", "11.0.50727", true),
 		vsProduct("{CORE}", "Microsoft Visual Studio 2012 Devenv", "11.0.50727", false),
 	}
-	suites := BuildSuiteInstallations(products, nil)
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
 	if len(suites) != 1 {
 		t.Fatalf("suites=%d, want 1", len(suites))
 	}
@@ -273,7 +519,7 @@ func TestVisualStudio2012SuiteGroupsGenerationAndCuratedSatellites(t *testing.T)
 		satellite("{SQLCRUNTIME}", "Microsoft SQL Server Compact 4.0 SP1 x64 简体中文版", "4.0.8876.1", "Microsoft Corporation"),
 		satellite("{WMI2022}", "Microsoft Visual Studio Setup WMI Provider", "3.12.2140.44225", "Microsoft Corporation"),
 	}
-	suites := BuildSuiteInstallations(products, nil)
+	suites := suitesWithProducts(BuildSuiteInstallations(products, nil))
 	if len(suites) != 1 {
 		t.Fatalf("suites=%d, want 1", len(suites))
 	}

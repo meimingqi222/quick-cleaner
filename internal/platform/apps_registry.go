@@ -51,6 +51,8 @@ func parseAppRegistration(v appRegistration, id, root, subpath string) (AppRecor
 	app.DisplayIcon = trimmed("DisplayIcon", false)
 	app.UninstallString = trimmed("UninstallString", false)
 	app.QuietUninstallString = trimmed("QuietUninstallString", false)
+	app.BundleCachePath = trimmed("BundleCachePath", true)
+	app.BundleProviderKey = trimmed("BundleProviderKey", false)
 	app.EstimatedSize = uint64(v.dword("EstimatedSize")) * 1024
 	return app, true
 }

@@ -1,0 +1,3 @@
+records=32 providers=193 products=167
+forced id=microsoft-visual-studio-2013 name="Microsoft Visual Studio Community 2013 with Update 5" version="12.0.40629" state=2 evidence=1 products=107 recovery=59 missing=59 provider="{693b15f4-4a52-402e-a7ea-862b20443883}"
+suite id=suite:microsoft-visual-studio-2013 name="Microsoft Visual Studio Community 2013 with Update 5" version="12.0.40629" state=1 evidence=1 products=107 recovery=59 missing=0 provider="{693b15f4-4a52-402e-a7ea-862b20443883}"

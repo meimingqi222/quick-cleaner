@@ -8,6 +8,7 @@ type AppRecord struct {
 	LastUsedDate, InstallDate                                           *string
 	LastUsedRaw, InstallDateRaw                                         uint64
 	InstallLocation, DisplayIcon, UninstallString, QuietUninstallString *string
+	BundleCachePath, BundleProviderKey                                  *string
 	EstimatedSize                                                       uint64
 	RegistryRoot, RegistrySubpath                                       string
 	IsSystemComponent, UninstallerMissing                               bool

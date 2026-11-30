@@ -1,0 +1,9 @@
+--- FAIL: TestBurnDependencyEvidenceMergesAliasesBeforeOwnershipDecision (0.00s)
+    apps_suite_test.go:171: roles=[{{{ALIAS} Microsoft Visual Studio 2013 Component 12.0.1 Microsoft Corporation      true true} 0 50}], want provider aliases merged and product shared
+--- FAIL: TestBurnBundleIdentityRequiresMachineRegistration (0.00s)
+    apps_suite_test.go:184: HKCU registration granted machine Burn authority: core.SuiteInstallation{ID:"microsoft-visual-studio-2013", Name:"Microsoft Visual Studio Community 2013", Version:"12.0.40629", Publisher:"Microsoft Corporation", Products:[]core.SuiteProduct{core.SuiteProduct{Product:platform.MSIProduct{ProductCode:"{CORE}", ProductName:"Microsoft Visual Studio 2013 Devenv", Version:"12.0.1", Publisher:"Microsoft Corporation", InstallLocation:"", InstallSource:"", LocalPackage:"", PackageCode:"", UpgradeCode:"", CachedPackagePresent:true, CachedPackageValid:true}, Role:0x0, Order:50}}, State:0x1, InstallLocations:[]string{"C:\\Program Files (x86)\\Microsoft Visual Studio 12.0", "C:\\Program Files\\Microsoft Visual Studio 12.0"}, Missing:[]string{}, Evidence:0x1, BundleProviderKey:"{BUNDLE}"}
+--- FAIL: TestBurnHostSpecificSQLToolsAreNotSharedRuntime (0.00s)
+    apps_suite_test.go:191: Visual Studio SQL Compact tools misclassified as shared runtime
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.031s
+FAIL

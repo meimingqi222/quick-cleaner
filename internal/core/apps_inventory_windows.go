@@ -32,8 +32,15 @@ func ListInstalledAppsProgress(ctx context.Context, onList func([]InstalledApp))
 			onList(slices.Clone(apps))
 		}
 	}
-	suiteApps := SuiteApps(platform.ReadMSIProducts(ctx))
-	covered := map[string]bool{}
+	providers := platform.ReadBurnDependencyProviders(ctx)
+	suiteApps := SuiteApps(platform.ReadMSIProducts(ctx), records, providers)
+	covered := burnOwnedProductCoverage(records, providers)
+	coveredBundles := map[string]bool{}
+	for _, record := range records {
+		if burnBundleCoveredBySuite(record, suiteApps) {
+			coveredBundles[record.RegistryRoot+"\x00"+record.RegistrySubpath] = true
+		}
+	}
 	for _, suiteApp := range suiteApps {
 		if suiteApp.Suite == nil {
 			continue
@@ -43,7 +50,7 @@ func ListInstalledAppsProgress(ctx context.Context, onList func([]InstalledApp))
 		}
 	}
 	apps = slices.DeleteFunc(apps, func(app InstalledApp) bool {
-		return covered[strings.ToUpper(app.ID)]
+		return covered[strings.ToUpper(app.ID)] || coveredBundles[app.RegistryRoot.Label()+"\x00"+app.RegistrySubpath]
 	})
 	apps = append(apps, suiteApps...)
 	report()
