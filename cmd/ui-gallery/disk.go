@@ -14,7 +14,7 @@ func diskFixture(shell appui.Dashboard, files, details bool) (*appui.DiskPage, a
 		s.Tab = appui.DiskFiles
 	}
 	if details {
-		s.Partial, s.IndexStatus = true, "Coverage unavailable for /System/Private"
+		s.Stale = true
 	}
 	entries := []core.TreeIndexEntry{{IsDir: true, Used: true},
 		{Parent: 0, Name: "Projects", IsDir: true, Used: true},

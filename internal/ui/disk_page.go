@@ -35,11 +35,11 @@ type DiskPageRow struct {
 
 // DiskPage is an immutable presentation snapshot. Rows are controller-ordered
 // children or the largest 200 files. No tree, selection resolver, native scanner
-// or filesystem handle crosses this boundary. Partial/IndexStatus are native
-// acquisition facts, never a completeness guess made from visible rows.
+// or filesystem handle crosses this boundary. IndexStatus is a native
+// acquisition fact, never a completeness guess made from visible rows.
 type DiskPage struct {
 	Language                                            Language
-	Windows, Scanning, Loaded, Cleaning, Partial, Stale bool
+	Windows, Scanning, Loaded, Cleaning, Stale    bool
 	Error, IndexStatus                                  string
 	Volume                                              core.VolumeID
 	Volumes                                             []DiskPageVolume
@@ -120,11 +120,8 @@ func (s DiskPage) RenderContent(c *ui.Context, a DiskPageActions) {
 			})
 			return
 		}
-		if s.Partial || s.Stale || s.IndexStatus != "" {
+		if s.Stale || s.IndexStatus != "" {
 			var parts []string
-			if s.Partial {
-				parts = append(parts, t.partial)
-			}
 			if s.Stale {
 				parts = append(parts, t.stale)
 			}

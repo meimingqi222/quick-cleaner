@@ -163,7 +163,6 @@ func (r *Root) scanDisk() {
 				}
 			}
 			r.diskSelected.Clear()
-			r.disk.Partial = len(r.tree.BlockedSubtrees()) > 0
 			r.rebuildDisk()
 			r.search.Ready = true
 			r.syncSearchStale()
@@ -742,7 +741,6 @@ func (r *Root) replacePrunedTree(orig *core.SizeTree, updated *core.ScanResult) 
 		r.tree = clone
 		r.treeStale = stale
 		r.disk.Stale = stale
-		r.disk.Partial = len(clone.BlockedSubtrees()) > 0
 		r.disk.UniqueSize = updated.UniqueSize
 		diskChanged = true
 		anyChanged = true
