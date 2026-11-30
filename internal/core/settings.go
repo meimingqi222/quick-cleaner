@@ -107,6 +107,10 @@ func MergeSettingsJSON(text string) Settings {
 }
 
 func configDir() (string, bool) {
+	// Tests redirect the evidence store so real-machine state never leaks in.
+	if dir := os.Getenv("QC_TEST_CONFIG_DIR"); dir != "" {
+		return dir, true
+	}
 	dir, ok := platform.UserDataDir()
 	if !ok {
 		return "", false

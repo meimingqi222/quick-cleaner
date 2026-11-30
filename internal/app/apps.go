@@ -147,6 +147,9 @@ func (r *Root) rebuildApps() {
 	var total, filtered uint64
 	for _, a := range r.installed {
 		row := view.AppsPageApp{ID: a.ID, Name: a.Name, Version: a.Version, Publisher: a.Publisher, Size: core.FmtSize(a.EstimatedSize), Discovered: a.Discovery != nil, CanUninstall: a.CanUninstall(), HasLocation: a.InstallLocation != nil, ManualUninstall: core.RequiresManualUninstall(a), UninstallDeletesData: core.UninstallDeletesUserData(a)}
+		if a.Suite != nil {
+			row.DeadRegistrations = len(core.DeadSuiteProducts(context.Background(), a.Suite.ID))
+		}
 		row.Icon = r.appIcons[a.ID]
 		if a.LastUsedDate != nil {
 			row.LastUsed = *a.LastUsedDate
@@ -202,7 +205,7 @@ func (r *Root) appsActions() view.AppsPageActions {
 				r.scanDev()
 			}
 		}, SetPreset: func(p core.AppFilterPreset) { r.apps.Preset = p; r.rebuildApps() }, SetSearch: func(s string) { r.apps.Search = s; r.rebuildApps() }, SortBy: func(c core.AppSortColumn) { r.apps.Sort.Toggle(c); r.rebuildApps() },
-		RequestUninstall: r.requestUninstall, ScanResiduals: r.scanResiduals, OpenLocation: func(id string) {
+		RequestUninstall: r.requestUninstall, ScanResiduals: r.scanResiduals, StripDeadRegistrations: r.stripDeadRegistrations, OpenLocation: func(id string) {
 			if a, ok := r.findApp(id); ok && a.InstallLocation != nil {
 				r.open(*a.InstallLocation)
 			}
@@ -321,6 +324,9 @@ func (r *Root) requestUninstall(id string) {
 			return func() {
 				r.apps.Uninstalling = false
 				if err != nil {
+					if a.Suite != nil {
+						core.RecordDeadMSIProduct(a.Suite.ID, err)
+					}
 					r.apps.Notice = uninstallFailureNotice(err)
 					r.failure(err)
 					r.record("uninstall", []string{a.Name}, 0, 0, 1, 0)
@@ -808,6 +814,59 @@ func (r *Root) requestDevRemoval(selected map[string]bool) {
 				} else if !cancelled {
 					r.dropRemovedDevAssets(items, outcomes)
 				}
+			}
+		})
+	})
+}
+
+// stripDeadRegistrations is the explicit, evidence-gated last resort for suite
+// products whose verified MSI uninstall already failed. Consent copy names
+// every product and states exactly what happens: registration is removed,
+// files are not touched by this action — they become ordinary residuals the
+// existing scan owns. Consent cannot resurrect authority: every strip still
+// revalidates evidence, profile claim and registration at execution time.
+func (r *Root) stripDeadRegistrations(id string) {
+	a, ok := r.findApp(id)
+	if !ok || a.Suite == nil || r.busy() {
+		return
+	}
+	dead := core.DeadSuiteProducts(context.Background(), a.Suite.ID)
+	if len(dead) == 0 {
+		return
+	}
+	names := make([]string, 0, len(dead))
+	for _, product := range dead {
+		names = append(names, product.ProductName)
+	}
+	zh := "以下组件的官方卸载已验证失败（错误证据已记录），继续等待它们无法自行修复：\n\n" + strings.Join(names, "\n") + "\n\n此操作只移除这些组件在 Windows Installer 中的卸载登记，不删除任何文件；登记清除后文件成为普通残留，由残留扫描流程处理。此操作不可撤销。"
+	en := "The verified official uninstall already failed for these components (typed evidence recorded); they cannot repair themselves:\n\n" + strings.Join(names, "\n") + "\n\nThis only removes their Windows Installer registrations — no files are deleted by this action; payloads become ordinary residuals handled by the residual scan. This cannot be undone."
+	r.askConfirm(view.ConfirmDelete, core.NewText("清除死亡组件的卸载登记", "Remove dead uninstall registrations"), core.Text{}, core.NewText(zh, en), func() {
+		r.apps.Uninstalling = true
+		r.start(false, nil, func(ctx context.Context) func() {
+			failures := []string{}
+			stripped := 0
+			for _, product := range dead {
+				if err := core.StripDeadMSIProduct(ctx, product.ProductCode, a.Suite.ID); err != nil {
+					failures = append(failures, product.ProductName+": "+err.Error())
+					continue
+				}
+				stripped++
+				r.record("strip-registration", []string{product.ProductName}, 1, 0, 0, 0)
+			}
+			return func() {
+				r.apps.Uninstalling = false
+				if len(failures) > 0 {
+					r.apps.Notice = core.NewText(
+						fmt.Sprintf("部分登记清除失败：%s", strings.Join(failures, "；")),
+						fmt.Sprintf("Some registrations could not be removed: %s", strings.Join(failures, "; ")),
+					)
+					return
+				}
+				r.apps.Notice = core.NewText(
+					fmt.Sprintf("已清除 %d 项死亡组件的卸载登记；文件未动，可扫描残留完成清理。", stripped),
+					fmt.Sprintf("Removed %d dead registrations; files untouched — use residual scan to finish cleanup.", stripped),
+				)
+				r.scanApps()
 			}
 		})
 	})

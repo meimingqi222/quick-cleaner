@@ -2000,3 +2000,14 @@ Paths: `internal/core/apps_suite.go`
 - **防护**：卫星档独立证据链——发布者一致 + 名称含代际专属子串，或人工审计的 satellite rule；卫星在卸载序列中排在核心之前，走同一验证路径；残留扫描时家族成员仍在册则安装树降 Possible。
 - **禁止回退**：不能为抓卫星放宽核心版本前缀（会把不想关产品拖进强制序列）；代际 token 必须是代际专属子串（`visual studio` 裸词会误中 2013/2022 代）；共享运行时（SQL Compact 本体、VC++ runtime）永不进 satellite 名单；卫星版本号不能参与套件版本显示。
 - **测试**：`TestVisualStudio2012SuiteGroupsGenerationAndCuratedSatellites`、`TestSuiteRecoveryUninstallsSatellitesBeforeCore`、`TestSuiteInstallTreeDemotedWhileFamilyProductsRegistered`，红绿证据见 Note。
+
+## P146 MSI 登记剥离只能由类型化死亡证据开门，且绝不碰共享组件反向引用
+
+Note: `2026-11-30-msi-registration-strip.md`
+Paths: `internal/core/apps_suite_strip.go`, `internal/core/apps_suite_uninstall.go`
+
+- **症状**：VS2012 时代卫星（WCF Data Services Tools）官方卸载证实死亡（1706 索要消失的原源 + 1725 提交失败），若无出路就是永久残留；若删文件/删登记兜底则违背核心原则。
+- **根因**：宿主先卸、原源丢失、安装半毁三者叠加后 MSI 官方通道结构性死亡；同时字母序执行让死卫星永久阻断后面的健康卫星。
+- **防护**：剥离三门禁（类型化死亡证据 + 实时 profile 认领复核 + 仍在册）；范围仅产品自身 UserData 树与 ARP 键；剥离后验证枚举遗忘。执行器：卫星失败记录证据后继续、死亡产品跳过、核心失败即停。
+- **禁止回退**：不能无证据剥离（那就是静默兜底）；不能碰 `Components` 反向引用（跨产品共享，误删破坏健康安装）；不能删文件（文件归残留扫描）；不能让卫星失败阻断健康卫星（卫星相互独立，与核心链不同）；重试序列不能重新尝试已有死亡证据的产品。
+- **测试**：`TestStripDeadMSIProduct*` 四条 + `TestSuiteRecoverySatelliteFailureRecordsEvidenceAndContinues` 等三条，红绿证据见 Note。

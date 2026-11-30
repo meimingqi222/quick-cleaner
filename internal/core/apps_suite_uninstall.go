@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
@@ -56,14 +57,45 @@ func runSuiteRecoveryUninstaller(app InstalledApp, r suiteUninstallRuntime) erro
 	if len(steps) == 0 {
 		return errors.New("suite has no recoverable MSI products")
 	}
+	dead := map[string]bool{}
+	if dir, available := configDir(); available {
+		for _, entry := range readDeadMSIEvidence(dir) {
+			dead[strings.ToUpper(entry.ProductCode)] = true
+		}
+	}
+	var firstSatelliteFailure error
 	for _, step := range steps {
 		code := step.Product.ProductCode
+		satellite := step.Role == SuiteProductSatellite
+		if satellite && dead[strings.ToUpper(code)] {
+			// Proven dead once already: the official path cannot resurrect it,
+			// and retrying would waste minutes failing again. The strip path is
+			// the way out; recovery simply no longer attempts it.
+			continue
+		}
 		fact, installed := r.product(code)
 		if !installed {
 			continue
 		}
+		fail := func(err error) error {
+			if satellite {
+				// Satellites are independent products with no interdependency:
+				// a dead one must not block the healthy ones behind it. The
+				// death is typed evidence — exactly what later opens the strip
+				// path — and the sequence continues.
+				RecordDeadMSIProduct(app.Suite.ID, err)
+				if firstSatelliteFailure == nil {
+					firstSatelliteFailure = err
+				}
+				return nil
+			}
+			return err
+		}
 		if !fact.CachedPackagePresent || !fact.CachedPackageValid {
-			return &SuiteCacheInvalidError{ProductName: step.Product.ProductName, ProductCode: code}
+			if err := fail(&SuiteCacheInvalidError{ProductName: step.Product.ProductName, ProductCode: code}); err != nil {
+				return err
+			}
+			continue
 		}
 		// Burn-chained MSIs (the exact damage class this recovery targets) abort
 		// their uninstall sequence inside WixDependencyCheck when run outside the
@@ -80,13 +112,18 @@ func runSuiteRecoveryUninstaller(app InstalledApp, r suiteUninstallRuntime) erro
 			return &SuiteRebootRequiredError{ProductName: step.Product.ProductName, ProductCode: code}
 		}
 		if exit != 0 && exit != msiExitAlreadyUninstall {
-			return &SuiteStepError{ProductName: step.Product.ProductName, ProductCode: code, ExitCode: exit}
+			if err := fail(&SuiteStepError{ProductName: step.Product.ProductName, ProductCode: code, ExitCode: exit}); err != nil {
+				return err
+			}
+			continue
 		}
 		if !waitMSIProductGone(code, r, 2*time.Minute) {
-			return &SuiteStepIncompleteError{ProductName: step.Product.ProductName, ProductCode: code}
+			if err := fail(&SuiteStepIncompleteError{ProductName: step.Product.ProductName, ProductCode: code}); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return firstSatelliteFailure
 }
 
 func waitMSIProductGone(productCode string, r suiteUninstallRuntime, budget time.Duration) bool {

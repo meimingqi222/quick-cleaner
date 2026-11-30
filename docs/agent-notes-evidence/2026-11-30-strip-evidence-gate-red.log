@@ -1,0 +1,4 @@
+    apps_suite_strip_test.go:39: err=<nil>, want SuiteStripGateError — no evidence, no strip
+--- FAIL: TestStripDeadMSIProductRefusesWithoutDeathEvidence (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.031s

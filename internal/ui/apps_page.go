@@ -31,6 +31,7 @@ type AppsPageApp struct {
 	Icon                                                        *ui.Bitmap
 	Discovered, CanUninstall, HasLocation                       bool
 	ManualUninstall, UninstallDeletesData                       bool
+	DeadRegistrations                                           int
 }
 
 // UninstallGuidance supplies the existing native-policy copy for the parent's
@@ -92,6 +93,7 @@ type AppsPageActions struct {
 	SortBy                                                              func(core.AppSortColumn)
 	ScanOrphanLeftovers                                                 func()
 	RequestUninstall, ScanResiduals, OpenLocation, CopyInstallPath      func(id string)
+	StripDeadRegistrations                                              func(id string)
 	RenderDevEnvironments                                               func(*ui.Context)
 	SetResidualSelected                                                 func(id string, selected bool)
 	SelectRecommended, SelectAllResiduals, ClearResidualSelection       func()
@@ -424,6 +426,9 @@ func (s AppsPage) appRow(c *ui.Context, a AppsPageActions, t appsPageCopy, app A
 			if m.Item(label).Disabled(s.busy() || s.Scanning || a.ScanResiduals == nil).Chosen() {
 				a.ScanResiduals(app.ID)
 			}
+		}
+		if m.Item(t.stripMenu).Disabled(app.DeadRegistrations == 0 || s.busy() || s.Scanning || a.StripDeadRegistrations == nil).Chosen() {
+			a.StripDeadRegistrations(app.ID)
 		}
 		if m.Item(t.copy).Disabled(a.CopyInstallPath == nil).Chosen() {
 			a.CopyInstallPath(app.ID)

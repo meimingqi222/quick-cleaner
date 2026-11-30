@@ -1,0 +1,4 @@
+    apps_suite_test.go:378: err=suite MSI recovery failed for PSATDEAD ({SATDEAD}): exit code 0x643, dead products must be skipped, not retried
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.130s
+FAIL
