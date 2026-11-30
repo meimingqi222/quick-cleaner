@@ -208,6 +208,14 @@ func TestOrphanedSatelliteGateIgnoresSharedMSI(t *testing.T) {
 	}
 }
 
+func TestOrphanedSatelliteGateStillAppliesBesideRecoveredSuiteProducts(t *testing.T) {
+	suite := &SuiteInstallation{ID: "microsoft-visual-studio-2013", Products: []SuiteProduct{{Product: vsProduct("{OLD-CORE}", "Microsoft Visual Studio 2013 Devenv", "12.0.1", true), Role: SuiteProductCore}}}
+	products := []platform.MSIProduct{vsProduct("{SAT}", "Microsoft NuGet - Visual Studio 2013", "2.0.0", true)}
+	if !suiteOrphanedSatelliteGateNeeded(suite, products) {
+		t.Fatal("satellite outside the recovered Burn chain must still block file deletion")
+	}
+}
+
 func TestSuiteResidualCleanupIgnoresSharedProducts(t *testing.T) {
 	suite := &SuiteInstallation{Products: []SuiteProduct{
 		{Product: vsProduct("{SHARED}", "shared", "1", true), Role: SuiteProductShared},

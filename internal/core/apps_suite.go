@@ -559,11 +559,12 @@ func suiteOrphanedSatellitePresent(products []platform.MSIProduct, suiteID strin
 // SuiteOrphanedSatelliteRegistered is the hard disposal gate for productless
 // suite rows. It deliberately ignores shared MSIs: retained shared runtimes are
 // independent machine components and must not freeze unrelated suite leftovers.
+func suiteOrphanedSatelliteGateNeeded(suite *SuiteInstallation, products []platform.MSIProduct) bool {
+	return suite != nil && suiteOrphanedSatellitePresent(products, suite.ID)
+}
+
 func SuiteOrphanedSatelliteRegistered(ctx context.Context, suite *SuiteInstallation) bool {
-	if suite == nil || len(suite.Products) != 0 {
-		return false
-	}
-	return suiteOrphanedSatellitePresent(platform.ReadMSIProducts(ctx), suite.ID)
+	return suiteOrphanedSatelliteGateNeeded(suite, platform.ReadMSIProducts(ctx))
 }
 
 // SuiteFamilyProductsRegistered reports whether any product the suite profile

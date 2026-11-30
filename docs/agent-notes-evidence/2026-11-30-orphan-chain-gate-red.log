@@ -1,0 +1,4 @@
+# github.com/meimingqi222/quick-cleaner/internal/core [github.com/meimingqi222/quick-cleaner/internal/core.test]
+internal\core\apps_suite_test.go:214:6: undefined: suiteOrphanedSatelliteGateNeeded
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core [build failed]
+FAIL
