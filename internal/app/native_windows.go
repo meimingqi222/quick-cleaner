@@ -27,7 +27,7 @@ func appResidualsAllowed(ctx context.Context, a core.InstalledApp, items []core.
 		return core.ValidateDiscoveredResidualClean(ctx, a, items) == nil
 	}
 	if a.Suite != nil {
-		return !core.SuiteResidualCleanupBlocked(a.Suite, platform.MSIProductInstalled)
+		return suiteResidualCleanupAllowed(a.Suite, core.SuiteFamilyProductsRegistered(ctx, a.Suite.ID), platform.MSIProductInstalled)
 	}
 	if a.RegistrySubpath == "" {
 		return false
@@ -37,6 +37,13 @@ func appResidualsAllowed(ctx context.Context, a core.InstalledApp, items []core.
 	}
 	return !platform.AppRegistrationPresent(a.RegistryRoot.Label(), a.RegistrySubpath)
 }
+func suiteResidualCleanupAllowed(suite *core.SuiteInstallation, familyRegistered bool, installed func(string) bool) bool {
+	if familyRegistered {
+		return false
+	}
+	return !core.SuiteResidualCleanupBlocked(suite, installed)
+}
+
 func verifyResiduals(ctx context.Context, items []core.ResidualItem) ([]core.ResidualItem, error) {
 	return core.VerifyAppResiduals(ctx, items)
 }

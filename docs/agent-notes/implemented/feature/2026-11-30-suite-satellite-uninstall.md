@@ -15,7 +15,7 @@ Status: implemented
 1. 卫星只能搭核心的便车，**没有核心匹配时卫星证据不得单独创建套件**；否则其他代安装带来的名字含旧代标记的组件会凭空造出宿主恢复行。卫星证据两类：(a) 发布者与套件一致且名称含**代际专属**子串（`visual studio 2012` / `visual studio 11`——子串匹配天然不会误中 2013/2022 代）；(b) 人工审计的 satellite rule（发布者 + 名称 token，目前仅 `PreEmptive Solutions` + `preemptive analytics`）。共享运行时（SQL Server Compact 4.0 本体、VC++ runtime）永不进名单——同一产品族里集成工具该带走、运行时绝不能碰，这种分辨没有通用算法，只能人工审计。
 2. 执行序列 = 卫星先行 + 核心随后（`RecoveryProducts` 先排卫星）。卫星虽是健康产品，但它们是 Burn 链式安装的同批 MSI，走同一条 `IGNOREDEPENDENCIES=ALL` + 逐步核验路径——不是绕过，是复用已验证机制。卫星失败同样失败即停：静默跳过会重新制造本设计要消除的残留。
 3. 卫星版本号不参与套件版本显示（4.x/2.x 会污染 11.x）。
-4. **残留所有权闸门**（`apps_residual_windows_policy.go`）：扫描套件残留时重新枚举 MSI 产品，凡 profile 认领的家族成员（核心或卫星）仍在册，安装树从 Certain 降为 Possible——永不默认选中。闸门只覆盖 profile 已知的家族；对未知产品不做虚假检测（MSI InstallLocation 几乎总是空，组件级反向映射成本高且脆）。
+4. **残留所有权闸门**（`apps_residual_windows_policy.go`）：扫描套件残留时重新枚举 MSI 产品，凡 profile 认领的家族成员（核心或卫星）仍在册，安装树从 Certain 降为 Possible——永不默认选中；处置前的硬闸门也重新查询同一家族登记，哪怕套件行因没有核心而不携带卫星产品，只要家族 MSI 仍在册就拒绝删文件。闸门只覆盖 profile 已知的家族；对未知产品不做虚假检测（MSI InstallLocation 几乎总是空，组件级反向映射成本高且脆）。
 
 ## Alternatives considered
 
@@ -34,5 +34,6 @@ Status: implemented
 - `internal/core/apps_suite_test.go::TestSuiteRecoveryUninstallsSatellitesBeforeCore`
 - `internal/core/apps_residual_windows_test.go::TestSuiteInstallTreeDemotedWhileFamilyProductsRegistered`
 - `internal/core/apps_suite_test.go::TestVisualStudioSatellitesWithoutCoreDoNotCreateSuite`
+- `internal/app/native_windows_test.go::TestSuiteResidualCleanupBlockedWhileFamilyProductsRegistered`
 
-Proved: TDD 红证据——归组红 `docs/agent-notes-evidence/2026-11-30-suite-satellites-red.log`（卫星未入组、核心先于卫星执行），闸门红 `docs/agent-notes-evidence/2026-11-30-suite-residual-ownership-gate-red.log`（在册时树仍为 Certain=1）；实现后同 focused 测试全绿。反例全部取自参考真机真实产品名：`Entity Framework Tools for Visual Studio 2022`、`VS2010 Tools for Office Runtime`、`SQL Server Compact 4.0 运行时`、VS2022 `Setup WMI Provider` 均被锁在组外。真机复验：6 个卫星全部入组、缓存校验有效、套件行恢复可卸载；残留扫描中安装树在卫星在册期间正确降级 Possible，其余 1271 项归属不变。后续 VS2013/2015 实机暴露另一类证据：`Visual Studio 2012 Verification SDK` 可由后续代安装带入，卫星-only 曾凭空生成 VS2012 恢复套件；红绿证据见 `docs/agent-notes-evidence/2026-11-30-satellite-core-gate-red.log` / `2026-11-30-satellite-core-gate-green.log`。
+Proved: TDD 红证据——归组红 `docs/agent-notes-evidence/2026-11-30-suite-satellites-red.log`（卫星未入组、核心先于卫星执行），闸门红 `docs/agent-notes-evidence/2026-11-30-suite-residual-ownership-gate-red.log`（在册时树仍为 Certain=1）；实现后同 focused 测试全绿。反例全部取自参考真机真实产品名：`Entity Framework Tools for Visual Studio 2022`、`VS2010 Tools for Office Runtime`、`SQL Server Compact 4.0 运行时`、VS2022 `Setup WMI Provider` 均被锁在组外。真机复验：6 个卫星全部入组、缓存校验有效、套件行恢复可卸载；残留扫描中安装树在卫星在册期间正确降级 Possible，其余 1271 项归属不变。后续 VS2013/2015 实机暴露另一类证据：`Visual Studio 2012 Verification SDK` 可由后续代安装带入，卫星-only 曾凭空生成 VS2012 恢复套件；红绿证据见 `docs/agent-notes-evidence/2026-11-30-satellite-core-gate-red.log` / `2026-11-30-satellite-core-gate-green.log`；处置闸门制造型红绿见 `docs/agent-notes-evidence/2026-11-30-family-cleanup-gate-red.log` / `2026-11-30-family-cleanup-gate-green.log`。

@@ -1,0 +1,5 @@
+--- FAIL: TestSuiteResidualCleanupBlockedWhileFamilyProductsRegistered (0.00s)
+    native_windows_test.go:15: registered suite family products must block file deletion even when the suite row has no core products
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.735s
+FAIL

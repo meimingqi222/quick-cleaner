@@ -373,7 +373,7 @@ func scanWindowsAppResiduals(ctx context.Context, app InstalledApp, reader windo
 	}
 	c := newWindowsResidualContext(app, snapshot)
 	if app.Suite != nil {
-		c.suiteFamilyInstalled = suiteFamilyProductsRegistered(ctx, app.Suite.ID)
+		c.suiteFamilyInstalled = SuiteFamilyProductsRegistered(ctx, app.Suite.ID)
 	}
 	items := scanWindowsResidualFiles(ctx, app, c, reader, roots)
 	items = append(items, scanWindowsResidualRegistry(ctx, app, c, reader)...)

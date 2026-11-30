@@ -544,10 +544,10 @@ func burnBundleCoveredBySuite(record platform.AppRecord, suites []InstalledApp) 
 	return false
 }
 
-// suiteFamilyProductsRegistered reports whether any product the suite profile
+// SuiteFamilyProductsRegistered reports whether any product the suite profile
 // claims — core or satellite — is still registered with Windows Installer.
-// Residual scanning uses it as the ownership gate for the install tree.
-func suiteFamilyProductsRegistered(ctx context.Context, suiteID string) bool {
+// Residual scanning and disposal use it as the ownership gate for the install tree.
+func SuiteFamilyProductsRegistered(ctx context.Context, suiteID string) bool {
 	for _, profile := range builtInSuiteProfiles() {
 		if profile.ID != suiteID {
 			continue
