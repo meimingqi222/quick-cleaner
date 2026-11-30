@@ -10,6 +10,8 @@ Status: implemented
 
 规则写入 `AGENTS.md`：状态横幅、徽章、警告必须附带用户能执行的动作或指向动作的路径；用户看完问「所以呢？我该做什么？」而答案是什么都做不了的提示，要么给它动作，要么不显示。
 
+同日第二例：垃圾清理页的「部分统计」徽章（`junkBadge` + `junkCopy.partial`）。发现式扫描受内部时间预算 `DiscoveryBudget` 限制，超预算即 partial——预算是程序内部常量，用户重扫多少次结果都一样，按收紧后的判据（重扫后仍在）同样是死胡同。`category.Partial` 事实保留在 core，且尺寸行的「≥」前缀保留——它不是提示而是数字精度的诚实表达（下界语义），不构成对用户的索求。
+
 「部分索引」徽章全链路移除：`DiskPage.Partial` 字段、横幅渲染、`diskCopy.partial` 文案、app 层两处赋值（`disk.go` 扫描完成与索引刷新）。`BlockedSubtrees` 采集事实保留在 core（它是索引完整性事实，可供将来可操作化使用），只是不再以不可操作的形式呈现。可操作的横幅保留：`stale`（索引过期 · 重新扫描以更新——动作明确）不受影响。ui-gallery 的 details 演示位改用 stale 横幅。
 
 注意 `internal/ui/junk.go` 的 `category.Partial` 是清理结果的部分完成状态（另一种语义），与本徽章无关，未动。
@@ -27,5 +29,6 @@ Status: implemented
 ## Verification
 
 - `internal/ui/disk_page_test.go::TestDiskPageStaleBannerLocalization`（更新后只覆盖 stale 横幅）与磁盘页快照测试全绿；编译期保证：`Partial` 字段已不存在，任何重新引入都会立即构建失败
+- `internal/ui/junk_test.go::TestJunkPageSelectionAndIndependentActions` 新增缺席断言：分类带 partial 事实时不得渲染徽章
 
-Proved: 需求删除型变更，红状态即用户截图中的「部分索引」横幅（2026-11-30 125159 截图）。移除后 `go build ./...` 通过且全部 `Partial` 引用（除 junk 分类的同名异义字段）清零，ui/app 测试转绿。
+Proved: 双重证据。磁盘页为需求删除型变更，红状态即用户截图中的「部分索引」横幅（2026-11-30 125159 截图），移除后构建通过、引用清零。垃圾页为制造型红跑：仅恢复 `junk.go`+`junk_i18n.go` 的徽章渲染（保留新测试），focused 测试红成 `dead-end partial badge is back`，证据存于 `docs/agent-notes-evidence/2026-11-30-junk-partial-badge-red.log`；恢复后同 focused 转绿。
