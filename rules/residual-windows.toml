@@ -20,14 +20,14 @@ registered_apps_keys = ['SOFTWARE\RegisteredApplications']
 # 用户环境变量：只认当前用户的环境键，删除只删值不删键。
 user_environment_keys = ['Environment']
 mui_cache_keys = ['Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache']
-app_compat_keys = ['SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers', 'SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Compatibility Assistant\\Store']
+app_compat_keys = ['SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers', 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store']
 # 外壳扩展锚点：这些父键下的子键名/默认值是 GUID，与安装登记比对筛出残留。
-shell_extension_parents = ['SOFTWARE\\Classes\\*\\shellex\\ContextMenuHandlers', 'SOFTWARE\\Classes\\*\\shellex\\PropertySheetHandlers', 'SOFTWARE\\Classes\\Directory\\shellex\\ContextMenuHandlers', 'SOFTWARE\\Classes\\Directory\\Background\\shellex\\ContextMenuHandlers', 'SOFTWARE\\Classes\\Folder\\shellex\\ContextMenuHandlers', 'SOFTWARE\\Classes\\AllFilesystemObjects\\shellex\\ContextMenuHandlers', 'SOFTWARE\\Classes\\Drive\\shellex\\ContextMenuHandlers', 'SOFTWARE\\Classes\\lnkfile\\shellex\\ContextMenuHandlers', 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ShellIconOverlayIdentifiers', 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects']
-shell_extension_approved_keys = ['SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved']
+shell_extension_parents = ['SOFTWARE\Classes\*\shellex\ContextMenuHandlers', 'SOFTWARE\Classes\*\shellex\PropertySheetHandlers', 'SOFTWARE\Classes\Directory\shellex\ContextMenuHandlers', 'SOFTWARE\Classes\Directory\Background\shellex\ContextMenuHandlers', 'SOFTWARE\Classes\Folder\shellex\ContextMenuHandlers', 'SOFTWARE\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers', 'SOFTWARE\Classes\Drive\shellex\ContextMenuHandlers', 'SOFTWARE\Classes\lnkfile\shellex\ContextMenuHandlers', 'SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers', 'SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects']
+shell_extension_approved_keys = ['SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved']
 # COM 类 / TypeLib 根：扫描器在其下枚举 CLSID/TypeLib 子键，按 InprocServer32 /
 # LocalServer32 / TypeLib 文件路径落在安装目录筛残留。HKCU 用同名单数形式（小写
 # Software）由扫描器派生。
-com_classes_roots = ['SOFTWARE\\Classes', 'SOFTWARE\\Classes\\WOW6432Node']
+com_classes_roots = ['SOFTWARE\Classes', 'SOFTWARE\Classes\WOW6432Node']
 
 # 公共目录 / 骨架文件夹的归一化名。拿它们做反向包含匹配会把桌面、
 # 开始菜单根目录整棵当成某软件的残留。

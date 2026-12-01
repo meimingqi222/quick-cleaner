@@ -411,6 +411,40 @@ func TestWindowsResidualCOMOwnershipAndShellLinks(t *testing.T) {
 	if !slices.ContainsFunc(items, func(i ResidualItem) bool { return strings.HasSuffix(i.Kind.Path, "Fixture.Object") }) || !slices.ContainsFunc(items, func(i ResidualItem) bool { return strings.Contains(i.Kind.Path, "TypeLib") }) {
 		t.Fatal("missing ProgID/TypeLib")
 	}
+	for _, item := range items {
+		if strings.Contains(item.Kind.Path, `\\`) {
+			t.Fatalf("emitted registry path contains double backslash that cleaner rejects: %q", item.Kind.Path)
+		}
+	}
+}
+
+func TestWindowsResidualRegistryAnchorsHaveCleanPathSegments(t *testing.T) {
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		"run_keys", "app_paths_keys", "service_keys", "firewall_keys",
+		"tracing_keys", "heap_leak_keys", "installer_folder_keys", "registered_apps_keys",
+		"user_environment_keys", "mui_cache_keys", "app_compat_keys",
+		"shell_extension_parents", "shell_extension_approved_keys", "com_classes_roots",
+	}
+	for _, key := range keys {
+		values := snapshot.List("residual-windows", key)
+		if len(values) == 0 {
+			t.Fatalf("missing residual-windows anchor list %q", key)
+		}
+		for _, path := range values {
+			if path == "" || strings.ContainsAny(path, "/\x00\r\n") || strings.HasPrefix(path, `\`) || strings.HasSuffix(path, `\`) {
+				t.Fatalf("invalid registry anchor in %s: %q", key, path)
+			}
+			for _, part := range strings.Split(path, `\`) {
+				if part == "" || part == "." || part == ".." {
+					t.Fatalf("empty or dot registry path segment in %s: %q", key, path)
+				}
+			}
+		}
+	}
 }
 
 func TestWindowsResidualScanAndPostUninstallVerification(t *testing.T) {

@@ -65,6 +65,14 @@ func TestUninstallFailureNoticeExplainsAndKeepsTheCode(t *testing.T) {
 		t.Fatalf("registered notice lost the name: %q", registered.Get(core.Chinese))
 	}
 
+	appx := uninstallFailureNotice(&core.AppxUninstallError{Code: 0x80073cf3, Detail: "dependency conflict"})
+	if !strings.Contains(appx.Get(core.Chinese), "0x80073cf3") || !strings.Contains(appx.Get(core.Chinese), "未删除") {
+		t.Fatalf("appx notice = %q", appx.Get(core.Chinese))
+	}
+	if !strings.Contains(appx.Get(core.English), "0x80073cf3") || !strings.Contains(appx.Get(core.English), "nothing was deleted") {
+		t.Fatalf("english appx notice = %q", appx.Get(core.English))
+	}
+
 	// 没分类的失败保留原文：给它编一句翻译会掩盖平台真正说的话。
 	unknown := uninstallFailureNotice(errors.New("boom"))
 	if unknown.Get(core.Chinese) != "boom" || unknown.Get(core.English) != "boom" {

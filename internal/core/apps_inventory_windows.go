@@ -54,6 +54,11 @@ func ListInstalledAppsProgress(ctx context.Context, onList func([]InstalledApp))
 	})
 	apps = append(apps, suiteApps...)
 	report()
+	for _, record := range platform.ReadWindowsStoreApps(ctx) {
+		app := appFromRecord(record)
+		app.InstallDate, app.InstallDateRaw = ParseInstallDate(record.InstallDate)
+		apps = append(apps, app)
+	}
 	candidates := platform.ReadWindowsAppShortcuts(ctx)
 	snapshot, err := CurrentRules()
 	if err != nil {

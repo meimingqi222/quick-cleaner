@@ -146,7 +146,7 @@ func (r *Root) rebuildApps() {
 	r.apps.Apps = nil
 	var total, filtered uint64
 	for _, a := range r.installed {
-		row := view.AppsPageApp{ID: a.ID, Name: a.Name, Version: a.Version, Publisher: a.Publisher, Size: core.FmtSize(a.EstimatedSize), Discovered: a.Discovery != nil, CanUninstall: a.CanUninstall(), HasLocation: a.InstallLocation != nil, ManualUninstall: core.RequiresManualUninstall(a), UninstallDeletesData: core.UninstallDeletesUserData(a)}
+		row := view.AppsPageApp{ID: a.ID, Name: a.Name, Version: a.Version, Publisher: a.Publisher, Size: core.FmtSize(a.EstimatedSize), Discovered: a.Discovery != nil, StoreApp: a.IsAppxPackage(), CanUninstall: a.CanUninstall(), HasLocation: a.InstallLocation != nil, ManualUninstall: core.RequiresManualUninstall(a), UninstallDeletesData: core.UninstallDeletesUserData(a)}
 		if a.Suite != nil {
 			row.DeadRegistrations = len(core.DeadSuiteProducts(context.Background(), a.Suite.ID))
 		}
@@ -284,6 +284,11 @@ func (r *Root) requestUninstall(id string) {
 		body = core.NewText(
 			fmt.Sprintf("将通过 Windows Installer 缓存按 %d 个组件恢复卸载「%s」%s；不会用删除文件代替卸载，完成后扫描残留并由你确认清理。", count, a.Name, sizeStr),
 			fmt.Sprintf("Recover-uninstall \"%s\"%s through Windows Installer cached packages across %d components; files are never deleted as a substitute for uninstall. Leftovers are scanned afterward for your review.", a.Name, sizeStr, count),
+		)
+	} else if a.IsAppxPackage() {
+		body = core.NewText(
+			fmt.Sprintf("将通过 Windows 应用包管理器官方卸载「%s」%s（同时清除该商店应用的本地沙盒数据），完成后扫描剩余关联残留并由你确认清理。", a.Name, sizeStr),
+			fmt.Sprintf("This will uninstall \"%s\"%s via Windows Package Manager (also removing the Store app's local sandbox data), then scan any remaining leftovers for your review.", a.Name, sizeStr),
 		)
 	} else {
 		body = core.NewText(

@@ -29,7 +29,7 @@ const (
 type AppsPageApp struct {
 	ID, Name, Version, Publisher, LastUsed, InstalledDate, Size string
 	Icon                                                        *ui.Bitmap
-	Discovered, CanUninstall, HasLocation                       bool
+	Discovered, StoreApp, CanUninstall, HasLocation             bool
 	ManualUninstall, UninstallDeletesData                       bool
 	DeadRegistrations                                           int
 }
@@ -460,6 +460,12 @@ func (s AppsPage) appRow(c *ui.Context, a AppsPageActions, t appsPageCopy, app A
 						label := t.discovered
 						if app.CanUninstall {
 							label = t.official
+						}
+						ui.Text(c, label).FontSize(12).TextColor(outline)
+					} else if app.StoreApp {
+						label := t.storeApp
+						if app.Version != "" {
+							label += " · v" + app.Version
 						}
 						ui.Text(c, label).FontSize(12).TextColor(outline)
 					} else if app.Version != "" {

@@ -11,5 +11,6 @@ type AppRecord struct {
 	BundleCachePath, BundleProviderKey                                  *string
 	EstimatedSize                                                       uint64
 	RegistryRoot, RegistrySubpath                                       string
+	PackageFamilyName                                                   string
 	IsSystemComponent, UninstallerMissing                               bool
 }

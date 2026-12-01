@@ -50,8 +50,13 @@ type InstalledApp struct {
 	EstimatedSize                                                       uint64
 	RegistryRoot                                                        AppRegRoot
 	RegistrySubpath                                                     string
+	PackageFamilyName                                                   string
 	IsSystemComponent, UninstallerMissing                               bool
 	Suite                                                               *SuiteInstallation
+}
+
+func (a InstalledApp) IsAppxPackage() bool {
+	return a.Discovery == nil && a.RegistryRoot == AppSystem && a.RegistrySubpath != ""
 }
 
 func (a InstalledApp) CanUninstall() bool {
@@ -63,6 +68,9 @@ func (a InstalledApp) CanUninstall() bool {
 	}
 	if a.Discovery != nil {
 		return a.Discovery.Uninstaller != nil && !a.UninstallerMissing
+	}
+	if a.IsAppxPackage() {
+		return !a.UninstallerMissing
 	}
 	if runtime.GOOS == "darwin" {
 		return true
@@ -173,7 +181,7 @@ func (p AppFilterPreset) Matches(a InstalledApp, now uint64) bool {
 	case AppFilterUnused:
 		return IsRarelyUsed(a, now)
 	case AppFilterOrphan:
-		if a.Discovery != nil {
+		if a.Discovery != nil || a.IsAppxPackage() {
 			return a.UninstallerMissing
 		}
 		return a.UninstallerMissing || a.UninstallString == nil && a.QuietUninstallString == nil

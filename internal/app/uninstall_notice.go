@@ -46,6 +46,14 @@ func uninstallFailureNotice(err error) core.Text {
 			fmt.Sprintf("Component \"%s\" requires a reboot. Restart Windows, then run recovery uninstall again. No file-deletion fallback was used.", suiteReboot.ProductName),
 		)
 	}
+	var appxErr *core.AppxUninstallError
+	if errors.As(err, &appxErr) {
+		code := fmt.Sprintf("%#x", appxErr.Code)
+		return core.NewText(
+			fmt.Sprintf("Windows 应用包管理器卸载失败（%s）；未删除任何文件。请先关闭该应用后重试，或到「设置 → 应用」移除。", code),
+			fmt.Sprintf("Windows Package Manager failed to uninstall the Store app (%s); nothing was deleted. Close the app and retry, or remove it from Settings → Apps.", code),
+		)
+	}
 	var exited *core.UninstallerExitError
 	if errors.As(err, &exited) {
 		code := fmt.Sprintf("%#x", exited.Code)

@@ -35,6 +35,7 @@ func appFromRecord(record platform.AppRecord) InstalledApp {
 		InstallLocation: record.InstallLocation, DisplayIcon: record.DisplayIcon,
 		UninstallString: record.UninstallString, QuietUninstallString: record.QuietUninstallString,
 		EstimatedSize: record.EstimatedSize, RegistryRoot: root, RegistrySubpath: record.RegistrySubpath,
+		PackageFamilyName: record.PackageFamilyName,
 		IsSystemComponent: record.IsSystemComponent, UninstallerMissing: record.UninstallerMissing,
 	}
 }
@@ -52,9 +53,11 @@ func EnrichWindowsAppInventory(ctx context.Context, apps []InstalledApp, activit
 			for index := range jobs {
 				app := &apps[index]
 				used := appLastUsed(*app, activity, shortcuts)
+				var totalMeasured uint64
 				if location := DeduceInstallLocation(*app); location != nil {
 					used = max(used, activity.LookupOne(appLower(*location)), activity.LookupOne(appLower(filepath.Base(*location))))
 					size, accessed := measureAppDirectory(ctx, *location)
+					totalMeasured += size
 					used = max(used, accessed)
 					if app.InstallDate == nil {
 						if info, err := os.Stat(*location); err == nil {
@@ -64,11 +67,21 @@ func EnrichWindowsAppInventory(ctx context.Context, apps []InstalledApp, activit
 							app.InstallDateRaw, _ = strconv.ParseUint(created.Local().Format("20060102"), 10, 64)
 						}
 					}
-					app.EstimatedSize = max(app.EstimatedSize, size)
 					if app.InstallLocation == nil {
 						app.InstallLocation = location
 					}
 				}
+				if app.IsAppxPackage() && app.PackageFamilyName != "" {
+					if local, ok := platform.UserCacheDir(); ok {
+						pkgData := filepath.Join(local, "Packages", app.PackageFamilyName)
+						if info, err := os.Stat(pkgData); err == nil && info.IsDir() {
+							dataSize, dataAccessed := measureAppDirectory(ctx, pkgData)
+							totalMeasured += dataSize
+							used = max(used, dataAccessed)
+						}
+					}
+				}
+				app.EstimatedSize = max(app.EstimatedSize, totalMeasured)
 				app.UninstallerMissing = appUninstallerMissing(*app)
 				if used > 0 {
 					app.LastUsedRaw = used
@@ -96,7 +109,7 @@ func mergeAppRegistrations(apps []InstalledApp) []InstalledApp {
 	out := make([]InstalledApp, 0, len(apps))
 	for _, app := range apps {
 		key := appLower(app.Name) + "_" + appLower(app.Version)
-		if app.Discovery != nil {
+		if app.Discovery != nil || app.IsAppxPackage() {
 			key = app.ID
 		}
 		index, ok := byName[key]
@@ -129,7 +142,7 @@ func mergeAppLocations(apps []InstalledApp) []InstalledApp {
 	locations := make(map[string]int)
 	out := make([]InstalledApp, 0, len(apps))
 	for _, app := range apps {
-		if app.Discovery != nil || app.InstallLocation == nil || IsSystemRootDir(*app.InstallLocation) {
+		if app.Discovery != nil || app.IsAppxPackage() || app.InstallLocation == nil || IsSystemRootDir(*app.InstallLocation) {
 			out = append(out, app)
 			continue
 		}
@@ -155,7 +168,7 @@ func mergeAppLocations(apps []InstalledApp) []InstalledApp {
 }
 
 func DeduceInstallLocation(app InstalledApp) *string {
-	if app.Discovery != nil {
+	if app.Discovery != nil || app.IsAppxPackage() {
 		return app.InstallLocation
 	}
 	if app.InstallLocation != nil {
@@ -211,6 +224,9 @@ func appUninstallerMissing(app InstalledApp) bool {
 		}
 		info, err := os.Stat(app.Discovery.Uninstaller.Executable)
 		return err != nil || !info.Mode().IsRegular()
+	}
+	if app.IsAppxPackage() {
+		return false
 	}
 	command := app.QuietUninstallString
 	if command == nil {

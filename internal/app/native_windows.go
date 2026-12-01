@@ -14,6 +14,9 @@ func uninstallApp(a core.InstalledApp) error {
 	if a.Discovery != nil {
 		return core.RunDiscoveredAppUninstallerReported(a).Result
 	}
+	if a.IsAppxPackage() {
+		return core.RunStoreAppUninstallerReported(a).Result
+	}
 	return core.RunRegisteredAppUninstallerReported(a).Result
 }
 func scanAppResiduals(ctx context.Context, a core.InstalledApp) (core.ResidualScanResult, error) {
@@ -28,6 +31,9 @@ func appResidualsAllowed(ctx context.Context, a core.InstalledApp, items []core.
 	}
 	if a.Suite != nil {
 		return suiteResidualCleanupAllowed(a.Suite, core.SuiteOrphanedSatelliteRegistered(ctx, a.Suite), platform.MSIProductInstalled)
+	}
+	if a.IsAppxPackage() {
+		return !platform.WindowsStoreAppPresent(a.RegistrySubpath)
 	}
 	if a.RegistrySubpath == "" {
 		return false

@@ -30,6 +30,37 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 				push(path, ResidualShortcut, Certain, false)
 			}
 		}
+	} else if app.IsAppxPackage() {
+		// MSIX package roots under WindowsApps are OS-managed (TrustedInstaller)
+		// and must never be proposed for direct residual deletion. Capture only
+		// the per-user sandbox data directory so verification sees if any remains.
+		if app.PackageFamilyName != "" && roots.local != "" {
+			packagesRoot := filepath.Join(roots.local, "Packages")
+			pkgData := filepath.Join(packagesRoot, app.PackageFamilyName)
+			if confined, err := ConfinedRulePath(packagesRoot, pkgData); err == nil && confined {
+				push(pkgData, ResidualAppDataDir, Certain, true)
+			}
+		}
+		// Some Store apps use a display name that differs from their package name
+		// (for example DisplayName "ChatGPT" with package "OpenAI.Codex") and also
+		// write non-sandboxed data under %APPDATA%/%LOCALAPPDATA%. Surface exact
+		// package-name segments as Possible only so shared CLI/companion data is
+		// never preselected automatically.
+		if vendor, product := storeAppPackageNameHints(app.RegistrySubpath, c.list("generic_folder_names")); product != "" {
+			for _, root := range roots.data {
+				candidates := []string{filepath.Join(root, product)}
+				if vendor != "" {
+					candidates = append(candidates, filepath.Join(root, vendor, product))
+				}
+				for _, path := range candidates {
+					md, err := os.Lstat(path)
+					confined, confErr := ConfinedRulePath(root, path)
+					if err == nil && md.IsDir() && !ruleEvidenceLink(md) && confined && confErr == nil {
+						push(path, ResidualLikelyAppDataDir, Possible, true)
+					}
+				}
+			}
+		}
 	} else if app.InstallLocation != nil {
 		installConfidence := Certain
 		if c.suiteFamilyInstalled {
@@ -214,4 +245,54 @@ func pushFamilyDirectory(ctx context.Context, dir string, generations []string, 
 	for _, child := range owned {
 		push(child, source, confidence, true)
 	}
+}
+
+func storeAppPackageNameHints(packageFullName string, generic []string) (vendor, product string) {
+	pkgName, _, _ := strings.Cut(packageFullName, "_")
+	rawParts := strings.Split(pkgName, ".")
+	parts := make([]string, 0, len(rawParts))
+	for _, part := range rawParts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	isNoise := func(s string) bool {
+		switch asciiLower(s) {
+		case "windows", "desktop", "app", "store", "client", "main", "com", "org", "net", "io", "dev", "sdk", "runtime":
+			return true
+		}
+		return false
+	}
+	for len(parts) > 0 && isNoise(parts[len(parts)-1]) {
+		parts = parts[:len(parts)-1]
+	}
+	validSegment := func(s string) bool {
+		if s == "" || strings.ContainsAny(s, `\/:`) || !IsSafeAppToken(s) {
+			return false
+		}
+		// Reject opaque Store publisher/product IDs that start with digits or are hex hashes.
+		if s[0] >= '0' && s[0] <= '9' {
+			return false
+		}
+		if windowsResidualToken(s) != s {
+			return false
+		}
+		if slices.Contains(generic, windowsResidualName(s)) {
+			return false
+		}
+		return !isNoise(s)
+	}
+	if len(parts) == 0 {
+		return "", ""
+	}
+	candProduct := parts[len(parts)-1]
+	if !validSegment(candProduct) {
+		return "", ""
+	}
+	candVendor := ""
+	if len(parts) >= 2 && validSegment(parts[len(parts)-2]) && !strings.EqualFold(parts[len(parts)-2], candProduct) {
+		candVendor = parts[len(parts)-2]
+	}
+	return candVendor, candProduct
 }

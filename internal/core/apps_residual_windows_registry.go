@@ -14,7 +14,7 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 	value := func(root AppRegRoot, path, name string, source ResidualSource, confidence Confidence) {
 		out = append(out, NewResidualItem(ResidualKind{Type: ResidualRegistryValue, Root: root, Path: path, Name: name}, source, confidence))
 	}
-	if app.RegistrySubpath != "" && r.KeyExists(app.RegistryRoot.Label(), app.RegistrySubpath) {
+	if !app.IsAppxPackage() && app.RegistrySubpath != "" && r.KeyExists(app.RegistryRoot.Label(), app.RegistrySubpath) {
 		key(app.RegistryRoot, app.RegistrySubpath, ResidualUninstallEntry, Certain)
 	}
 	for _, root := range []AppRegRoot{AppHKCU, AppHKLM, AppHKLM32} {
