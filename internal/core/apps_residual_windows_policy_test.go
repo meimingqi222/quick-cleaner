@@ -744,3 +744,201 @@ func TestWindowsResidualServiceOwnershipUsesExecutablePath(t *testing.T) {
 		t.Fatalf("service ownership should recognize only the installed executable: %+v", items)
 	}
 }
+
+func TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps(t *testing.T) {
+	// 1. Shared user environment variables (especially HKCU\Environment\Path)
+	// and multi-entry semicolon lists containing foreign paths must never be
+	// claimed for whole-value deletion.
+	ollamaInstall := `C:\Users\alice\AppData\Local\Programs\Ollama`
+	ollamaApp := InstalledApp{Name: "Ollama version 0.40.19", InstallLocation: &ollamaInstall}
+	snapshot, err := CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newWindowsResidualContext(ollamaApp, snapshot)
+	c.exes = []string{"ollama.exe", "customtool.exe"}
+	f := newWindowsResidualFixture()
+	f.values["HKCU:Environment"] = map[string]string{
+		"Path":         `C:\Users\alice\AppData\Local\Programs\Ollama;C:\Users\alice\go\bin`,
+		"PATHEXT":      `.COM;.EXE;.BAT`,
+		"TEMP":         `C:\Users\alice\AppData\Local\Temp`,
+		"SHARED_TOOLS": `C:\OtherTool\bin;C:\Users\alice\AppData\Local\Programs\Ollama`,
+		"OLLAMA_HOME":  `C:\Users\alice\AppData\Local\Programs\Ollama`,
+		"OLLAMA_MULTI": `C:\Users\alice\AppData\Local\Programs\Ollama;C:\Users\alice\AppData\Local\Programs\Ollama\bin`,
+	}
+	// App Paths pointing to a foreign directory must never be claimed solely by
+	// exe name collision, while an empty-target or install-owned entry remains valid.
+	appPaths := c.anchor("app_paths_keys")
+	f.subs["HKLM:"+appPaths] = []string{"customtool.exe", "ollama.exe"}
+	f.values["HKLM:"+appPaths+`\customtool.exe`] = map[string]string{"": `C:\OtherApp\customtool.exe`}
+	f.values["HKLM:"+appPaths+`\ollama.exe`] = map[string]string{"": `C:\Users\alice\AppData\Local\Programs\Ollama\ollama.exe`}
+	// Run key pointing to a Windows system binary must never be claimed by name.
+	runKey := c.anchor("run_keys")
+	f.values["HKLM:"+runKey] = map[string]string{
+		"Ollama": `%SystemRoot%\System32\SecurityHealthSystray.exe`,
+	}
+
+	items := scanWindowsResidualRegistry(context.Background(), ollamaApp, c, f)
+	var envNames, appPathKeys []string
+	for _, item := range items {
+		switch item.Source {
+		case ResidualUserEnvEntry:
+			envNames = append(envNames, item.Kind.Name)
+		case ResidualAppPathsEntry:
+			appPathKeys = append(appPathKeys, item.Kind.Path[strings.LastIndexByte(item.Kind.Path, '\\')+1:])
+		case ResidualStartupEntry:
+			t.Fatalf("claimed Windows system Run entry: %+v", item)
+		}
+	}
+	slices.Sort(envNames)
+	if !slices.Equal(envNames, []string{"OLLAMA_HOME", "OLLAMA_MULTI"}) {
+		t.Fatalf("claimed user env vars = %v, want [OLLAMA_HOME OLLAMA_MULTI]", envNames)
+	}
+	if !slices.Equal(appPathKeys, []string{"ollama.exe"}) {
+		t.Fatalf("claimed App Paths = %v, want [ollama.exe]", appPathKeys)
+	}
+
+	// 2. Direct and fuzzy SOFTWARE config key scans must never claim Windows
+	// system namespaces (Classes, Policies, Clients, ODBC, OpenSSH, Microsoft)
+	// or shared hardware/platform roots for unrelated apps.
+	for _, appName := range []string{"Policies", "OpenSSH Policies", "Classes Manager"} {
+		ctx := windowsResidualTestContext(t, appName)
+		reg := newWindowsResidualFixture()
+		for _, root := range []string{"HKCU:Software", "HKLM:SOFTWARE", "HKLM32:SOFTWARE\\WOW6432Node"} {
+			reg.keys[root+`\Policies`] = true
+			reg.keys[root+`\Classes`] = true
+			reg.keys[root+`\OpenSSH`] = true
+			reg.subs[root] = []string{"Classes", "Policies", "Clients", "ODBC", "OpenSSH", "Microsoft", "Windows", "Google"}
+		}
+		for _, item := range scanWindowsResidualRegistry(context.Background(), InstalledApp{Name: appName}, ctx, reg) {
+			if item.Source == ResidualConfigRegKey || item.Source == ResidualLikelyConfigRegKey {
+				t.Fatalf("app %q claimed system/shared SOFTWARE key: %+v", appName, item)
+			}
+		}
+	}
+
+	// 3. RegisteredApplications must not claim Microsoft/Windows built-in entries
+	// when uninstalling an unrelated app whose name fuzzy-matches.
+	wmpCtx := windowsResidualTestContext(t, "Windows Media Player Legacy")
+	wmpFix := newWindowsResidualFixture()
+	regApps := wmpCtx.anchor("registered_apps_keys")
+	wmpFix.values["HKLM:"+regApps] = map[string]string{
+		"Windows Media Player": `SOFTWARE\Microsoft\MediaPlayer\Capabilities`,
+		"Custom Media Player":  `SOFTWARE\CustomVendor\MediaPlayer\Capabilities`,
+	}
+	for _, item := range scanWindowsResidualRegistry(context.Background(), InstalledApp{Name: "Windows Media Player Legacy", Publisher: "CustomVendor"}, wmpCtx, wmpFix) {
+		if item.Source == ResidualDefaultProgramsEntry && item.Kind.Name == "Windows Media Player" {
+			t.Fatalf("claimed built-in Microsoft RegisteredApplications entry: %+v", item)
+		}
+	}
+
+	// 4. Generic bundled runtime executables (python.exe, node.exe, etc.) must
+	// not enter c.exes as standalone ownership evidence.
+	dir := t.TempDir()
+	for _, name := range []string{"python.exe", "node.exe", "msedge.exe", "powershell.exe", "custom_unique_app.exe"} {
+		residualFixtureWrite(t, filepath.Join(dir, name), "exe")
+	}
+	bundledCtx := newWindowsResidualContext(InstalledApp{Name: "BundledApp", InstallLocation: &dir}, snapshot)
+	for _, forbidden := range []string{"python.exe", "node.exe", "msedge.exe", "powershell.exe"} {
+		if slices.Contains(bundledCtx.exes, forbidden) {
+			t.Errorf("generic runtime/tool %q entered c.exes: %v", forbidden, bundledCtx.exes)
+		}
+	}
+	if !slices.Contains(bundledCtx.exes, "custom_unique_app.exe") {
+		t.Fatalf("unique app exe missing from c.exes: %v", bundledCtx.exes)
+	}
+}
+
+func TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "Installed", "FixtureApp")
+	residualFixtureWrite(t, filepath.Join(install, "fixture.exe"), "app")
+
+	// Shared parent directory holding an uninstaller plus unrelated software must
+	// never be claimed as a Certain whole-directory ResidualUninstallerLeftover.
+	sharedDir := filepath.Join(root, "SharedTools")
+	sharedUninst := filepath.Join(sharedDir, "uninstall_fixture.exe")
+	residualFixtureWrite(t, sharedUninst, "uninst")
+	residualFixtureWrite(t, filepath.Join(sharedDir, "other_tool.exe"), "other")
+
+	// An app name in an external parent directory is insufficient evidence.
+	dedicatedDir := filepath.Join(root, "FixtureApp Uninstaller")
+	dedicatedUninst := filepath.Join(dedicatedDir, "unins000.exe")
+	residualFixtureWrite(t, dedicatedUninst, "uninst")
+
+	// Task XML referencing unexpanded %SystemRoot%\System32\fixture.exe must be
+	// treated as a Windows system file and never claimed by exe name.
+	tasks := filepath.Join(root, "Windows", "System32", "Tasks")
+	residualFixtureWrite(t, filepath.Join(tasks, "SystemRootTask"), `<Command>%SystemRoot%\System32\fixture.exe</Command>`)
+
+	roots := windowsResidualRoots{data: []string{filepath.Join(root, "data")}, system: filepath.Join(root, "Windows")}
+	appShared := InstalledApp{Name: "FixtureApp", InstallLocation: &install, UninstallString: &sharedUninst}
+	resShared, err := scanWindowsAppResiduals(context.Background(), appShared, newWindowsResidualFixture(), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range resShared.Items {
+		if item.Source == ResidualUninstallerLeftover && Norm(item.Kind.Path) == Norm(sharedDir) {
+			t.Fatalf("shared uninstaller parent directory claimed wholesale: %+v", item)
+		}
+		if item.Kind.Type == ResidualScheduledTask && strings.Contains(item.Kind.Path, "SystemRootTask") {
+			t.Fatalf("unexpanded %%SystemRoot%% task claimed by exe name: %+v", item)
+		}
+	}
+
+	appDedicated := InstalledApp{Name: "FixtureApp", InstallLocation: &install, UninstallString: &dedicatedUninst}
+	resDedicated, err := scanWindowsAppResiduals(context.Background(), appDedicated, newWindowsResidualFixture(), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(resDedicated.Items, func(i ResidualItem) bool {
+		return i.Source == ResidualUninstallerLeftover && i.Confidence == Possible && i.Kind.Type == ResidualFile && Norm(i.Kind.Path) == Norm(dedicatedUninst)
+	}) {
+		t.Fatalf("external uninstaller file missing: %+v", resDedicated.Items)
+	}
+}
+
+func TestWindowsResidualRejectsForeignEnvSegmentsAndRunArguments(t *testing.T) {
+	c := windowsResidualTestContext(t, "ExampleApp")
+	c.install = `c:\program files\exampleapp`
+	c.exes = []string{"example.exe"}
+	f := serviceEnvironmentFixture{newWindowsResidualFixture()}
+	f.values["HKCU:Environment"] = map[string]string{
+		"EXAMPLE_SHARED_TOOLS":  `C:\Program Files\ExampleApp\bin;D:\Other\example.exe`,
+		"EXAMPLE_ESCAPED_TOOLS": `C:\Program Files\ExampleApp\bin;C:\Program Files\ExampleApp\..\Other`,
+		"EXAMPLE_TOOLS":         `%ProgramFiles%\ExampleApp\bin;C:\Program Files\ExampleApp\tools`,
+	}
+	f.values["HKLM:"+c.anchor("run_keys")] = map[string]string{
+		"BackupAgent":     `C:\OtherVendor\backup.exe --include "%ProgramFiles%\ExampleApp\data"`,
+		"IndexAgent":      `C:\OtherVendor\index.exe --include "C:\Program Files\ExampleApp\data"`,
+		"OtherExampleExe": `C:\OtherVendor\example.exe`,
+		"OwnedStartup":    `"%ProgramFiles%\ExampleApp\example.exe" --quiet`,
+	}
+	var names []string
+	for _, item := range scanWindowsResidualRegistry(context.Background(), InstalledApp{Name: "ExampleApp"}, c, f) {
+		if item.Source == ResidualUserEnvEntry || item.Source == ResidualStartupEntry {
+			names = append(names, item.Kind.Name)
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"EXAMPLE_TOOLS", "OwnedStartup"}) {
+		t.Fatalf("environment and Run values claimed: %v", names)
+	}
+}
+
+func TestWindowsResidualUninstallerRequiresDirectoryOwnership(t *testing.T) {
+	root := t.TempDir()
+	guid := "{12345678-1234-1234-1234-1234567890AB}"
+	for _, name := range []string{guid, "ExampleApp Helpers"} {
+		parent := filepath.Join(root, name)
+		exe := filepath.Join(parent, "uninstall.exe")
+		residualFixtureWrite(t, exe, "uninstaller")
+		residualFixtureWrite(t, filepath.Join(parent, "shared.exe"), "other")
+		app := InstalledApp{Name: "ExampleApp", RegistrySubpath: `SOFTWARE\Example\ExampleApp`, UninstallString: &exe}
+		c := windowsResidualTestContext(t, app.Name)
+		items := scanWindowsResidualFiles(context.Background(), app, c, newWindowsResidualFixture(), windowsResidualRoots{})
+		if len(items) != 1 || items[0].Kind.Type != ResidualFile || items[0].Kind.Path != exe || items[0].Confidence != Possible {
+			t.Errorf("expected only the uninstaller file in %s: %+v", name, items)
+		}
+	}
+}

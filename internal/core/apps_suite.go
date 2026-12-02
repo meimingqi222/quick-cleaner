@@ -153,10 +153,13 @@ func suiteNameMentionsOtherGeneration(profile SuiteProfile, name string) bool {
 }
 
 func suiteProfileMatches(profile SuiteProfile, product platform.MSIProduct) bool {
-	return suiteProfileMatchesFields(profile, product.ProductName, product.Version, product.Publisher)
+	return !burnSharedProductName(product.ProductName) && suiteProfileMatchesFields(profile, product.ProductName, product.Version, product.Publisher)
 }
 
 func suiteSatelliteMatches(profile SuiteProfile, product platform.MSIProduct) bool {
+	if burnSharedProductName(product.ProductName) {
+		return false
+	}
 	name := asciiLower(product.ProductName)
 	if strings.EqualFold(strings.TrimSpace(product.Publisher), profile.Publisher) &&
 		slices.ContainsFunc(profile.GenerationTokens, func(token string) bool { return strings.Contains(name, token) }) {
@@ -260,6 +263,7 @@ func exactBurnSuiteProducts(bundleProviderKey string, products []platform.MSIPro
 	}
 	dependentsByCode := map[string][]string{}
 	claimedByTarget := map[string]bool{}
+	sharedNames := map[string]bool{}
 	for _, provider := range providers {
 		if !provider.PerMachine {
 			continue
@@ -270,6 +274,9 @@ func exactBurnSuiteProducts(bundleProviderKey string, products []platform.MSIPro
 		}
 		if _, installed := byCode[code]; !installed {
 			continue
+		}
+		if burnSharedProductName(provider.DisplayName) {
+			sharedNames[code] = true
 		}
 		if burnDependsOn(provider, bundleProviderKey) {
 			claimedByTarget[code] = true
@@ -286,7 +293,7 @@ func exactBurnSuiteProducts(bundleProviderKey string, products []platform.MSIPro
 			continue
 		}
 		product := byCode[code]
-		shared := burnSharedProductName(product.ProductName)
+		shared := sharedNames[code] || burnSharedProductName(product.ProductName)
 		for _, dependent := range dependents {
 			if !strings.EqualFold(dependent, bundleProviderKey) {
 				shared = true
@@ -496,32 +503,16 @@ func SuiteApps(products []platform.MSIProduct, records []platform.AppRecord, pro
 	return apps
 }
 
-func burnOwnedProductCode(provider platform.BurnDependencyProvider, bundleProviderKey string) (string, bool) {
-	code := strings.ToUpper(strings.TrimSpace(provider.ProductCode))
-	if code == "" || strings.EqualFold(code, bundleProviderKey) || burnSharedProductName(provider.DisplayName) {
-		return "", false
-	}
-	for _, dependent := range provider.Dependents {
-		if !strings.EqualFold(dependent, bundleProviderKey) {
-			return "", false
-		}
-	}
-	return code, burnDependsOn(provider, bundleProviderKey)
-}
-
-func burnOwnedProductCoverage(records []platform.AppRecord, providers []platform.BurnDependencyProvider) map[string]bool {
+func burnOwnedProductCoverage(records []platform.AppRecord, products []platform.MSIProduct, providers []platform.BurnDependencyProvider) map[string]bool {
 	covered := map[string]bool{}
 	for _, profile := range builtInSuiteProfiles() {
 		bundle, ok := bundleRecordForProfile(profile, records)
-		if !ok || bundle.BundleProviderKey == nil {
+		if !ok {
 			continue
 		}
-		bundleKey := strings.TrimSpace(*bundle.BundleProviderKey)
-		for _, provider := range providers {
-			if !provider.PerMachine {
-				continue
-			}
-			if code, owned := burnOwnedProductCode(provider, bundleKey); owned {
+		for _, member := range exactBurnSuiteProducts(strings.TrimSpace(*bundle.BundleProviderKey), products, providers) {
+			code := member.Product.ProductCode
+			if member.Role != SuiteProductShared {
 				covered[code] = true
 			}
 		}
@@ -579,7 +570,8 @@ func suiteOrphanedSatelliteGateNeeded(suite *SuiteInstallation, products []platf
 }
 
 func SuiteOrphanedSatelliteRegistered(ctx context.Context, suite *SuiteInstallation) bool {
-	return suiteOrphanedSatelliteGateNeeded(suite, platform.ReadMSIProducts(ctx))
+	products, complete := platform.ReadMSIProductInventory(ctx)
+	return !complete || suiteOrphanedSatelliteGateNeeded(suite, products)
 }
 
 // SuiteFamilyProductsRegistered reports whether any product the suite profile
@@ -590,7 +582,8 @@ func SuiteFamilyProductsRegistered(ctx context.Context, suiteID string) bool {
 		if profile.ID != suiteID {
 			continue
 		}
-		return slices.ContainsFunc(platform.ReadMSIProducts(ctx), func(product platform.MSIProduct) bool {
+		products, complete := platform.ReadMSIProductInventory(ctx)
+		return !complete || slices.ContainsFunc(products, func(product platform.MSIProduct) bool {
 			return suiteProfileClaims(profile, product)
 		})
 	}

@@ -111,15 +111,18 @@ func cleanWindowsResidualsWith(ctx context.Context, items []ResidualItem, progre
 			if ctx.Err() != nil || progress.Cancelled() {
 				return false
 			}
+			image = Norm(image)
 			for n, item := range items {
 				if item.Kind.Type != ResidualFile && item.Kind.Type != ResidualDirectory {
 					continue
 				}
 				scope := item.Kind.Path
+				matches := atOrUnder(image, Norm(scope))
 				if item.Kind.Type == ResidualFile {
 					scope = filepath.Dir(scope)
+					matches = image == Norm(item.Kind.Path)
 				}
-				if !IsProtectedResidualPath(scope) && !locked[Norm(item.Kind.Path)] && atOrUnder(Norm(image), Norm(scope)) && plans[n].Validate() == nil {
+				if matches && !IsProtectedResidualPath(scope) && !locked[Norm(item.Kind.Path)] && plans[n].Validate() == nil {
 					return true
 				}
 			}

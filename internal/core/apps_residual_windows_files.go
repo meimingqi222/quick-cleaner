@@ -208,14 +208,28 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 		name := asciiLower(filepath.Base(exe))
 		parent := filepath.Dir(exe)
 		if exe != "" && parent != "." && Norm(parent) != c.install && (strings.HasPrefix(name, "unins") || strings.Contains(name, "uninstall") || strings.Contains(name, "uninst")) {
-			push(parent, ResidualUninstallerLeftover, Certain, true)
+			if c.install != "" && atOrUnder(Norm(parent), c.install) && !IsProtectedResidualPath(parent) {
+				conf := Certain
+				if c.suiteFamilyInstalled {
+					conf = Possible
+				}
+				push(parent, ResidualUninstallerLeftover, conf, true)
+			} else {
+				push(exe, ResidualUninstallerLeftover, Possible, false)
+			}
 		}
 	}
 	return out
 }
 
 func windowsResidualSystemFile(path string) bool {
-	return strings.Contains(path, `\windows\system32\`) || strings.Contains(path, `\windows\syswow64\`) || strings.Contains(path, `\windows\winsxs\`)
+	return strings.Contains(path, `\windows\system32\`) ||
+		strings.Contains(path, `\windows\syswow64\`) ||
+		strings.Contains(path, `\windows\winsxs\`) ||
+		strings.Contains(path, `\windows\servicing\`) ||
+		strings.Contains(path, `%systemroot%\`) ||
+		strings.Contains(path, `%windir%\`) ||
+		strings.Contains(path, `\systemroot\`)
 }
 
 // pushFamilyDirectory decides what a version-stripped family directory proves.

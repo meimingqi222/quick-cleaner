@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -263,7 +264,11 @@ func TestBurnDependencyCoverageHidesOnlyOwnedImplementationMSIs(t *testing.T) {
 		{Key: "other", ProductCode: "{OTHER-PRODUCT}", DisplayName: "Microsoft Visual Studio 2013 Other", Dependents: []string{"{OTHER}"}, PerMachine: true},
 		{Key: "user-scope", ProductCode: "{USER-SCOPE}", DisplayName: "Microsoft Visual Studio 2013 User Claim", Dependents: []string{bundle}},
 	}
-	covered := burnOwnedProductCoverage(records, providers)
+	var products []platform.MSIProduct
+	for _, p := range providers {
+		products = append(products, platform.MSIProduct{ProductCode: p.ProductCode, ProductName: p.DisplayName})
+	}
+	covered := burnOwnedProductCoverage(records, products, providers)
 	if !covered["{CORE}"] {
 		t.Fatalf("owned implementation product not covered: %v", covered)
 	}
@@ -645,5 +650,33 @@ func TestSuiteRecoveryCoreFailureStillStopsEverything(t *testing.T) {
 	}
 	if slices.Contains(fake.calls, "{COREB}") {
 		t.Fatalf("core chain continued past failure: %v", fake.calls)
+	}
+}
+
+func TestSuiteFallbackExcludesSharedRuntime(t *testing.T) {
+	profile := builtInSuiteProfiles()[0]
+	shared := vsProduct("{SHARED}", "Microsoft .NET Framework Multi-Targeting Pack for Visual Studio 2012", "11.0", true)
+	core := vsProduct("{CORE}", "Microsoft Visual Studio 2012 Devenv", "11.0", true)
+	products := profileSuiteProducts(profile, []platform.MSIProduct{core, shared}, nil)
+	if len(products) != 1 || products[0].Product.ProductCode != core.ProductCode || suiteProfileClaims(profile, shared) {
+		t.Fatal("shared runtime claimed by fallback recovery or registration strip")
+	}
+}
+func TestBurnInventoryCoverageMergesProviderAliases(t *testing.T) {
+	bundle := burnTestRecord("Microsoft Visual Studio Community 2013", "12.0", "{BUNDLE}", "missing.exe")
+	providers := []platform.BurnDependencyProvider{
+		{ProductCode: "{ALIAS}", Dependents: []string{"{BUNDLE}"}, PerMachine: true},
+		{ProductCode: "{alias}", Dependents: []string{"{OTHER}"}, PerMachine: true},
+	}
+	if burnOwnedProductCoverage([]platform.AppRecord{bundle}, []platform.MSIProduct{{ProductCode: "{ALIAS}"}}, providers)["{ALIAS}"] {
+		t.Fatal("independently registered shared product hidden")
+	}
+}
+func TestSuiteCleanupRequiresCompleteMSIInventory(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	suite := &SuiteInstallation{ID: "microsoft-visual-studio-2012"}
+	if !SuiteOrphanedSatelliteRegistered(ctx, suite) || !SuiteFamilyProductsRegistered(ctx, suite.ID) {
+		t.Fatal("interrupted inventory treated as confirmed family absence")
 	}
 }

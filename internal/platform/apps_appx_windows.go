@@ -166,22 +166,15 @@ func withWinRTPackageManager(run func(pm *winrtObject) error) error {
 	return run(pm)
 }
 
-func appxQueryUserSID() (sid string, crossUser bool) {
-	token, err := windows.OpenCurrentProcessToken()
+func appxNeedsDesktopToken(token windows.Token, expected string) (bool, error) {
+	if expected == "" {
+		return false, fmt.Errorf("original user SID unavailable")
+	}
+	current, err := token.GetTokenUser()
 	if err != nil {
-		return "", false
+		return false, err
 	}
-	defer token.Close()
-	if !token.IsElevated() {
-		return "", false
-	}
-	if appExpectedSID(token) {
-		return "", false
-	}
-	if expected, ok := UserSID(); ok && expected != "" {
-		return expected, true
-	}
-	return "", false
+	return current.User.Sid.String() != expected, nil
 }
 
 func resolveIndirectDisplayName(fullName, pkgName, raw string) string {
@@ -342,7 +335,10 @@ func ReadWindowsStoreApps(ctx context.Context) []AppRecord {
 	if systemRoot == "" {
 		systemRoot = `C:\Windows`
 	}
-	userSID, _ := appxQueryUserSID()
+	userSID, ok := UserSID()
+	if !ok || userSID == "" {
+		return nil
+	}
 	var out []AppRecord
 	_ = withWinRTPackageManager(func(pm *winrtObject) error {
 		sidH, err := newHString(userSID)
@@ -391,6 +387,44 @@ func ReadWindowsStoreApps(ctx context.Context) []AppRecord {
 	return out
 }
 
+// WindowsStoreFamilyPresent treats unknown state as present. Package data
+// belongs to every version registered for the original desktop user.
+func WindowsStoreFamilyPresent(family string) bool {
+	sid, ok := UserSID()
+	if !ok || sid == "" || family == "" {
+		return true
+	}
+	present := true
+	err := withWinRTPackageManager(func(pm *winrtObject) error {
+		user, err := newHString(sid)
+		if err != nil {
+			return err
+		}
+		defer deleteHString(user)
+		name, err := newHString(family)
+		if err != nil {
+			return err
+		}
+		defer deleteHString(name)
+		var packages *winrtObject
+		hr, _, _ := syscall.SyscallN(pm.vtable[20], uintptr(unsafe.Pointer(pm)), user, name, uintptr(unsafe.Pointer(&packages)))
+		if int32(hr) < 0 || packages == nil {
+			return fmt.Errorf("FindPackagesForUser by family failed: %#x", uint32(hr))
+		}
+		defer packages.release()
+		var iter *winrtObject
+		hr, _, _ = syscall.SyscallN(packages.vtable[6], uintptr(unsafe.Pointer(packages)), uintptr(unsafe.Pointer(&iter)))
+		if int32(hr) < 0 || iter == nil {
+			return fmt.Errorf("IIterable.First failed: %#x", uint32(hr))
+		}
+		defer iter.release()
+		hasCurrent, known := winrtCallBool(iter, 7)
+		present = !known || hasCurrent
+		return nil
+	})
+	return err != nil || present
+}
+
 // WindowsStoreAppPresent checks whether packageFullName is still registered for
 // the desktop user. Query failures conservatively report true so residual cleanup
 // is never authorized when package state is unknown.
@@ -398,7 +432,10 @@ func WindowsStoreAppPresent(packageFullName string) bool {
 	if !ValidAppxPackageFullName(packageFullName) {
 		return true
 	}
-	userSID, _ := appxQueryUserSID()
+	userSID, ok := UserSID()
+	if !ok || userSID == "" {
+		return true
+	}
 	present := true
 	err := withWinRTPackageManager(func(pm *winrtObject) error {
 		sidH, err := newHString(userSID)
@@ -440,7 +477,16 @@ func UninstallWindowsStoreApp(packageFullName string) (uint32, string, error) {
 	if !ValidAppxPackageFullName(packageFullName) {
 		return 0, "", fmt.Errorf("invalid Store package identifier")
 	}
-	_, crossUser := appxQueryUserSID()
+	expected, _ := UserSID()
+	token, err := windows.OpenCurrentProcessToken()
+	if err != nil {
+		return 0, "", err
+	}
+	defer token.Close()
+	crossUser, err := appxNeedsDesktopToken(token, expected)
+	if err != nil {
+		return 0, "", err
+	}
 	if crossUser {
 		system, err := windows.GetSystemDirectory()
 		if err != nil {
@@ -458,7 +504,7 @@ func UninstallWindowsStoreApp(packageFullName string) (uint32, string, error) {
 	}
 	var resultCode uint32
 	var resultDetail string
-	err := withWinRTPackageManager(func(pm *winrtObject) error {
+	err = withWinRTPackageManager(func(pm *winrtObject) error {
 		pkgH, err := newHString(packageFullName)
 		if err != nil {
 			return err

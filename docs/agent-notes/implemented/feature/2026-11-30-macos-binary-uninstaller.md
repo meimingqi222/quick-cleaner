@@ -15,6 +15,8 @@ Status: implemented
 - **手动卸载引导**：对仍在 `manual_uninstall_bundle_ids` 的应用，列表按钮与右键菜单改显「卸载指引 / Guide」，点击后复用 `AppsPageApp.UninstallGuidance` 展示完整官方指引，保持不自动启动应用、不直接删除本体的约束。
 - **外接卷隔离**：`UserRuleRoots` 在 macOS 上显式提供 `volumes: "/Volumes"`，`externalVolumeTrashTargets` 按 `roots["volumes"]` 读取，空值不探测宿主机 `/Volumes`。
 
+2026-12-02：官方卸载器运行期间保留原包目录的文件描述符；执行完成后对该路径重新 Lstat，只有对象相同才送入废纸篓。描述符防止 inode 被重新使用。卸载器可改变目录内容或自行移除应用包。
+
 ## Alternatives considered
 
 **对 Docker 二进制使用 `[[script_uninstallers]]` 固定 SHA256。** Docker Desktop 每次发版二进制哈希都会变化，硬编码 SHA256 会导致每个新版本都失效；Apple 代码签名严格验签加 `TeamIdentifier` 锚定才是针对原生 Mach-O 卸载器的稳定信任根。
@@ -26,6 +28,10 @@ Status: implemented
 用户现在可以直接在 QuickCleaner 中一键调用 Docker Desktop 官方卸载器完成卸载并进入残留复核；真正只能手动卸载的应用在列表中提前标注为「卸载指引」并给出完整指引；挂有外接盘的 macOS 环境也能稳定通过 `go test -race ./...`。
 
 ## Verification
+
+- `internal/core/apps_binary_uninstall_test.go::TestReviewedUninstallTrashesOnlyOriginalBundle`
+
+Proved: 两个临时目录模拟原包和同名替换包。修复前清理回调收到替换目录并返回成功。 见 `docs/agent-notes-evidence/2026-12-02-uninstall-and-prune-review-red.log`。
 
 - `internal/core/apps_binary_uninstall_test.go::TestDockerBinaryUninstallerPolicyAndDataWarning`
 - `internal/core/apps_binary_uninstall_test.go::TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess`

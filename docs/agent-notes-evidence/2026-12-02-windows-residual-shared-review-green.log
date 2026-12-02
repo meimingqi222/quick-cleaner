@@ -1,0 +1,38 @@
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/selected
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/directory
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/missing-identity
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/replaced
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/after-process-shutdown
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/after-service-shutdown
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/trash-error
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/false-trash-success
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/cancelled
+=== RUN   TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/protected
+--- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle (0.07s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/selected (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/directory (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/missing-identity (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/replaced (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/after-process-shutdown (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/after-service-shutdown (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/trash-error (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/false-trash-success (0.01s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/cancelled (0.00s)
+    --- PASS: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/protected (0.00s)
+=== RUN   TestWindowsResidualRejectsForeignEnvSegmentsAndRunArguments
+--- PASS: TestWindowsResidualRejectsForeignEnvSegmentsAndRunArguments (0.00s)
+=== RUN   TestWindowsResidualUninstallerRequiresDirectoryOwnership
+--- PASS: TestWindowsResidualUninstallerRequiresDirectoryOwnership (0.01s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.291s
+=== RUN   TestWindowsResidualCleanRechecksEnvironmentValue
+=== RUN   TestWindowsResidualCleanRechecksEnvironmentValue/unchanged
+=== RUN   TestWindowsResidualCleanRechecksEnvironmentValue/foreign_path_added
+=== RUN   TestWindowsResidualCleanRechecksEnvironmentValue/unreadable
+--- PASS: TestWindowsResidualCleanRechecksEnvironmentValue (0.00s)
+    --- PASS: TestWindowsResidualCleanRechecksEnvironmentValue/unchanged (0.00s)
+    --- PASS: TestWindowsResidualCleanRechecksEnvironmentValue/foreign_path_added (0.00s)
+    --- PASS: TestWindowsResidualCleanRechecksEnvironmentValue/unreadable (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/platform	0.660s

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -14,15 +15,17 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
+var msiProductCode = regexp.MustCompile(`(?i)^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$`)
+
 // MSIPackedProductCode compresses a product code the way Windows Installer
 // names registration keys: hex fields 1-3 reversed character-wise, fields 4-5
 // nibble-swapped within each byte. Ground truth verified against the live
 // UserData\S-1-5-18\Products keys on 2026-11-30.
 func MSIPackedProductCode(code string) string {
-	hex := strings.ToUpper(strings.NewReplacer("{", "", "}", "", "-", "").Replace(code))
-	if len(hex) != 32 {
+	if !msiProductCode.MatchString(code) {
 		return ""
 	}
+	hex := strings.ToUpper(strings.ReplaceAll(code[1:len(code)-1], "-", ""))
 	var b strings.Builder
 	reverse := func(s string) {
 		for i := len(s) - 1; i >= 0; i-- {
@@ -94,7 +97,7 @@ func deadEvidenceFromError(suiteID string, err error) (DeadMSIProductEvidence, b
 	var step *SuiteStepError
 	if errors.As(err, &step) {
 		evidence.ProductCode, evidence.ProductName, evidence.Kind, evidence.ExitCode = step.ProductCode, step.ProductName, "step", step.ExitCode
-		return evidence, true
+		return evidence, !msiRetryableExit(step.ExitCode)
 	}
 	var incomplete *SuiteStepIncompleteError
 	if errors.As(err, &incomplete) {
@@ -116,9 +119,19 @@ func readDeadMSIEvidence(dir string) []DeadMSIProductEvidence {
 			continue
 		}
 		var evidence DeadMSIProductEvidence
-		if json.Unmarshal([]byte(line), &evidence) == nil && evidence.ProductCode != "" {
-			out = append(out, evidence)
+		if json.Unmarshal([]byte(line), &evidence) != nil || evidence.ProductCode == "" {
+			continue
 		}
+		switch evidence.Kind {
+		case "step":
+			if msiRetryableExit(evidence.ExitCode) {
+				continue
+			}
+		case "incomplete":
+		default:
+			continue
+		}
+		out = append(out, evidence)
 	}
 	return out
 }
@@ -131,19 +144,15 @@ func DeadSuiteProducts(ctx context.Context, suiteID string) []DeadMSIProductEvid
 	if !available {
 		return nil
 	}
-	return deadSuiteProducts(ctx, suiteID, dir, nativeStripFacts())
+	return deadSuiteProducts(ctx, suiteID, dir, platform.ReadMSIProduct)
 }
 
-type stripFacts interface {
-	installed(code string) bool
-	productName(code string) string
-}
-
-func deadSuiteProducts(ctx context.Context, suiteID, dir string, facts stripFacts) []DeadMSIProductEvidence {
+func deadSuiteProducts(ctx context.Context, suiteID, dir string, lookup func(string) (platform.MSIProduct, bool)) []DeadMSIProductEvidence {
 	var profile *SuiteProfile
-	for i, p := range builtInSuiteProfiles() {
+	for _, p := range builtInSuiteProfiles() {
 		if p.ID == suiteID {
-			profile = &builtInSuiteProfiles()[i]
+			profile = &p
+			break
 		}
 	}
 	if profile == nil {
@@ -152,13 +161,19 @@ func deadSuiteProducts(ctx context.Context, suiteID, dir string, facts stripFact
 	seen := map[string]bool{}
 	var out []DeadMSIProductEvidence
 	for _, evidence := range readDeadMSIEvidence(dir) {
-		if evidence.SuiteID != suiteID || seen[evidence.ProductCode] {
+		if ctx.Err() != nil {
+			return nil
+		}
+		code := strings.ToUpper(evidence.ProductCode)
+		if evidence.SuiteID != suiteID || seen[code] || !msiProductCode.MatchString(code) {
 			continue
 		}
-		seen[evidence.ProductCode] = true
-		if !facts.installed(evidence.ProductCode) {
+		seen[code] = true
+		product, installed := lookup(code)
+		if !installed || !suiteProfileClaims(*profile, product) {
 			continue
 		}
+		evidence.ProductName = product.ProductName
 		out = append(out, evidence)
 	}
 	return out
@@ -166,6 +181,7 @@ func deadSuiteProducts(ctx context.Context, suiteID, dir string, facts stripFact
 
 type suiteStripOps struct {
 	deleteKey   func(root, path string) error
+	keyAbsent   func(root, path string) bool
 	notFound    func(err error) bool
 	installed   func(code string) bool
 	productFact func(code string) (name, publisher, version string, ok bool)
@@ -203,9 +219,26 @@ func stripDeadMSIProductWithStore(ctx context.Context, productCode, suiteID stri
 	if !evidence {
 		return &SuiteStripGateError{ProductCode: productCode, Reason: "no typed death evidence recorded"}
 	}
+	packed := MSIPackedProductCode(productCode)
+	if packed == "" {
+		return &SuiteStripGateError{ProductCode: productCode, Reason: "unparseable product code"}
+	}
+	targets := [][2]string{
+		{"HKLM32", `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + productCode},
+		{"HKLM", `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + productCode},
+		{"HKLM", `SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\` + packed},
+	}
 	name, publisher, version, ok := ops.productFact(productCode)
 	if !ok {
-		// Already gone from registration: the strip goal is met, nothing to do.
+		// Older attempts may have removed Installer identity before the ARP keys.
+		for _, target := range targets {
+			if !ops.keyAbsent(target[0], target[1]) {
+				return &SuiteStripGateError{ProductCode: productCode, Reason: "remaining registration cannot be verified against live product facts"}
+			}
+		}
+		if ops.installed(productCode) {
+			return &SuiteStripVerifyError{ProductCode: productCode}
+		}
 		return nil
 	}
 	claimed := false
@@ -218,28 +251,17 @@ func stripDeadMSIProductWithStore(ctx context.Context, productCode, suiteID stri
 	if !claimed {
 		return &SuiteStripGateError{ProductCode: productCode, Reason: "product no longer claimed by the suite profile"}
 	}
-	packed := MSIPackedProductCode(productCode)
-	if packed == "" {
-		return &SuiteStripGateError{ProductCode: productCode, Reason: "unparseable product code"}
-	}
-	targets := [][2]string{
-		{"HKLM", `SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\` + packed},
-		{"HKLM32", `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + productCode},
-		{"HKLM", `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + productCode},
-	}
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		err := ops.deleteKey(target[0], target[1])
-		if err != nil {
-			// Absence is the goal, not the deletion act: a 32-bit product has
-			// no 64-bit ARP key, so one target is legitimately missing. The
-			// end-state verification below remains the real gate.
-			if ops.notFound != nil && ops.notFound(err) {
-				continue
-			}
+		if err != nil && (ops.notFound == nil || !ops.notFound(err)) {
 			return err
+		}
+		// Keep the Installer identity available for retry until both ARP views are clear.
+		if !ops.keyAbsent(target[0], target[1]) {
+			return &SuiteStripVerifyError{ProductCode: productCode}
 		}
 	}
 	if ops.installed(productCode) {

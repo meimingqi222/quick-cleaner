@@ -245,3 +245,34 @@ func TestRuleValidationRejectsBadBinaryUninstaller(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewedUninstallTrashesOnlyOriginalBundle(t *testing.T) {
+	root := t.TempDir()
+	original := filepath.Join(root, "original.app")
+	if err := os.Mkdir(original, 0755); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(root, "Docker.app")
+	if err := os.Mkdir(replacement, 0755); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	trash := func(string) error { called = true; return nil }
+	if err := trashRemainingBundle(replacement, info, trash); err == nil || called {
+		t.Fatalf("replacement must survive: error=%v trash called=%v", err, called)
+	}
+	if err := os.WriteFile(filepath.Join(original, "changed"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := trashRemainingBundle(original, info, trash); err != nil || !called {
+		t.Fatal("original bundle with changed contents should reach Trash")
+	}
+	called = false
+	if err := trashRemainingBundle(filepath.Join(root, "gone.app"), info, trash); err != nil || called {
+		t.Fatal("already absent bundle should succeed without Trash")
+	}
+}

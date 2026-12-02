@@ -59,6 +59,19 @@ func runReviewedBinaryIn(
 	if err != nil || !info.IsDir() || ruleEvidenceLink(info) {
 		return fmt.Errorf("application path cannot be verified: %s", location)
 	}
+	// Keep the original directory alive through uninstall so a replacement
+	// cannot acquire its inode before the Trash check.
+	if spec.TrashBundleAfter {
+		dir, err := os.Open(location)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		pinned, err := dir.Stat()
+		if err != nil || !os.SameFile(info, pinned) {
+			return fmt.Errorf("application bundle identity changed: %s", location)
+		}
+	}
 	plist := filepath.Join(location, "Contents", "Info.plist")
 	if confined, err := ConfinedRuleFile(location, plist); err != nil || !confined {
 		return fmt.Errorf("application identity unavailable: %s", location)
@@ -82,20 +95,32 @@ func runReviewedBinaryIn(
 		return err
 	}
 	if spec.TrashBundleAfter {
-		if _, err := os.Lstat(location); !os.IsNotExist(err) {
-			if err != nil {
-				return fmt.Errorf("application state cannot be verified after official uninstall: %w", err)
-			}
-			if trash == nil {
-				return errors.New("trash action unavailable after official uninstall")
-			}
-			if err := trash(location); err != nil {
-				return fmt.Errorf("official uninstall succeeded but removing application bundle failed: %w", err)
-			}
+		if err := trashRemainingBundle(location, info, trash); err != nil {
+			return err
 		}
 	}
 	if !waitForAppBundleRemoval(location) {
 		return fmt.Errorf("official uninstaller exited but application still exists or cannot be verified: %s", location)
+	}
+	return nil
+}
+
+func trashRemainingBundle(location string, original os.FileInfo, trash func(string) error) error {
+	current, err := os.Lstat(location)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("application state cannot be verified after official uninstall: %w", err)
+	}
+	if !current.IsDir() || ruleEvidenceLink(current) || !os.SameFile(original, current) {
+		return errors.New("application bundle was replaced during official uninstall")
+	}
+	if trash == nil {
+		return errors.New("trash action unavailable after official uninstall")
+	}
+	if err := trash(location); err != nil {
+		return fmt.Errorf("official uninstall succeeded but removing application bundle failed: %w", err)
 	}
 	return nil
 }

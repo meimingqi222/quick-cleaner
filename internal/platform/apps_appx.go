@@ -93,13 +93,10 @@ func appxFileURIToPath(raw string) string {
 		return raw
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(parsed.Scheme, "file") {
+	if err != nil || !strings.EqualFold(parsed.Scheme, "file") || (parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost")) {
 		return ""
 	}
 	path := parsed.Path
-	if unescaped, err := url.PathUnescape(path); err == nil {
-		path = unescaped
-	}
 	if len(path) >= 3 && path[0] == '/' && path[2] == ':' {
 		path = path[1:]
 	}

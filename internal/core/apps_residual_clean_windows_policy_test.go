@@ -107,6 +107,9 @@ func TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle(t *testing.T) {
 					if !allowed(path) {
 						t.Fatal("valid path not authorized")
 					}
+					if allowed(filepath.Join(root, "unrelated.exe")) {
+						t.Fatal("file cleanup authorized termination of a sibling process")
+					}
 					replace()
 					if allowed(path) {
 						t.Fatal("replacement authorized process termination")

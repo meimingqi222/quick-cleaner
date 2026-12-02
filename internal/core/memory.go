@@ -1,7 +1,6 @@
 package core
 
 import (
-	"runtime"
 	"runtime/debug"
 	"sync/atomic"
 	"testing"
@@ -38,9 +37,12 @@ func ReleaseMemoryToOS() {
 			}
 		}
 		time.Sleep(wait)
-		memoryReleasePending.Store(false)
-		runtime.GC()
-		debug.FreeOSMemory()
-		memoryReleaseLastNS.Store(time.Now().UnixNano())
+		finishMemoryRelease(debug.FreeOSMemory)
 	}()
+}
+
+func finishMemoryRelease(release func()) {
+	defer memoryReleasePending.Store(false)
+	release()
+	memoryReleaseLastNS.Store(time.Now().UnixNano())
 }

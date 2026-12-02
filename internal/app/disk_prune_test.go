@@ -524,3 +524,44 @@ func TestSwapReboundTreeReplacesHeapTreeAndPreservesPath(t *testing.T) {
 		t.Fatalf("disk rows not rebuilt after rebind: %+v", r.disk.Rows)
 	}
 }
+
+func TestDiskPruneRestoresDirectoryAcrossSlotReordering(t *testing.T) {
+	r, q := testRoot(t)
+	dir := t.TempDir()
+	vol := core.VolumeFromMountPoint(dir)
+	sub, gone := filepath.Join(dir, "projects"), filepath.Join(dir, "gone.bin")
+	entries := []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: sub, IsDir: true}, {Path: gone, Size: 1}}
+	old := core.SizeTreeFromSnapshot(vol, entries)
+	newer := core.SizeTreeFromSnapshot(vol, append([]core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "aaa"), IsDir: true}}, entries[1:]...))
+	r.tree, r.disk.Volume, r.disk.Loaded = old, vol, true
+	r.currentNode, _ = old.FindNodeByPath(sub)
+	r.searchTrees[vol.Mount] = old
+	r.diskOwner = &pruningDiskOwner{latest: &core.ScanResult{Volume: vol, Tree: newer}}
+	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
+	dispatchNext(t, q)
+	if got := r.tree.PathOf(r.currentNode); got != sub {
+		t.Fatalf("directory after prune = %q, want projects", filepath.Base(got))
+	}
+}
+
+func TestDiskIgnoresMappedTreeFromDifferentScan(t *testing.T) {
+	vol := core.VolumeFromMountPoint(t.TempDir())
+	original := core.NewSizeTree(vol, nil)
+	other := core.NewSizeTree(vol, []core.TreeIndexEntry{{IsDir: true, Used: true}, {Parent: 0, Name: "new", Size: 3, Used: true}})
+	cache, err := core.NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Save(vol, other, 1); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := cache.Load(vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := testRoot(t)
+	r.diskOwner = &stubDiskOwner{peeked: map[string]*core.ScanResult{vol.Mount: &loaded.Scan}}
+	if got := r.preferMappedTree(vol, original, false); got != original {
+		t.Fatal("adopted unrelated scan using original totals")
+	}
+}

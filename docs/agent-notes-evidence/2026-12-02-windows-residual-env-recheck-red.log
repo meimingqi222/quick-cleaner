@@ -1,0 +1,6 @@
+--- FAIL: TestWindowsResidualCleanRechecksEnvironmentValue (0.00s)
+    --- FAIL: TestWindowsResidualCleanRechecksEnvironmentValue/foreign_path_added (0.00s)
+        apps_residual_clean_windows_test.go:46: delete=true err=<nil>, want delete=false
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.822s
+FAIL

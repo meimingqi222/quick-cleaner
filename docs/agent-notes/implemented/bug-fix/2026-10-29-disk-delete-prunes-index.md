@@ -26,6 +26,8 @@ Rust 参照走 `prune_deleted_from_mft`：把确认删掉的路径从内存树�
 仍在盘上的目标（删除失败或被保护跳过）不摘除。取消清理时仍走旧的
 `disk.Loaded=false` 重扫路径（部分删除边界不可靠）。
 
+2026-12-02：后台索引可能在剪枝前完成重建，新快照中的相同槽位可以指向另一个目录。替换前从当前界面快照取得目录完整路径，替换后沿新树寻找路径上最深的存活目录。
+
 ## Alternatives considered
 
 - 保留全量重扫。Reproduces the reported UX bug on multi-second MFT volumes.
@@ -40,6 +42,10 @@ Rust 参照走 `prune_deleted_from_mft`：把确认删掉的路径从内存树�
 一棵树同步更新，FSEvents 之后也会补上同一笔删除。
 
 ## Verification
+
+- `internal/app/disk_prune_test.go::TestDiskPruneRestoresDirectoryAcrossSlotReordering`
+
+Proved: 在新快照前部插入一个目录后，旧实现把浏览位置从 projects 切到了 aaa。 见 `docs/agent-notes-evidence/2026-12-02-uninstall-and-prune-review-red.log`。
 
 - `internal/app/disk_prune_test.go::TestDiskDeletePrunesTreeAndKeepsPosition`
 

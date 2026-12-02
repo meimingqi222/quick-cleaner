@@ -1,0 +1,26 @@
+$ go test -v ./internal/core -run "TestWindowsSafetyPolicy|TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps|TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards"
+=== RUN   TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps
+    apps_residual_windows_policy_test.go:795: claimed user env vars = [OLLAMA_HOME OLLAMA_MULTI Path SHARED_TOOLS], want [OLLAMA_HOME OLLAMA_MULTI]
+--- FAIL: TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps (0.00s)
+=== RUN   TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards
+    apps_residual_windows_policy_test.go:882: shared uninstaller parent directory claimed wholesale: {Kind:{Type:1 Path:<TempDir>\SharedTools Bytes:11} Confidence:1 Source:UninstallerLeftover}
+--- FAIL: TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards (0.02s)
+=== RUN   TestWindowsSafetyPolicy
+    safety_test.go:43: not protected: Z:\Windows\Installer
+    safety_test.go:43: not protected: Z:\Windows\SystemApps\Shell
+    safety_test.go:43: not protected: C:\Program Files\Common Files
+    safety_test.go:43: not protected: C:\Program Files (x86)\Common Files
+    safety_test.go:43: not protected: C:\Program Files\WindowsApps
+    safety_test.go:43: not protected: C:\Program Files\WindowsApps\OpenAI.Codex_1.0\app.exe
+    safety_test.go:43: not protected: C:\Program Files\Windows Defender\MsMpEng.exe
+    safety_test.go:43: not protected: C:\Program Files\WindowsPowerShell\Modules
+    safety_test.go:43: not protected: C:\ProgramData\Microsoft
+    safety_test.go:43: not protected: C:\ProgramData\Package Cache
+    safety_test.go:43: not protected: C:\Users\Ömer\AppData\Local\Programs
+    safety_test.go:43: not protected: C:\Users\Ömer\AppData\Local\Packages
+    safety_test.go:43: not protected: C:\Users\Ömer\AppData\Local\Microsoft
+    safety_test.go:43: not protected: C:\Users\Ömer\AppData\Roaming\Microsoft
+    safety_test.go:43: not protected: C:\Users\Ömer\AppData\Roaming\Microsoft\Windows\Start Menu\Programs
+--- FAIL: TestWindowsSafetyPolicy (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.227s

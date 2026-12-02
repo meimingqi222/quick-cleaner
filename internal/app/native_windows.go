@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -33,7 +35,7 @@ func appResidualsAllowed(ctx context.Context, a core.InstalledApp, items []core.
 		return suiteResidualCleanupAllowed(a.Suite, core.SuiteOrphanedSatelliteRegistered(ctx, a.Suite), platform.MSIProductInstalled)
 	}
 	if a.IsAppxPackage() {
-		return !platform.WindowsStoreAppPresent(a.RegistrySubpath)
+		return storeResidualsAllowed(a, platform.WindowsStoreFamilyPresent)
 	}
 	if a.RegistrySubpath == "" {
 		return false
@@ -43,6 +45,15 @@ func appResidualsAllowed(ctx context.Context, a core.InstalledApp, items []core.
 	}
 	return !platform.AppRegistrationPresent(a.RegistryRoot.Label(), a.RegistrySubpath)
 }
+func storeResidualsAllowed(a core.InstalledApp, present func(string) bool) bool {
+	parts := strings.Split(a.RegistrySubpath, "_")
+	if !platform.ValidAppxPackageFullName(a.RegistrySubpath) || len(parts) != 5 || parts[0] == "" || parts[4] == "" {
+		return false
+	}
+	family := parts[0] + "_" + parts[4]
+	return strings.EqualFold(a.PackageFamilyName, family) && !present(family)
+}
+
 func suiteResidualCleanupAllowed(suite *core.SuiteInstallation, familyRegistered bool, installed func(string) bool) bool {
 	if familyRegistered {
 		return false

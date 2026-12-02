@@ -2059,3 +2059,11 @@ Paths: `internal/core/apps_residual_windows_registry.go`, `internal/platform/app
 
 - **规则**：`service_keys` 扫描与 `DeleteRegistry`/`StopService` 执行前都必须通过 `IsProtectedWindowsServiceImage` 检查服务 `ImagePath` 与 `Parameters\ServiceDll` 的原始值和展开值。以提取并归一化的镜像路径判断系统位置，命中系统目录或 `svchost.exe` 等系统宿主的服务一律拒绝。以展开后的可执行文件路径判断确定归属。执行前仅把明确不存在的键或值视为缺失，其余查询错误一律拒绝，单条值删除（如 `FirewallRules`）仍放行。
 - **禁止回退**：不能只匹配 `\windows\system32\` 字样、跳过盘符绝对路径的 `..` 归一化、把命令行参数当归属证据或吞掉注册表值读取错误。不能撤掉 `DeleteRegistry`/`StopService` 层的守卫（`RegDeleteTreeW` 遇父键 ACL 失败时会先把 `Parameters` 子键删残，直接打坏 `LicenseManager` 等系统服务）。不能改回服务名黑名单。
+
+## P151 Windows 残留不得整项删除共享环境变量、系统注册表根键或共享容器目录
+
+Note: `2026-12-02-windows-residual-shared-infrastructure.md`
+Paths: `internal/core/safety.go`, `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_files.go`, `internal/core/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`, `rules/residual-windows.toml`
+
+- **规则**：`HKCU\Environment` 中的系统/共享变量（`Path`/`TEMP`/`PATHEXT` 等）及含外部段的分号列表变量绝不能整条删除；`SOFTWARE` 直接与模糊配置匹配均须过 `windowsResidualBlockedVendorNamespace`，删除层硬拒绝系统根键/共享锚点键与 `\Microsoft\Windows\` 任务；`safety.go` 保护 `Local\Programs`、`Local\Packages`、`Common Files`、`WindowsApps`、`Windows\Installer` 本身及系统内置 `Program Files` 目录；`ResidualUninstallerLeftover` 须确认父目录归属且尊重 `suiteFamilyInstalled`；`App Paths` 默认值非空指向外部目录时绝不凭 exe 名抢删。
+- **禁止回退**：不能用 EXE 同名认领环境变量中的外部段，或跳过删除前的注册表值复核。不能用 Run 参数认领自启动项。不能把 `IsProtectedWindowsRegistryKey` / `IsProtectedWindowsRegistryValue` / `IsProtectedWindowsTask` 从平台删除层撤掉。不能仅凭卸载器父目录的名称或 GUID 认领整个目录，或把选中文件的进程终止范围扩大到父目录。不能把 `App Paths` 改回无条件 `|| contains(c.exes)`。

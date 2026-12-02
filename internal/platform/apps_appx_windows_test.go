@@ -5,6 +5,8 @@ package platform
 import (
 	"context"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestReadWindowsStoreAppsAndPresence(t *testing.T) {
@@ -31,6 +33,12 @@ func TestReadWindowsStoreAppsAndPresence(t *testing.T) {
 		t.Fatalf("expected at least one Store app icon to decode via AppIconPNG out of %d apps", len(apps))
 	}
 	first := apps[0]
+	if !WindowsStoreFamilyPresent(first.PackageFamilyName) {
+		t.Fatal("installed family reported absent")
+	}
+	if WindowsStoreFamilyPresent("NonExistent.QuickCleanerTest_8wekyb3d8bbwe") {
+		t.Fatal("empty package family query must report absence")
+	}
 	if !WindowsStoreAppPresent(first.RegistrySubpath) {
 		t.Fatalf("expected installed Store package to be present: %s", first.RegistrySubpath)
 	}
@@ -39,5 +47,26 @@ func TestReadWindowsStoreAppsAndPresence(t *testing.T) {
 	}
 	if !WindowsStoreAppPresent("invalid package name") {
 		t.Fatal("invalid package name must fail conservatively as present")
+	}
+}
+
+func TestStoreRemovalRequiresVerifiedUser(t *testing.T) {
+	if _, err := appxNeedsDesktopToken(0, "S-1-5-18"); err == nil {
+		t.Fatal("unreadable token authorized removal as current user")
+	}
+	token, err := windows.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer token.Close()
+	if _, err := appxNeedsDesktopToken(token, ""); err == nil {
+		t.Fatal("missing original SID authorized removal")
+	}
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cross, err := appxNeedsDesktopToken(token, user.User.Sid.String()); err != nil || cross {
+		t.Fatal("verified current user should use WinRT removal")
 	}
 }

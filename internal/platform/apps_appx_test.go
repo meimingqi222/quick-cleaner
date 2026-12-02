@@ -91,3 +91,12 @@ func TestAppxValidationAndParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestAppxLogoURIPreservesLiteralEscapes(t *testing.T) {
+	if got := appxFileURIToPath("file:///C:/Apps/100%2520/Logo.png"); got != `C:\Apps\100%20\Logo.png` {
+		t.Fatalf("logo path decoded twice: %q", got)
+	}
+	if got := appxFileURIToPath("file://server/share/Logo.png"); got != "" {
+		t.Fatal("remote logo treated as a local path")
+	}
+}

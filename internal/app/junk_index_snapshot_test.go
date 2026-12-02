@@ -113,3 +113,14 @@ func TestWindowsJunkPlanRefreshesViaOwnerOverCachedSearchTrees(t *testing.T) {
 		}
 	})
 }
+
+func TestJunkRefreshErrorDropsOnlyFailedMount(t *testing.T) {
+	root, other := core.VolumeFromMountPoint(t.TempDir()), core.VolumeFromMountPoint(t.TempDir())
+	old := core.SizeTreeFromSnapshot(root, []core.TreeSnapshotEntry{{Path: root.Mount, IsDir: true}})
+	keep := core.SizeTreeFromSnapshot(other, []core.TreeSnapshotEntry{{Path: other.Mount, IsDir: true}})
+	owner := &stubDiskOwner{errs: map[string]error{root.Mount: core.ErrSourceUnavailable}}
+	indexes, fresh := refreshJunkVolumeIndex(t.Context(), owner, root, []*core.SizeTree{old, keep})
+	if fresh != nil || !slices.Equal(indexes, []*core.SizeTree{keep}) {
+		t.Fatal("failed mount still supplies cached measurements")
+	}
+}

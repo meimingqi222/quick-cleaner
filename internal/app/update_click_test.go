@@ -91,3 +91,21 @@ func TestMygoConfigVersionMatchesProductVersion(t *testing.T) {
 		t.Fatalf("mygo.json version %q != internal/app Version %q", cfg.Version, Version)
 	}
 }
+
+func TestUpdateProgressDoesNotResaveSettings(t *testing.T) {
+	r, _ := testRoot(t)
+	saves := 0
+	r.save = func(core.Settings) { saves++ }
+	p := view.UpdatePreferences{LastCheckAt: new(int64(10)), SkippedVersion: new("2.0")}
+	r.applyUpdatePreferences(p)
+	p.LastCheckAt, p.SkippedVersion = new(int64(10)), new("2.0")
+	r.applyUpdatePreferences(p)
+	if saves != 1 {
+		t.Fatalf("identical preference values saved %d times", saves)
+	}
+	p.LastCheckAt = new(int64(11))
+	r.applyUpdatePreferences(p)
+	if saves != 2 {
+		t.Fatal("new check time was not saved")
+	}
+}

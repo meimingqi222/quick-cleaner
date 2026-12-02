@@ -16,8 +16,12 @@ func nativeSuiteStripOps(ctx context.Context) suiteStripOps {
 		deleteKey: func(root, path string) error {
 			return adapter.DeleteRegistry(root, path, "", false)
 		},
+		keyAbsent: func(root, path string) bool {
+			absent, known := adapter.RegistryAbsent(root, path, "", false)
+			return known && absent
+		},
 		notFound: func(err error) bool {
-			return errors.Is(err, syscall.ERROR_FILE_NOT_FOUND)
+			return errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) || errors.Is(err, syscall.ERROR_PATH_NOT_FOUND)
 		},
 		installed: platform.MSIProductInstalled,
 		productFact: func(code string) (name, publisher, version string, ok bool) {
@@ -29,13 +33,3 @@ func nativeSuiteStripOps(ctx context.Context) suiteStripOps {
 		},
 	}
 }
-
-type nativeStripFactsImpl struct{}
-
-func (nativeStripFactsImpl) installed(code string) bool { return platform.MSIProductInstalled(code) }
-func (nativeStripFactsImpl) productName(code string) string {
-	product, _ := platform.ReadMSIProduct(code)
-	return product.ProductName
-}
-
-func nativeStripFacts() stripFacts { return nativeStripFactsImpl{} }

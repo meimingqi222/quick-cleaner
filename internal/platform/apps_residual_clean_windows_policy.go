@@ -207,3 +207,106 @@ func checkProtectedWindowsService(root, path string, value bool, inspect func(se
 	}
 	return nil
 }
+
+// IsProtectedWindowsUserEnvVar reports whether an HKCU\Environment value name
+// is a Windows system or multi-program shared environment variable (such as
+// Path, TEMP, or PATHEXT) that must never be deleted as a whole value during
+// single-app residual cleanup.
+func IsProtectedWindowsUserEnvVar(name string) bool {
+	switch asciiLowerASCII(strings.TrimSpace(name)) {
+	case "path", "pathext", "temp", "tmp", "psmodulepath", "comspec",
+		"windir", "systemroot", "userprofile", "homedrive", "homepath",
+		"appdata", "localappdata", "programdata", "programfiles", "programfiles(x86)",
+		"commonprogramfiles", "commonprogramfiles(x86)", "public", "os",
+		"processor_architecture", "number_of_processors", "username", "userdomain",
+		"computername", "logonserver", "onedrive", "onedriveconsumer", "onedrivecommercial",
+		"pythonpath", "node_path", "classpath", "include", "lib", "libpath":
+		return true
+	}
+	return false
+}
+
+// IsProtectedWindowsRegistryValue reports whether a registry value deletion
+// targets a protected shared Windows value (for example HKCU\Environment\Path).
+func IsProtectedWindowsRegistryValue(root, path, name string, value bool) bool {
+	return value && root == "HKCU" && IsWindowsUserEnvironmentKey(path) && IsProtectedWindowsUserEnvVar(name)
+}
+
+// IsWindowsUserEnvironmentKey matches the registry path for user environment values.
+func IsWindowsUserEnvironmentKey(path string) bool {
+	return strings.EqualFold(path, "Environment")
+}
+
+// IsProtectedWindowsRegistryKey reports whether a recursive key deletion targets
+// a top-level Windows registry hive section, system namespace, or shared anchor
+// key itself (such as SOFTWARE\Classes, SOFTWARE\Policies, or ...\Uninstall).
+// Deleting a specific application child key under those anchors remains allowed.
+func IsProtectedWindowsRegistryKey(root, path string, value bool) bool {
+	if value || !residualCleanRegistryPath(path) {
+		return false
+	}
+	norm := asciiLowerASCII(path)
+	switch norm {
+	case "software", "system", "environment", "control panel", "appevents",
+		"console", "keyboard layout", "network", "printers", "volatile environment",
+		"hardware", "sam", "security":
+		return true
+	}
+	// Normalize SOFTWARE\WOW6432Node\<rest> to SOFTWARE\<rest> so both views
+	// share the exact same protected anchor set.
+	if rest, ok := strings.CutPrefix(norm, `software\wow6432node`); ok {
+		if rest == "" {
+			return true
+		}
+		norm = "software" + rest
+	}
+	switch norm {
+	case `software\microsoft`, `software\windows`, `software\classes`,
+		`software\policies`, `software\clients`, `software\registeredapplications`,
+		`software\odbc`, `software\openssh`, `software\default`,
+		`software\classes\clsid`, `software\classes\typelib`,
+		`software\classes\wow6432node`, `software\classes\wow6432node\clsid`,
+		`software\classes\wow6432node\typelib`,
+		`software\classes\*`, `software\classes\directory`, `software\classes\folder`,
+		`software\classes\drive`, `software\classes\allfilesystemobjects`, `software\classes\lnkfile`,
+		`software\microsoft\windows`, `software\microsoft\windows\currentversion`,
+		`software\microsoft\windows\currentversion\run`,
+		`software\microsoft\windows\currentversion\runonce`,
+		`software\microsoft\windows\currentversion\uninstall`,
+		`software\microsoft\windows\currentversion\app paths`,
+		`software\microsoft\windows\currentversion\installer`,
+		`software\microsoft\windows\currentversion\installer\folders`,
+		`software\microsoft\windows\currentversion\explorer`,
+		`software\microsoft\windows\currentversion\shell extensions`,
+		`software\microsoft\windows\currentversion\shell extensions\approved`,
+		`software\microsoft\windows nt`, `software\microsoft\windows nt\currentversion`,
+		`software\microsoft\tracing`, `software\microsoft\radar`,
+		`software\microsoft\radar\heapleakdetection`,
+		`software\microsoft\radar\heapleakdetection\diagnosedapplications`:
+		return true
+	}
+	if rest, ok := strings.CutPrefix(norm, `system\`); ok {
+		cs, tail, hasTail := strings.Cut(rest, `\`)
+		if cs == "currentcontrolset" || strings.HasPrefix(cs, "controlset") {
+			if !hasTail {
+				return true
+			}
+			switch tail {
+			case "control", "services", "enum", "hardware profiles":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsProtectedWindowsTask reports whether a scheduled task path resides under
+// Microsoft's built-in \Microsoft\Windows\ subtree.
+func IsProtectedWindowsTask(name string) bool {
+	rel, ok := residualCleanTaskRelative(name)
+	if !ok {
+		return false
+	}
+	lower := asciiLowerASCII(rel)
+	return lower == `microsoft\windows` || strings.HasPrefix(lower, `microsoft\windows\`)
+}

@@ -1,0 +1,9 @@
+--- FAIL: TestDeadMSIListingRequiresCurrentOwnership (0.02s)
+    apps_suite_strip_test.go:283: dead registration list contains 3 rows or stale names
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.213s
+--- FAIL: TestStoreRemovalRequiresVerifiedUser (0.00s)
+    apps_appx_windows_test.go:55: unreadable token authorized removal as current user
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.643s
+FAIL

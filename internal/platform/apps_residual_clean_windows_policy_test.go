@@ -134,3 +134,66 @@ func TestWindowsResidualCleanProtectsSystemServices(t *testing.T) {
 		t.Fatalf("third-party service unexpectedly rejected: %v", err)
 	}
 }
+
+func TestWindowsResidualCleanProtectsSystemRegistryEnvAndTasks(t *testing.T) {
+	for _, envName := range []string{"Path", "PATH", "PATHEXT", "TEMP", "TMP", "PSModulePath", "COMSPEC", "OneDrive", "PYTHONPATH", "NODE_PATH"} {
+		if !IsProtectedWindowsUserEnvVar(envName) {
+			t.Errorf("protected env var missed: %q", envName)
+		}
+		if !IsProtectedWindowsRegistryValue("HKCU", "Environment", envName, true) {
+			t.Errorf("protected HKCU\\Environment value missed: %q", envName)
+		}
+	}
+	if IsProtectedWindowsUserEnvVar("OLLAMA_HOME") || IsProtectedWindowsRegistryValue("HKCU", "Environment", "OLLAMA_HOME", true) {
+		t.Fatal("app-specific env var wrongly blocked")
+	}
+
+	protectedKeys := []string{
+		`SOFTWARE`,
+		`SOFTWARE\Classes`,
+		`SOFTWARE\Policies`,
+		`SOFTWARE\Clients`,
+		`SOFTWARE\ODBC`,
+		`SOFTWARE\OpenSSH`,
+		`SOFTWARE\Microsoft`,
+		`SOFTWARE\Windows`,
+		`SOFTWARE\WOW6432Node`,
+		`SOFTWARE\WOW6432Node\Classes`,
+		`SOFTWARE\WOW6432Node\Policies`,
+		`SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`,
+		`SOFTWARE\Microsoft\Windows\CurrentVersion\Run`,
+		`SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths`,
+		`SOFTWARE\Classes\CLSID`,
+		`SYSTEM\CurrentControlSet\Services`,
+		`SYSTEM\ControlSet001\Control`,
+	}
+	for _, key := range protectedKeys {
+		if !IsProtectedWindowsRegistryKey("HKLM", key, false) {
+			t.Errorf("protected system registry key missed: %q", key)
+		}
+	}
+	allowedKeys := []string{
+		`SOFTWARE\FixtureVendor\FixtureApp`,
+		`SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FixtureApp`,
+		`SOFTWARE\Classes\CLSID\{12345678-1234-1234-1234-1234567890AB}`,
+		`SOFTWARE\Microsoft\Tracing\FixtureApp_RASAPI32`,
+		`SOFTWARE\Microsoft\RADAR\HeapLeakDetection\DiagnosedApplications\fixture.exe`,
+	}
+	for _, key := range allowedKeys {
+		if IsProtectedWindowsRegistryKey("HKLM", key, false) {
+			t.Errorf("valid app registry key wrongly blocked: %q", key)
+		}
+	}
+	// Value deletions under shared keys (such as Run or FirewallRules) are not
+	// whole-key deletions and remain allowed unless explicitly protected.
+	if IsProtectedWindowsRegistryKey("HKLM", `SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, true) {
+		t.Fatal("Run value deletion wrongly blocked as whole key")
+	}
+
+	if !IsProtectedWindowsTask(`\Microsoft\Windows\UpdateOrchestrator\Schedule Scan`) {
+		t.Fatal("built-in Microsoft\\Windows task not protected")
+	}
+	if IsProtectedWindowsTask(`\Vendor\FixtureTask`) {
+		t.Fatal("third-party task wrongly protected")
+	}
+}

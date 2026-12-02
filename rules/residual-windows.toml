@@ -1,5 +1,5 @@
 id = "residual-windows"
-version = 6
+version = 7
 platform = "windows"
 required = ["file", "registration"]
 
@@ -33,9 +33,18 @@ com_classes_roots = ['SOFTWARE\Classes', 'SOFTWARE\Classes\WOW6432Node']
 # 开始菜单根目录整棵当成某软件的残留。
 generic_folder_names = ["desktop", "documents", "downloads", "pictures", "videos", "music", "public", "users", "programs", "startup", "startmenu", "windows", "system", "system32", "temp", "tmp", "appdata", "programdata", "programfiles", "programfilesx86", "commonfiles", "common", "shared"]
 
-# 通用安装/更新程序文件名不能单独证明归属：EdgeUpdate、CCUpdate、
-# opera_autoupdate 等都包含 update.exe 子串。安装目录路径仍是确定证据。
-generic_executable_names = ["update.exe", "setup.exe", "install.exe", "installer.exe", "uninstall.exe", "uninstaller.exe", "unins000.exe", "unins001.exe"]
+# 通用安装/更新程序与常见捆绑运行时/系统工具文件名不能单独证明归属：
+# EdgeUpdate、CCUpdate、opera_autoupdate 等包含 update.exe，
+# 应用安装目录亦常捆绑 python.exe/node.exe/msedge.exe/helper.exe 等。
+# 安装目录路径仍是确定证据。
+generic_executable_names = [
+  "update.exe", "setup.exe", "install.exe", "installer.exe", "uninstall.exe", "uninstaller.exe", "unins000.exe", "unins001.exe",
+  "python.exe", "pythonw.exe", "node.exe", "npm.exe", "npx.exe", "git.exe", "bash.exe", "sh.exe",
+  "cmd.exe", "powershell.exe", "pwsh.exe", "java.exe", "javaw.exe", "msedge.exe", "chrome.exe", "firefox.exe",
+  "explorer.exe", "rundll32.exe", "regsvr32.exe", "msiexec.exe", "svchost.exe", "conhost.exe", "wsl.exe",
+  "7z.exe", "ffmpeg.exe", "curl.exe", "tar.exe", "ssh.exe",
+  "launcher.exe", "helper.exe", "cli.exe", "agent.exe", "service.exe", "daemon.exe", "crashpad_handler.exe", "squirrel.exe", "elevate.exe",
+]
 
 # qingjian-team/qingjian c08ae57 的 Inno Setup 登记与数据目录约定。
 # 必须同时匹配登记 ID、显示名、发布者；别名不进入模糊扫描。

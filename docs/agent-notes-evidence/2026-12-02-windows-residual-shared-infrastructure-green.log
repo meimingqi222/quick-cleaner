@@ -1,0 +1,15 @@
+$ go test -v ./internal/core -run "TestWindowsSafetyPolicy|TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps|TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards"
+=== RUN   TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps
+--- PASS: TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps (0.01s)
+=== RUN   TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards
+--- PASS: TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards (0.02s)
+=== RUN   TestWindowsSafetyPolicy
+--- PASS: TestWindowsSafetyPolicy (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.243s
+
+$ go test -v ./internal/platform -run "TestWindowsResidualCleanProtectsSystemRegistryEnvAndTasks"
+=== RUN   TestWindowsResidualCleanProtectsSystemRegistryEnvAndTasks
+--- PASS: TestWindowsResidualCleanProtectsSystemRegistryEnvAndTasks (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/platform	0.984s

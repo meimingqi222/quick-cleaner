@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -142,11 +143,30 @@ func readWindowsServiceImage(key registry.Key, name string) (string, string, err
 }
 
 func (r WindowsResidualCleanAdapter) DeleteRegistry(root, path, name string, value bool) error {
+	return r.deleteRegistry(root, path, name, value, [sha256.Size]byte{})
+}
+
+// DeleteUserEnvironmentValue verifies the value against the scan before deleting it.
+func (r WindowsResidualCleanAdapter) DeleteUserEnvironmentValue(name string, scannedHash [sha256.Size]byte) error {
+	return r.deleteRegistry("HKCU", "Environment", name, true, scannedHash)
+}
+
+func (r WindowsResidualCleanAdapter) deleteRegistry(root, path, name string, value bool, scannedHash [sha256.Size]byte) error {
 	if !residualCleanRegistryPath(path) {
 		return errors.New("Invalid residual registry path")
 	}
 	if err := r.Context.Err(); err != nil {
 		return err
+	}
+	if IsProtectedWindowsRegistryKey(root, path, value) {
+		return errors.New("Refusing to delete protected Windows system registry key")
+	}
+	if IsProtectedWindowsRegistryValue(root, path, name, value) {
+		return errors.New("Refusing to delete protected Windows system registry value")
+	}
+	checkEnv := value && root == "HKCU" && IsWindowsUserEnvironmentKey(path)
+	if checkEnv && scannedHash == [sha256.Size]byte{} {
+		return errors.New("Missing scan evidence for Windows environment variable")
 	}
 	if err := checkProtectedWindowsService(root, path, value, func(serviceKey string) (string, string, string, string, bool, error) {
 		return r.inspectWindowsService(root, serviceKey)
@@ -158,11 +178,18 @@ func (r WindowsResidualCleanAdapter) DeleteRegistry(root, path, name string, val
 		return err
 	}
 	if value {
-		key, err := registry.OpenKey(h, path, view|registry.SET_VALUE)
+		access := view | registry.SET_VALUE
+		if checkEnv {
+			access |= registry.QUERY_VALUE
+		}
+		key, err := registry.OpenKey(h, path, access)
 		if err != nil {
 			return err
 		}
 		defer key.Close()
+		if checkEnv {
+			return deleteWindowsEnvironmentValue(key, name, scannedHash)
+		}
 		return key.DeleteValue(name)
 	}
 	parent, leaf := "", path
@@ -183,6 +210,20 @@ func (r WindowsResidualCleanAdapter) DeleteRegistry(root, path, name string, val
 		return syscall.Errno(code)
 	}
 	return nil
+}
+
+func deleteWindowsEnvironmentValue(key interface {
+	GetStringValue(string) (string, uint32, error)
+	DeleteValue(string) error
+}, name string, scannedHash [sha256.Size]byte) error {
+	current, _, err := key.GetStringValue(name)
+	if err != nil {
+		return err
+	}
+	if sha256.Sum256([]byte(current)) != scannedHash {
+		return errors.New("Windows environment variable changed since scan")
+	}
+	return key.DeleteValue(name)
 }
 
 func residualCleanTaskPath(name string) (string, error) {
@@ -214,6 +255,9 @@ func (r WindowsResidualCleanAdapter) TaskAbsent(name string) (bool, bool) {
 func (r WindowsResidualCleanAdapter) DeleteTask(name string) error {
 	if err := r.Context.Err(); err != nil {
 		return err
+	}
+	if IsProtectedWindowsTask(name) {
+		return errors.New("Refusing to delete protected Windows scheduled task")
 	}
 	if _, err := residualCleanTaskPath(name); err != nil {
 		return err

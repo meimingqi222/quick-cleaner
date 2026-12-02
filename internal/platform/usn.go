@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -517,6 +518,7 @@ func ReduceUSNRecords(
 	type usnPathCandidate struct {
 		path      string
 		renameNew bool
+		usn       int64
 		seq       int
 	}
 	var paths []usnPathCandidate
@@ -592,6 +594,7 @@ func ReduceUSNRecords(
 		}
 		cand := usnPathCandidate{
 			path:      fullPath,
+			usn:       rec.USN,
 			renameNew: rec.Reason&USNReasonRenameNewName != 0,
 			seq:       seq,
 		}
@@ -614,8 +617,11 @@ func ReduceUSNRecords(
 			if cmp := strings.Compare(strings.ToLower(a.path), strings.ToLower(b.path)); cmp != 0 {
 				return cmp
 			}
-			// Prefer RENAME_NEW_NAME, then latest USN sequence so case-only
-			// renames (Foo.txt -> foo.txt) always retain the new spelling.
+			// Coalesced entries keep their first slice position. The journal
+			// sequence determines which spelling survived a later rename.
+			if a.usn != b.usn {
+				return cmp.Compare(b.usn, a.usn)
+			}
 			if a.renameNew != b.renameNew {
 				if a.renameNew {
 					return -1

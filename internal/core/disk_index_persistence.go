@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"weak"
 )
 
 type indexSaveRequest struct {
@@ -82,7 +83,8 @@ func (m *DiskIndex) persistSnapshots(v *volumeIndex) {
 			started = time.Now()
 			loaded, loadErr := m.writer.Load(r.scan.Volume)
 			log.Printf("[disk index] phase=background-rebind duration=%s error=%v", time.Since(started).Round(time.Millisecond), loadErr)
-			if loadErr == nil && loaded.Watermark() == r.watermark {
+			if loadErr == nil && loaded.Scan.Tree != nil && loaded.Watermark() == r.watermark {
+				loaded.Scan.Tree.reboundFrom = weak.Make(r.scan.Tree)
 				loaded.Scan.ElapsedMS = r.scan.ElapsedMS
 				loaded.Scan.Incomplete = r.scan.Incomplete
 				loaded.Scan.Stale = r.scan.Stale
@@ -141,8 +143,10 @@ func (m *DiskIndex) adoptPersisted(v *volumeIndex) {
 		newTree = p.rebound.Tree
 		vol = v.volume
 		v.cached = p.rebound
-		p.original, p.rebound = nil, nil
 	}
+	// The volume gate excludes a pending assignment to v.cached. A mismatch
+	// here means these completed snapshots have already been superseded.
+	p.original, p.rebound = nil, nil
 	p.Unlock()
 	if oldTree != nil && newTree != nil && oldTree != newTree {
 		m.rebindMu.Lock()

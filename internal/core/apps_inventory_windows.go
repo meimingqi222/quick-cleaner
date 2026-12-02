@@ -33,8 +33,13 @@ func ListInstalledAppsProgress(ctx context.Context, onList func([]InstalledApp))
 		}
 	}
 	providers := platform.ReadBurnDependencyProviders(ctx)
-	suiteApps := SuiteApps(platform.ReadMSIProducts(ctx), records, providers)
-	covered := burnOwnedProductCoverage(records, providers)
+	products, complete := platform.ReadMSIProductInventory(ctx)
+	var suiteApps []InstalledApp
+	covered := map[string]bool{}
+	if complete {
+		suiteApps = SuiteApps(products, records, providers)
+		covered = burnOwnedProductCoverage(records, products, providers)
+	}
 	coveredBundles := map[string]bool{}
 	for _, record := range records {
 		if burnBundleCoveredBySuite(record, suiteApps) {
@@ -46,7 +51,7 @@ func ListInstalledAppsProgress(ctx context.Context, onList func([]InstalledApp))
 			continue
 		}
 		for _, product := range suiteApp.Suite.Products {
-			covered[strings.ToUpper(product.Product.ProductCode)] = true
+			covered[strings.ToUpper(product.Product.ProductCode)] = product.Role != SuiteProductShared
 		}
 	}
 	apps = slices.DeleteFunc(apps, func(app InstalledApp) bool {

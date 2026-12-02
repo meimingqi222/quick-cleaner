@@ -161,6 +161,7 @@ func (c *UpdateController) Check(manual bool) {
 	current := c.state.Status.CurrentVersion
 	skipped := cloneUpdatePreferences(c.state.Preferences).SkippedVersion
 	c.state.Checking = true
+	c.state.ManualCheckError = ""
 	c.state.Status = core.UpdateStatus{Kind: core.UpdateChecking, CurrentVersion: current}
 	c.pending = nil
 	c.notifyLocked()

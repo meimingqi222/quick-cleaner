@@ -1,0 +1,11 @@
+--- FAIL: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle (0.07s)
+    --- FAIL: TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle/after-process-shutdown (0.01s)
+        apps_residual_clean_windows_policy_test.go:111: file cleanup authorized termination of a sibling process
+--- FAIL: TestWindowsResidualRejectsForeignEnvSegmentsAndRunArguments (0.00s)
+    apps_residual_windows_policy_test.go:925: environment and Run values claimed: [BackupAgent EXAMPLE_ESCAPED_TOOLS EXAMPLE_SHARED_TOOLS EXAMPLE_TOOLS IndexAgent OtherExampleExe OwnedStartup]
+--- FAIL: TestWindowsResidualUninstallerRequiresDirectoryOwnership (0.01s)
+    apps_residual_windows_policy_test.go:941: expected only the uninstaller file in {12345678-1234-1234-1234-1234567890AB}: [{Rule:<nil> Kind:{Type:1 Path:<fixture>\{12345678-1234-1234-1234-1234567890AB} Bytes:16 Root:0 Name: TeamID: BundleID:} Confidence:1 RequiresConfirmation:false Source:UninstallerLeftover Identity:<fixture> OwnerBundleID:<nil>}]
+    apps_residual_windows_policy_test.go:941: expected only the uninstaller file in ExampleApp Helpers: [{Rule:<nil> Kind:{Type:1 Path:<fixture>\ExampleApp Helpers Bytes:16 Root:0 Name: TeamID: BundleID:} Confidence:1 RequiresConfirmation:false Source:UninstallerLeftover Identity:<fixture> OwnerBundleID:<nil>}]
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.280s
+FAIL

@@ -1259,6 +1259,12 @@ func TestDiskIndexAutoRebindHook(t *testing.T) {
 		if !ev.newT.IsMapped() {
 			t.Fatal("hook newTree is not mapped")
 		}
+		if !ev.newT.IsMappedReplacementOf(ev.oldT) {
+			t.Fatal("rebound mapped tree did not identify its predecessor heap tree")
+		}
+		if ev.newT.Clone().IsMappedReplacementOf(ev.oldT) {
+			t.Fatal("cloned mapped tree must not inherit predecessor identity")
+		}
 		if peek := idx.Peek(vol); peek == nil || peek.Tree != ev.newT {
 			t.Fatalf("DiskIndex.Peek did not auto-adopt mapped tree: %+v", peek)
 		}
@@ -1529,4 +1535,16 @@ func TestRefreshDiskIndexNTFSHardLinkModes(t *testing.T) {
 			t.Fatalf("expected ErrDiskIndexRebuildNeeded, got %v", err)
 		}
 	})
+}
+
+func TestDiskIndexDiscardsSupersededRebind(t *testing.T) {
+	owner := &DiskIndex{}
+	current := &ScanResult{Stale: true}
+	v := &volumeIndex{cached: current}
+	v.persist.original = &ScanResult{}
+	v.persist.rebound = &ScanResult{}
+	owner.adoptPersisted(v)
+	if v.cached != current || v.persist.original != nil || v.persist.rebound != nil {
+		t.Fatal("superseded save retained obsolete snapshots or replaced newer data")
+	}
 }

@@ -1,0 +1,17 @@
+--- FAIL: TestUpdateProgressDoesNotResaveSettings (0.00s)
+    update_click_test.go:103: identical preference values saved 2 times
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.289s
+ok  	github.com/meimingqi222/quick-cleaner/internal/cli	0.908s [no tests to run]
+--- FAIL: TestDiskIndexDiscardsSupersededRebind (0.00s)
+    disk_index_test.go:1542: superseded save retained obsolete snapshots or replaced newer data
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.223s
+--- FAIL: TestMSIPresenceRequiresConfirmedUnknownProduct (0.00s)
+    msi_windows_test.go:6: invalid MSI query reported confirmed absence
+--- FAIL: TestUSNCoalescedRenameUsesLatestSpelling (0.00s)
+    usn_test.go:689: latest rename lost: [C:\file]
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.782s
+ok  	github.com/meimingqi222/quick-cleaner/internal/ui	0.248s [no tests to run]
+FAIL

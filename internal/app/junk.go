@@ -207,18 +207,8 @@ func prepareJunkIndexPlan(
 				break
 			}
 		}
-		indexT0 := time.Now()
-		tree, err := acquireFreshVolumeIndex(ctx, owner, root)
-		if err != nil {
-			log.Printf("整盘索引加载失败，本次垃圾扫描退回遍历通道：%v", err)
-		} else if tree != nil {
-			acquiredTree = tree
-			recordAcquired(acquiredTree)
-			indexes = prioritizeJunkIndex(indexes, acquiredTree)
-		} else {
-			indexes = dropMountIndexes(indexes, root.MountPoint())
-		}
-		log.Printf("整盘索引加载/更新完成：%s（acquired=%v）", time.Since(indexT0).Round(time.Millisecond), acquiredTree != nil)
+		indexes, acquiredTree = refreshJunkVolumeIndex(ctx, owner, root, indexes)
+		recordAcquired(acquiredTree)
 	}
 	// Every tree acquire parses is recorded so the scan's finish can share it
 	// with the disk lens and file search instead of letting it die inside the
@@ -246,6 +236,19 @@ func prepareJunkIndexPlan(
 		defer acquiredMu.Unlock()
 		return append([]*core.SizeTree(nil), acquiredTrees...)
 	}
+}
+
+func refreshJunkVolumeIndex(ctx context.Context, owner diskOwner, root core.VolumeID, indexes []*core.SizeTree) ([]*core.SizeTree, *core.SizeTree) {
+	start := time.Now()
+	tree, err := acquireFreshVolumeIndex(ctx, owner, root)
+	if err != nil {
+		log.Printf("整盘索引加载失败，本次垃圾扫描退回遍历通道：%v", err)
+	}
+	log.Printf("整盘索引加载/更新完成：%s（acquired=%v）", time.Since(start).Round(time.Millisecond), tree != nil)
+	if tree == nil {
+		return dropMountIndexes(indexes, root.MountPoint()), nil
+	}
+	return prioritizeJunkIndex(indexes, tree), tree
 }
 
 // acquireFreshVolumeIndex loads a volume snapshot for Smart Clean and rejects

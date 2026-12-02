@@ -164,3 +164,19 @@ func TestUpdateControllerCheckFailureStaysSilentUnlessManual(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestUpdateRetryClearsOldManualError(t *testing.T) {
+	service := &fakeUpdates{enabled: true, checkErr: errors.New("offline")}
+	c := NewUpdateController("1", UpdatePreferences{}, nil, service)
+	defer c.Close()
+	c.Check(true)
+	awaitUpdate(t, c, func(s UpdateSnapshot) bool { return s.Status.Kind == core.UpdateError })
+	service.mu.Lock()
+	service.checkErr, service.version = nil, "2"
+	service.mu.Unlock()
+	c.Retry()
+	got := awaitUpdate(t, c, func(s UpdateSnapshot) bool { return s.Status.Kind == core.UpdateAvailable })
+	if got.ManualCheckError != "" {
+		t.Fatal("successful retry still reports the earlier failure")
+	}
+}

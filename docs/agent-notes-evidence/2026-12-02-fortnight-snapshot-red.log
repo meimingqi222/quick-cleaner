@@ -1,0 +1,9 @@
+--- FAIL: TestMemoryReleaseKeepsPendingUntilFinished (0.00s)
+    memory_test.go:9: concurrent release can start while reclamation is running
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.172s
+--- FAIL: TestDiskIgnoresMappedTreeFromDifferentScan (0.02s)
+    disk_prune_test.go:558: adopted unrelated scan using original totals
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.209s
+FAIL

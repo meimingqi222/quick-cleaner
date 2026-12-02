@@ -50,11 +50,34 @@ func beneath(s string, list []string) bool {
 	return false
 }
 
-var driveExact = []string{`\program files`, `\program files (x86)`, `\programdata`, `\users`}
+var driveExact = []string{
+	`\program files`, `\program files (x86)`, `\programdata`, `\users`,
+	`\program files\common files`, `\program files (x86)\common files`, `\program files\modifiablewindowsapps`,
+	`\programdata\microsoft`, `\programdata\package cache`,
+	`\programdata\microsoft\windows`, `\programdata\microsoft\windows\start menu`,
+	`\programdata\microsoft\windows\start menu\programs`, `\programdata\microsoft\windows\start menu\programs\startup`,
+}
+var windowsBuiltInProgramDirs = []string{
+	`\program files\windowsapps`,
+	`\program files\windows defender`, `\program files\windows defender advanced threat protection`,
+	`\program files\windows mail`, `\program files\windows media player`, `\program files\windows nt`,
+	`\program files\windows photo viewer`, `\program files\windows security`, `\program files\windowspowershell`,
+	`\program files\internet explorer`, `\program files\reference assemblies`,
+	`\program files (x86)\windows defender`, `\program files (x86)\windows mail`,
+	`\program files (x86)\windows media player`, `\program files (x86)\windows nt`,
+	`\program files (x86)\windows photo viewer`, `\program files (x86)\windowspowershell`,
+	`\program files (x86)\internet explorer`, `\program files (x86)\reference assemblies`,
+}
 var macPrefixes = []string{`\system`, `\library`, `\applications`, `\bin`, `\sbin`, `\usr`, `\private\etc`, `\private\var\db`, `\private\var\root`, `\private\var\vm`, `\private\var\protected`}
 var macMountedRoles = []string{"recovery", "preboot", "update", "vm"}
 var homeExact = []string{"", `\desktop`, `\documents`, `\downloads`, `\pictures`, `\videos`, `\music`}
-var profileExact = []string{`\appdata`, `\appdata\local`, `\appdata\locallow`, `\appdata\roaming`}
+var profileExact = []string{
+	`\appdata`, `\appdata\local`, `\appdata\locallow`, `\appdata\roaming`,
+	`\appdata\local\programs`, `\appdata\local\packages`, `\appdata\local\microsoft`,
+	`\appdata\roaming\microsoft`, `\appdata\roaming\microsoft\windows`,
+	`\appdata\roaming\microsoft\windows\start menu`, `\appdata\roaming\microsoft\windows\start menu\programs`,
+	`\appdata\roaming\microsoft\windows\start menu\programs\startup`,
+}
 
 // safetyPolicy captures platform facts once, independently of the host running path-policy tests.
 type safetyPolicy struct {
@@ -160,11 +183,11 @@ func (p safetyPolicy) protected(path string, contents bool) bool {
 	}
 	if atOrUnder(n, p.windows) {
 		rest := n[len(p.windows):]
-		if rest == "" || (rest == `\temp` && !contents) || beneath(rest, []string{`\system32`, `\syswow64`, `\winsxs`, `\boot`, `\fonts`, `\servicing`}) {
+		if rest == "" || rest == `\installer` || (rest == `\temp` && !contents) || beneath(rest, []string{`\system32`, `\syswow64`, `\winsxs`, `\boot`, `\fonts`, `\servicing`, `\systemapps`, `\immersivecontrolpanel`}) {
 			return true
 		}
 	}
-	if len(n) >= 2 && (member(n[2:], driveExact) || beneath(n[2:], []string{`\system volume information`, `\$windows.~bt`, `\recovery`})) {
+	if len(n) >= 2 && (member(n[2:], driveExact) || beneath(n[2:], []string{`\system volume information`, `\$windows.~bt`, `\recovery`}) || (p.goos == "windows" && beneath(n[2:], windowsBuiltInProgramDirs))) {
 		return true
 	}
 	for _, h := range []string{p.home, p.processHome} {

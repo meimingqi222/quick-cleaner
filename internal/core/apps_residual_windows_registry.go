@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"path"
 	"slices"
 	"strings"
 
@@ -31,8 +33,11 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 			base += `\WOW6432Node`
 		}
 		if c.matchable() {
-			direct := []string{base + `\` + c.token}
-			if IsSafeAppToken(c.publisher) {
+			var direct []string
+			if !windowsResidualBlockedVendorNamespace(c.token, c) {
+				direct = append(direct, base+`\`+c.token)
+			}
+			if IsSafeAppToken(c.publisher) && !windowsResidualBlockedVendorNamespace(c.publisher, c) {
 				direct = append(direct, base+`\`+c.publisher+`\`+c.token)
 			}
 			for _, path := range direct {
@@ -41,7 +46,7 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 				}
 			}
 			for _, name := range r.Subkeys(root.Label(), base) {
-				if !strings.EqualFold(name, c.token) && !strings.EqualFold(name, "WOW6432Node") && c.matches(name) {
+				if !strings.EqualFold(name, c.token) && !windowsResidualBlockedVendorNamespace(name, c) && c.matches(name) {
 					key(root, base+`\`+name, ResidualLikelyConfigRegKey, Possible)
 				}
 			}
@@ -84,7 +89,11 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 		}
 		for _, anchor := range c.list("run_keys") {
 			for name, text := range r.Values(root.Label(), anchor) {
-				if c.mentions(text) || c.mentionsExe(text) {
+				expanded := r.Expand(text)
+				if platform.IsProtectedWindowsServiceImage(text, expanded) {
+					continue
+				}
+				if c.install != "" && atOrUnder(Norm(platform.WindowsServiceImagePath(expanded)), c.install) {
 					value(root, anchor, name, ResidualStartupEntry, Certain)
 				} else if c.matches(name) {
 					value(root, anchor, name, ResidualStartupEntry, Possible)
@@ -95,7 +104,11 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 			if anchor := c.anchor("app_paths_keys"); anchor != "" {
 				for _, name := range r.Subkeys(root.Label(), anchor) {
 					path := anchor + `\` + name
-					if c.mentions(r.Value(root.Label(), path, "")) || slices.ContainsFunc(c.exes, func(exe string) bool { return strings.EqualFold(name, exe) }) {
+					target := strings.TrimSpace(r.Value(root.Label(), path, ""))
+					expanded := r.Expand(target)
+					if c.mentions(target) || c.mentions(expanded) {
+						key(root, path, ResidualAppPathsEntry, Certain)
+					} else if target == "" && slices.ContainsFunc(c.exes, func(exe string) bool { return strings.EqualFold(name, exe) }) {
 						key(root, path, ResidualAppPathsEntry, Certain)
 					}
 				}
@@ -104,11 +117,23 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 	}
 	if anchor := c.anchor("user_environment_keys"); anchor != "" {
 		for name, text := range r.Values("HKCU", anchor) {
-			if c.mentions(text) || c.mentionsExe(text) {
-				value(AppHKCU, anchor, name, ResidualUserEnvEntry, Certain)
-			} else if c.matches(name) {
-				value(AppHKCU, anchor, name, ResidualUserEnvEntry, Possible)
+			if platform.IsProtectedWindowsUserEnvVar(name) {
+				continue
 			}
+			expanded := r.Expand(text)
+			confidence := Certain
+			if strings.Contains(expanded, ";") {
+				if !windowsEnvListOwned(expanded, c.install) {
+					continue
+				}
+			} else if !c.mentions(text) && !c.mentions(expanded) && !c.mentionsExe(text) {
+				if !c.matches(name) {
+					continue
+				}
+				confidence = Possible
+			}
+			kind := ResidualKind{Type: ResidualRegistryValue, Root: AppHKCU, Path: anchor, Name: name, windowsEnvValueHash: sha256.Sum256([]byte(text))}
+			out = append(out, NewResidualItem(kind, ResidualUserEnvEntry, confidence))
 		}
 	}
 	if anchor := c.anchor("service_keys"); anchor != "" && (c.install != "" || c.matchable()) {
@@ -186,6 +211,9 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 	}
 	if anchor := c.anchor("registered_apps_keys"); anchor != "" && c.matchable() {
 		for name, text := range r.Values("HKLM", anchor) {
+			if windowsRegisteredAppIsSystemEntry(text, c) {
+				continue
+			}
 			if c.matches(name) || c.matches(text) {
 				value(AppHKLM, anchor, name, ResidualDefaultProgramsEntry, Possible)
 			}
@@ -445,4 +473,32 @@ func windowsPathBucket(path string) string {
 		return parts[0] + `\` + parts[1] + `\` + parts[2]
 	}
 	return parts[0] + `\` + parts[1]
+}
+
+func windowsEnvListOwned(expanded, install string) bool {
+	if install == "" {
+		return false
+	}
+	owned := false
+	install = path.Clean(strings.ReplaceAll(install, "\\", "/"))
+	for _, segment := range strings.Split(expanded, ";") {
+		segment = strings.TrimSpace(segment)
+		if segment == "" {
+			continue
+		}
+		segment = path.Clean(strings.ReplaceAll(Norm(strings.Trim(segment, "\"")), "\\", "/"))
+		if segment != install && !strings.HasPrefix(segment, install+"/") {
+			return false
+		}
+		owned = true
+	}
+	return owned
+}
+
+func windowsRegisteredAppIsSystemEntry(capabilitiesPath string, c windowsResidualContext) bool {
+	norm := strings.ReplaceAll(asciiLower(strings.TrimSpace(capabilitiesPath)), "/", `\`)
+	if strings.HasPrefix(norm, `software\microsoft\`) || strings.HasPrefix(norm, `software\windows\`) {
+		return !windowsResidualAppOwnsNamespace("microsoft", c)
+	}
+	return false
 }

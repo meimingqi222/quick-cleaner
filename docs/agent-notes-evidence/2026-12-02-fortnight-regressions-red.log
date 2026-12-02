@@ -1,0 +1,24 @@
+2026/12/02 22:59:08 整盘索引加载失败，本次垃圾扫描退回遍历通道：disk index source unavailable
+2026/12/02 22:59:09 整盘索引加载/更新完成：59ms（acquired=false）
+--- FAIL: TestJunkRefreshErrorDropsOnlyFailedMount (0.06s)
+    junk_index_snapshot_test.go:123: failed mount still supplies cached measurements
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.291s
+ok  	github.com/meimingqi222/quick-cleaner/internal/cli	0.582s [no tests to run]
+--- FAIL: TestSuiteFallbackExcludesSharedRuntime (0.00s)
+    apps_suite_test.go:658: shared runtime claimed by fallback recovery or registration strip
+--- FAIL: TestBurnInventoryCoverageMergesProviderAliases (0.00s)
+    apps_suite_test.go:667: independently registered shared product hidden
+--- FAIL: TestSuiteCleanupRequiresCompleteMSIInventory (0.00s)
+    apps_suite_test.go:674: interrupted inventory treated as confirmed family absence
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.169s
+--- FAIL: TestAppxLogoURIPreservesLiteralEscapes (0.00s)
+    apps_appx_test.go:97: logo path decoded twice: "C:\\Apps\\100 \\Logo.png"
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.633s
+--- FAIL: TestUpdateRetryClearsOldManualError (0.00s)
+    update_controller_test.go:179: successful retry still reports the earlier failure
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.160s
+FAIL

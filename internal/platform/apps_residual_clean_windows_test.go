@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"testing"
@@ -9,6 +10,48 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+type residualEnvironmentFixture struct {
+	current string
+	readErr error
+	deleted bool
+}
+
+func (f *residualEnvironmentFixture) GetStringValue(string) (string, uint32, error) {
+	return f.current, registry.EXPAND_SZ, f.readErr
+}
+
+func (f *residualEnvironmentFixture) DeleteValue(string) error {
+	f.deleted = true
+	return nil
+}
+
+func TestWindowsResidualCleanRechecksEnvironmentValue(t *testing.T) {
+	const original = "C:\\Example\\bin"
+	scanned := sha256.Sum256([]byte(original))
+	for _, tc := range []struct {
+		name       string
+		current    string
+		readErr    error
+		wantDelete bool
+	}{
+		{name: "unchanged", current: original, wantDelete: true},
+		{name: "foreign path added", current: original + ";D:\\Other\\bin"},
+		{name: "unreadable", current: original, readErr: windows.ERROR_ACCESS_DENIED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := &residualEnvironmentFixture{current: tc.current, readErr: tc.readErr}
+			err := deleteWindowsEnvironmentValue(key, "EXAMPLE_TOOLS", scanned)
+			if key.deleted != tc.wantDelete || (err == nil) != tc.wantDelete {
+				t.Fatalf("delete=%v err=%v, want delete=%v", key.deleted, err, tc.wantDelete)
+			}
+		})
+	}
+	r := WindowsResidualCleanAdapter{Context: context.Background()}
+	if err := r.DeleteUserEnvironmentValue("EXAMPLE_TOOLS", [sha256.Size]byte{}); err == nil || err.Error() != "Missing scan evidence for Windows environment variable" {
+		t.Fatalf("environment deletion with no scan evidence: %v", err)
+	}
+}
 
 // Cancellation must return before any native observation or mutation. These
 // contracts are safe to run on a real Windows host without creating registry data.

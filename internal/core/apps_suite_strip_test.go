@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 // Real-machine ground truth 2026-11-30: {148878BD-A2A5-4CF1-A103-2BA632F41953}
@@ -86,7 +88,7 @@ func TestStripDeadMSIProductRemovesRegistrationAndVerifies(t *testing.T) {
 func TestStripDeadMSIProductRevalidatesProfileClaim(t *testing.T) {
 	dir := t.TempDir()
 	fake, ops := fakeStripOps()
-	code := "{EF2022}"
+	code := "{22222222-2222-3333-4444-555555555555}"
 	fake.installed[code] = true
 	fake.names[code] = "Entity Framework 6.5.0 Tools  for Visual Studio 2022"
 	fake.publishers[code] = "Microsoft Corporation"
@@ -126,6 +128,7 @@ func fakeStripOps() (*fakeStripOpsStruct, suiteStripOps) {
 			}
 			return nil
 		},
+		keyAbsent: func(root, path string) bool { return slices.Contains(fake.deleted, root+`\`+path) },
 		installed: func(code string) bool { return fake.installed[code] },
 		productFact: func(code string) (string, string, string, bool) {
 			if !fake.installed[code] {
@@ -153,11 +156,15 @@ func TestStripDeadMSIProductToleratesAlreadyAbsentKeys(t *testing.T) {
 		ProductName: "WCF Data Services Tools for Microsoft Visual Studio 2012",
 		Kind:        "step", ExitCode: 0x643, Timestamp: time.Now().Format(time.RFC3339),
 	})
+	absent := ops.keyAbsent
+	ops.keyAbsent = func(root, path string) bool {
+		return (root == "HKLM" && strings.Contains(path, "Uninstall")) || absent(root, path)
+	}
 	deletions := 0
 	wrapped := ops.deleteKey
 	ops.deleteKey = func(root, path string) error {
 		deletions++
-		if deletions == 3 {
+		if root == "HKLM" && strings.Contains(path, "Uninstall") {
 			return errStripNotFoundForTest
 		}
 		return wrapped(root, path)
@@ -193,3 +200,89 @@ func TestStripDeadMSIProductRealDeletionErrorsAreFatal(t *testing.T) {
 }
 
 var errStripNotFoundForTest = errors.New("The system cannot find the file specified")
+
+func TestStripDeadMSIRetryCompletesAllKeys(t *testing.T) {
+	dir := t.TempDir()
+	fake, ops := fakeStripOps()
+	const code, suite = "{11111111-2222-3333-4444-555555555555}", "microsoft-visual-studio-2012"
+	fake.installed[code], fake.names[code] = true, "Microsoft Visual Studio 2012 Shell"
+	fake.publishers[code], fake.versions[code] = "Microsoft Corporation", "11.0.50727"
+	recordDeadMSIProductForTest(dir, DeadMSIProductEvidence{SuiteID: suite, ProductCode: code, Kind: "step", ExitCode: 1603})
+	remove := ops.deleteKey
+	ops.deleteKey = func(root, path string) error {
+		if root == "HKLM32" {
+			return errors.New("simulated failure")
+		}
+		return remove(root, path)
+	}
+	if err := stripDeadMSIProductWithStore(t.Context(), code, suite, ops, dir); err == nil {
+		t.Fatal("first attempt should fail")
+	}
+	ops.deleteKey = remove
+	if err := stripDeadMSIProductWithStore(t.Context(), code, suite, ops, dir); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.deleted) != 3 {
+		t.Fatalf("reported success after removing %d of 3 keys", len(fake.deleted))
+	}
+}
+
+func TestMSITransientExitAllowsRetry(t *testing.T) {
+	for _, exit := range []uint32{1602, 1618} {
+		dir := t.TempDir()
+		t.Setenv("QC_TEST_CONFIG_DIR", dir)
+		app := suiteTestApp("{CORE}")
+		step := app.Suite.Products[0]
+		step.Role, step.Order = SuiteProductSatellite, 0
+		step.Product.ProductCode, step.Product.ProductName = "{SAT}", "satellite"
+		app.Suite.Products = append([]SuiteProduct{step}, app.Suite.Products...)
+		r, fake := suiteRuntime(suiteProducts("{SAT}", "{CORE}"))
+		fake.failAt, fake.exit = "{SAT}", exit
+		err := runSuiteRecoveryUninstaller(app, r)
+		var failed *SuiteStepError
+		if !errors.As(err, &failed) || failed.ExitCode != exit || !slices.Equal(fake.calls, []string{"{SAT}"}) {
+			t.Errorf("exit %d: expected stop at satellite, calls=%v error=%v", exit, fake.calls, err)
+		}
+		if _, eligible := deadEvidenceFromError(app.Suite.ID, err); eligible {
+			t.Errorf("exit %d authorized stripping", exit)
+		}
+		recordDeadMSIProductForTest(dir, DeadMSIProductEvidence{SuiteID: app.Suite.ID, ProductCode: "{SAT}", Kind: "step", ExitCode: exit})
+		if len(readDeadMSIEvidence(dir)) != 0 {
+			t.Errorf("exit %d: legacy transient evidence still eligible", exit)
+		}
+	}
+}
+
+func TestStripDeadMSIRequiresConfirmedAbsenceWithoutProductFacts(t *testing.T) {
+	const code, suite = "{11111111-2222-3333-4444-555555555555}", "microsoft-visual-studio-2012"
+	dir := t.TempDir()
+	recordDeadMSIProductForTest(dir, DeadMSIProductEvidence{SuiteID: suite, ProductCode: code, Kind: "step", ExitCode: 1603})
+	fake, ops := fakeStripOps()
+	ops.keyAbsent = func(root, path string) bool { return root != "HKLM32" }
+	err := stripDeadMSIProductWithStore(t.Context(), code, suite, ops, dir)
+	var refused *SuiteStripGateError
+	if !errors.As(err, &refused) || len(fake.deleted) != 0 {
+		t.Fatalf("missing live identity with an unconfirmed ARP key: err=%v deleted=%v", err, fake.deleted)
+	}
+	ops.keyAbsent = func(string, string) bool { return true }
+	if err := stripDeadMSIProductWithStore(t.Context(), code, suite, ops, dir); err != nil || len(fake.deleted) != 0 {
+		t.Fatalf("already absent: err=%v deleted=%v", err, fake.deleted)
+	}
+}
+
+func TestDeadMSIListingRequiresCurrentOwnership(t *testing.T) {
+	const suite = "microsoft-visual-studio-2012"
+	dir := t.TempDir()
+	for _, code := range []string{"{AAAA1111-2222-3333-4444-555555555555}", "{aaaa1111-2222-3333-4444-555555555555}", "{BBBB1111-2222-3333-4444-555555555555}"} {
+		recordDeadMSIProductForTest(dir, DeadMSIProductEvidence{SuiteID: suite, ProductCode: code, ProductName: "old label", Kind: "step", ExitCode: 1603})
+	}
+	rows := deadSuiteProducts(t.Context(), suite, dir, func(code string) (platform.MSIProduct, bool) {
+		if strings.HasPrefix(code, "{B") {
+			return vsProduct(code, "Visual Studio 2022", "17.0", true), true
+		}
+		return vsProduct(code, "Microsoft Visual Studio 2012 Shell", "11.0", true), true
+	})
+	if len(rows) != 1 || rows[0].ProductName != "Microsoft Visual Studio 2012 Shell" {
+		t.Fatalf("dead registration list contains %d rows or stale names", len(rows))
+	}
+}

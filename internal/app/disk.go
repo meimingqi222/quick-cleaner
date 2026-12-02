@@ -227,7 +227,7 @@ func (r *Root) preferMappedTree(vol core.VolumeID, tree *core.SizeTree, stale bo
 		return tree
 	}
 	latest := peek.Peek(vol)
-	if latest == nil || latest.Tree == nil || !latest.Tree.IsMapped() {
+	if latest == nil || !latest.Tree.IsMappedReplacementOf(tree) {
 		return tree
 	}
 	if (latest.Stale || latest.Incomplete) != stale {
@@ -548,9 +548,9 @@ func (r *Root) pruneDiskPaths(paths []string, proof core.PruneProof) {
 		total, free, ok := space(volume)
 		return func() {
 			if replacement != nil && r.tree == orig {
-				chain := ancestorChain(orig, r.currentNode)
+				path := orig.PathOf(r.currentNode)
 				r.replacePrunedTree(orig, replacement)
-				r.restoreCurrentNode(chain)
+				r.restoreCurrentDirectory(path)
 				r.diskSelected.Clear()
 				r.rebuildDisk()
 			} else if replacement != nil {
@@ -617,44 +617,24 @@ func (r *Root) applyDiskPrune(gone []string, proof core.PruneProof) {
 	if orig == nil {
 		return
 	}
-	// Record the position's ancestor chain while every node is valid:
-	// ParentOf may refuse an already-removed slot.
-	chain := ancestorChain(orig, r.currentNode)
+	// Slot IDs can change when pruning adopts a newer index snapshot.
+	path := orig.PathOf(r.currentNode)
 	r.pruneLoadedTrees(gone, proof)
-	r.restoreCurrentNode(chain)
+	r.restoreCurrentDirectory(path)
 	r.diskSelected.Clear()
 	r.rebuildDisk()
 }
 
-func ancestorChain(t *core.SizeTree, start uint32) []uint32 {
-	if t == nil {
-		return nil
-	}
-	var chain []uint32
-	for id := start; t.Valid(id); {
-		chain = append(chain, id)
-		p, ok := t.ParentOf(id)
-		if !ok || p == id {
-			break
-		}
-		id = p
-	}
-	return chain
-}
-
-func (r *Root) restoreCurrentNode(chain []uint32) {
-	t := r.tree
-	if t == nil {
+func (r *Root) restoreCurrentDirectory(path string) {
+	if r.tree == nil {
 		return
 	}
-	for _, id := range chain {
-		if t.Valid(id) {
-			r.currentNode = id
-			return
+	r.currentNode = r.tree.Root()
+	for _, id := range r.tree.FindPath(path) {
+		if !r.tree.IsDir(id) {
+			break
 		}
-	}
-	if !t.Valid(r.currentNode) {
-		r.currentNode = t.Root()
+		r.currentNode = id
 	}
 }
 
@@ -895,7 +875,10 @@ func (r *Root) applyPrunedTreeMap(pruned map[*core.SizeTree]*core.ScanResult) {
 	if len(pruned) == 0 {
 		return
 	}
-	chain := ancestorChain(r.tree, r.currentNode)
+	var path string
+	if r.tree != nil {
+		path = r.tree.PathOf(r.currentNode)
+	}
 	diskChanged, anyChanged := false, false
 	for orig, rep := range pruned {
 		dc, ac := r.replacePrunedTree(orig, rep)
@@ -903,7 +886,7 @@ func (r *Root) applyPrunedTreeMap(pruned map[*core.SizeTree]*core.ScanResult) {
 		anyChanged = anyChanged || ac
 	}
 	if diskChanged && r.tree != nil {
-		r.restoreCurrentNode(chain)
+		r.restoreCurrentDirectory(path)
 		r.diskSelected.Clear()
 		r.rebuildDisk()
 	}

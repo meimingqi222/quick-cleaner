@@ -14,6 +14,7 @@ VS2012 的初版套件恢复只靠「发布者 + 版本前缀 + 名称 token」�
 - profile 只作无 bundle/无依赖登记时的 fallback，并扩展为 VS2012/2013/2015 三代分离。产品名显式提到另一代年份时拒绝归入当前代；已被精确 Burn 证据认领的产品不再进入其他 profile fallback。
 - VS2017+ 明确没有 legacy profile。健康实例继续使用 ARP 中官方 `setup.exe uninstall --installPath ...`；如果现代 Installer 本身缺失，当前策略仍是 fail closed，不把共享 Setup MSI 当作 IDE 卸载链。Microsoft 的 `InstallCleanup.exe` 是 last-resort 且按主版本影响所有实例，不能在用户只选一个实例时静默替代。
 - 永不回退删除文件、不信任退出码、逐产品事后核验的既有执行器语义不变。
+- 2026-12-02：无 Burn 登记回退到 profile 匹配/卫星匹配及登记剥离归属校验时，同样用 `burnSharedProductName` 排除共享运行时；`burnOwnedProductCoverage` 复用 `exactBurnSuiteProducts` 先合并多 alias 的 dependents 且列表覆盖只隐藏非 `SuiteProductShared` 成员；`ReadMSIProductInventory` 返回完整性标志，枚举被取消或中断时保守视为家族仍在册；`MSIProductInstalled` 仅在 `MsiGetProductInfoW` 明确返回 `ERROR_UNKNOWN_PRODUCT` 时报告不存在。
 
 ## Alternatives considered
 
@@ -38,8 +39,14 @@ VS2013 缓存 bootstrapper 缺失时，列表出现一个精确套件恢复行�
 - `internal/core/apps_suite_test.go::TestBurnBundleIdentityRequiresMachineRegistration`
 - `internal/core/apps_suite_test.go::TestBurnHostSpecificSQLToolsAreNotSharedRuntime`
 - `internal/core/apps_suite_test.go::TestSuiteResidualCleanupIgnoresSharedProducts`
+- `internal/core/apps_suite_test.go::TestSuiteFallbackExcludesSharedRuntime`
+- `internal/core/apps_suite_test.go::TestBurnInventoryCoverageMergesProviderAliases`
+- `internal/core/apps_suite_test.go::TestSuiteCleanupRequiresCompleteMSIInventory`
+- `internal/platform/msi_windows_test.go::TestMSIPresenceRequiresConfirmedUnknownProduct`
 
 Proved: 制造型红跑撤掉精确 Burn 产品选择后，`TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing` 红成 `suites=0, want exact burn suite`，见 `docs/agent-notes-evidence/2026-11-30-burn-exact-red.log`；恢复后同 focused 集绿，见 `docs/agent-notes-evidence/2026-11-30-burn-exact-green.log`。
+
+Proved: 2026-12-02 修复前，无 Burn fallback 认领共享运行时、多 alias 隐藏共享组件、取消中断的 MSI 枚举被当成家族已卸载、非法产品码被当成已卸载，四条回归测试均失败，见 `docs/agent-notes-evidence/2026-12-02-fortnight-regressions-red.log` 与 `docs/agent-notes-evidence/2026-12-02-fortnight-index-update-red.log`；修复后全部通过。
 
 review 追加红绿证据：三条防护测试先在未修代码上红（alias 误作 core、HKCU 扩权、SQL Compact VS 工具误作 shared），修复后同 focused 集绿，见 `docs/agent-notes-evidence/2026-11-30-burn-review-hardening-red.log` 和 `docs/agent-notes-evidence/2026-11-30-burn-review-hardening-green.log`。
 

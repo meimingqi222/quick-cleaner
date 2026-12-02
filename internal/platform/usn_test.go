@@ -675,3 +675,20 @@ func TestUSNReduceCaseOnlyRenameSecurityAndHardLink(t *testing.T) {
 		t.Fatalf("expected HardLinkChanged=true, got %+v", gotHL)
 	}
 }
+
+func TestUSNCoalescedRenameUsesLatestSpelling(t *testing.T) {
+	info := USNJournalInfo{JournalID: 1, NextUSN: 100}
+	batch := wrapUSNBuffer(100,
+		buildUSNV2Record(1, 200, MFTRootRecord, USNReasonRenameOldName, 0, "File"),
+		buildUSNV2Record(2, 200, MFTRootRecord, USNReasonRenameNewName, 0, "file"),
+		buildUSNV2Record(3, 200, MFTRootRecord, USNReasonRenameOldName, 0, "file"),
+		buildUSNV2Record(4, 200, MFTRootRecord, USNReasonRenameNewName, 0, "File"))
+	read, err := readUSNLoop(t.Context(), info, 0, 8, func(int64) ([]byte, error) { return batch, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ReduceUSNRecords("C:\\", "", 1, 0, info, read.records, nil)
+	if len(got.Paths) != 1 || got.Paths[0] != "C:\\File" {
+		t.Fatalf("latest rename lost: %v", got.Paths)
+	}
+}

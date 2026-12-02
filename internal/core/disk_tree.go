@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+	"weak"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -92,9 +93,10 @@ type SizeTree struct {
 	// base is the mapped v7 file a loaded index keeps instead of a second heap
 	// copy. Nil for trees built in memory. Reads consult it; writes land in
 	// overrides so the mapping stays shared and read-only.
-	base      *mappedTreeBase
-	baseCount int
-	overrides map[uint32]treeSlot
+	reboundFrom weak.Pointer[SizeTree]
+	base        *mappedTreeBase
+	baseCount   int
+	overrides   map[uint32]treeSlot
 	// ancestorGen counts ancestor walks. Walks use a stack-allocated [257]uint32
 	// cycle buffer so no full-volume scratch array stays pinned on SizeTree.
 	ancestorGen uint32
@@ -201,7 +203,14 @@ func SizeTreeFromSnapshot(volume VolumeID, snapshot []TreeSnapshotEntry) *SizeTr
 }
 func (t *SizeTree) Volume() VolumeID { return t.volume }
 func (t *SizeTree) Root() uint32     { return 0 }
-func (t *SizeTree) IsMapped() bool   { return t != nil && t.base != nil }
+
+// IsMappedReplacementOf identifies the exact heap snapshot reread after a save.
+// A later edit can share the mapping but must not inherit its predecessor.
+func (t *SizeTree) IsMappedReplacementOf(old *SizeTree) bool {
+	return old != nil && t.IsMapped() && t.reboundFrom.Value() == old
+}
+
+func (t *SizeTree) IsMapped() bool { return t != nil && t.base != nil }
 func (t *SizeTree) Valid(idx uint32) bool {
 	return uint64(idx) < uint64(t.nodeCount()) && t.nodeFlags(idx)&cacheUsedBit != 0
 }

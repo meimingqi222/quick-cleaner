@@ -149,21 +149,16 @@ func (r *Root) startUpdates() {
 			case <-u.Changes():
 				r.publish(func() {
 					snapshot := u.Snapshot()
+					previousError := r.update.ManualCheckError
 					r.update = snapshot
 					r.refreshUpdateChrome()
 					// The controller mutex must never be held across a synchronous
 					// main-thread dispatch or a settings save.
-					p := snapshot.Preferences
-					preferencesChanged := r.settings.AutoCheckUpdates != p.AutoCheck || r.settings.SkippedUpdateVersion != p.SkippedVersion || r.settings.LastUpdateCheckAt != p.LastCheckAt
-					r.settings.AutoCheckUpdates = p.AutoCheck
-					r.settings.SkippedUpdateVersion = p.SkippedVersion
-					r.settings.LastUpdateCheckAt = p.LastCheckAt
-					if preferencesChanged {
-						r.save(r.settings)
-						r.installMenu()
-					}
+					r.applyUpdatePreferences(snapshot.Preferences)
 					if snapshot.ManualCheckError != "" {
 						r.dashboard.StatusText = snapshot.ManualCheckError
+					} else if previousError != "" && r.dashboard.StatusText == previousError {
+						r.dashboard.StatusText = ""
 					}
 					if snapshot.Status.Kind == core.UpdateNotAvailable {
 						r.message("当前已是最新版本。", "You are up to date.")
@@ -178,6 +173,21 @@ func (r *Root) startUpdates() {
 		}
 	}()
 	u.StartScheduler()
+}
+
+func (r *Root) applyUpdatePreferences(p view.UpdatePreferences) {
+	if r.settings.AutoCheckUpdates == p.AutoCheck && sameOptionalValue(r.settings.SkippedUpdateVersion, p.SkippedVersion) && sameOptionalValue(r.settings.LastUpdateCheckAt, p.LastCheckAt) {
+		return
+	}
+	r.settings.AutoCheckUpdates = p.AutoCheck
+	r.settings.SkippedUpdateVersion = p.SkippedVersion
+	r.settings.LastUpdateCheckAt = p.LastCheckAt
+	r.save(r.settings)
+	r.installMenu()
+}
+
+func sameOptionalValue[T comparable](a, b *T) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
 }
 
 func (r *Root) grantFullDiskAccess() {

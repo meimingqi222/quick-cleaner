@@ -22,6 +22,8 @@ Status: implemented
 
 **UI**：套件行菜单「清除已死亡组件的卸载登记…」仅在有死亡证据时可用；确认对话框逐产品列出并明确说明「只删登记不删文件、不可撤销」；执行后刷新列表，套件自然进入残留待清理状态。
 
+2026-12-02：用户取消（1602）或安装器正忙（1618）时停止整个序列，保留官方重试机会。读取旧证据时也排除这两种退出码。剥离时先删除并核实两个 ARP 视图，最后处理保存产品身份的 Installer 键。中途出错仍可重新验证产品归属。如果旧版本已删掉身份键，只在全部登记都确认消失后返回成功。`DeadSuiteProducts` 列出候选前同样重新读取实时 MSI 产品事实、按大小写无关去重产品码、用 `suiteProfileClaims` 复核归属，并使用实时产品名。
+
 ## Alternatives considered
 
 - 诊断并修复 1725 根因（重启后重试）：1725 是提交层通用失败，两次失败模式不同说明损坏是结构性的；且用户已明确选择登记剥离路线。
@@ -36,6 +38,15 @@ Status: implemented
 代价：证据存储是新的状态文件（jsonl，附加写）；剥离本身不可逆，靠三重门禁与逐产品知情同意控制风险。
 
 ## Verification
+
+- `internal/core/apps_suite_strip_test.go::TestMSITransientExitAllowsRetry`
+- `internal/core/apps_suite_strip_test.go::TestStripDeadMSIRetryCompletesAllKeys`
+- `internal/core/apps_suite_strip_test.go::TestStripDeadMSIRequiresConfirmedAbsenceWithoutProductFacts`
+- `internal/core/apps_suite_strip_test.go::TestDeadMSIListingRequiresCurrentOwnership`
+
+Proved: 修复前两种暂态退出都继续运行了核心组件，产生可剥离证据。模拟 ARP 删除失败后，第二次调用只删除了三个键中的一个就返回成功。 见 `docs/agent-notes-evidence/2026-12-02-uninstall-and-prune-review-red.log`。
+
+Proved: 2026-12-02 修复前，`deadSuiteProducts` 未按大小写去重、未复核实时套件归属并保留陈旧产品名，返回 3 行，见 `docs/agent-notes-evidence/2026-12-02-fortnight-ownership-red.log`；修复后仅返回 1 行实时归属产品。
 
 - `internal/core/apps_suite_strip_test.go::TestMSIPackedProductCodeMatchesInstallerGroundTruth`
 - `internal/core/apps_suite_strip_test.go::TestStripDeadMSIProductRefusesWithoutDeathEvidence`

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"os"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
@@ -42,6 +43,7 @@ type ResidualKind struct {
 	Bytes                  uint64
 	Root                   AppRegRoot
 	Name, TeamID, BundleID string
+	windowsEnvValueHash    [sha256.Size]byte
 }
 
 func (k ResidualKind) Size() uint64 {

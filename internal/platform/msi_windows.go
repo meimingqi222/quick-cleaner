@@ -28,22 +28,23 @@ const (
 	msiErrorNoMoreItems = 259
 )
 
-// ReadMSIProducts enumerates products through Windows Installer itself rather
+// ReadMSIProductInventory enumerates products through Windows Installer itself rather
 // than trusting ARP visibility. Hidden SystemComponent entries are still real
 // installed products and appear here. The legacy API covers machine products
 // and the current user's products, which are the contexts QuickCleaner can
 // meaningfully uninstall from the current desktop session. The output buffer
 // is deliberately larger than the documented 39 characters: native MSI does
 // not reliably tolerate an exactly sized buffer on all systems.
-func ReadMSIProducts(ctx context.Context) []MSIProduct {
+func ReadMSIProductInventory(ctx context.Context) ([]MSIProduct, bool) {
 	var codes []string
+	var complete bool
 	// Some machines with old, partially damaged MSI registrations intermittently
 	// return ERROR_INVALID_PARAMETER for one enumeration slot. Restarting the
 	// enumeration is cheap and usually completes; keeping only a partial list
 	// would silently hide suite components.
 	for attempt := 0; attempt < 4; attempt++ {
 		codes = codes[:0]
-		complete := false
+		complete = false
 		for index := 0; ; index++ {
 			if ctx.Err() != nil {
 				break
@@ -72,7 +73,7 @@ func ReadMSIProducts(ctx context.Context) []MSIProduct {
 		}
 		out = append(out, readMSIProduct(code))
 	}
-	return out
+	return out, complete && ctx.Err() == nil
 }
 
 func readMSIProduct(code string) MSIProduct {
@@ -224,7 +225,14 @@ func msiRecordString(record uintptr, field uint) string {
 // MSIProductInstalled uses Windows Installer state, not the presence of an ARP
 // row, because suite components are often hidden or marked NoRemove.
 func MSIProductInstalled(productCode string) bool {
-	return msiProductInfo(productCode, "InstalledProductName") != ""
+	product, err := windows.UTF16PtrFromString(productCode)
+	if err != nil {
+		return true
+	}
+	property, _ := windows.UTF16PtrFromString("InstalledProductName")
+	var size uint32
+	status, _, _ := procMsiGetProductInfoW.Call(uintptr(unsafe.Pointer(product)), uintptr(unsafe.Pointer(property)), 0, uintptr(unsafe.Pointer(&size)))
+	return status != uintptr(windows.ERROR_UNKNOWN_PRODUCT)
 }
 
 // ReadMSIProduct re-reads one product immediately before use. Recovery

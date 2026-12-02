@@ -14,6 +14,7 @@ const (
 	msiExitRebootRequired   = 3010
 	msiExitAlreadyUninstall = 1605
 	msiExitAnotherInstall   = 1618
+	msiExitUserCancelled    = 1602
 )
 
 type suiteUninstallRuntime struct {
@@ -60,7 +61,9 @@ func runSuiteRecoveryUninstaller(app InstalledApp, r suiteUninstallRuntime) erro
 	dead := map[string]bool{}
 	if dir, available := configDir(); available {
 		for _, entry := range readDeadMSIEvidence(dir) {
-			dead[strings.ToUpper(entry.ProductCode)] = true
+			if entry.SuiteID == app.Suite.ID {
+				dead[strings.ToUpper(entry.ProductCode)] = true
+			}
 		}
 	}
 	var firstSatelliteFailure error
@@ -112,7 +115,11 @@ func runSuiteRecoveryUninstaller(app InstalledApp, r suiteUninstallRuntime) erro
 			return &SuiteRebootRequiredError{ProductName: step.Product.ProductName, ProductCode: code}
 		}
 		if exit != 0 && exit != msiExitAlreadyUninstall {
-			if err := fail(&SuiteStepError{ProductName: step.Product.ProductName, ProductCode: code, ExitCode: exit}); err != nil {
+			stepErr := &SuiteStepError{ProductName: step.Product.ProductName, ProductCode: code, ExitCode: exit}
+			if msiRetryableExit(exit) {
+				return stepErr
+			}
+			if err := fail(stepErr); err != nil {
 				return err
 			}
 			continue
@@ -124,6 +131,10 @@ func runSuiteRecoveryUninstaller(app InstalledApp, r suiteUninstallRuntime) erro
 		}
 	}
 	return firstSatelliteFailure
+}
+
+func msiRetryableExit(exit uint32) bool {
+	return exit == msiExitAnotherInstall || exit == msiExitUserCancelled
 }
 
 func waitMSIProductGone(productCode string, r suiteUninstallRuntime, budget time.Duration) bool {

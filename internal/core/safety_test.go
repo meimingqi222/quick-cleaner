@@ -27,12 +27,30 @@ func TestNormAndBoundary(t *testing.T) {
 }
 func TestWindowsSafetyPolicy(t *testing.T) {
 	p := newSafetyPolicy("windows", `Z:\Windows`, `C:\Users\Ömer`, `C:\Users\Admin`, `C:\Users\Public`, []string{`Q:\OneDrive\桌面`})
-	for _, path := range []string{`C:\`, `Z:\Windows`, `Z:\Windows\Temp`, `Z:\Windows\System32\drivers`, `D:\System Volume Information\x`, `C:\Program Files`, `C:\ProgramData`, `D:\Users\Other\AppData\LocalLow`, `C:\Users\ÖMER\Desktop`, `C:\Users\Admin\Documents`, `C:\Users\Public\Libraries`, `Q:\OneDrive\桌面`} {
+	for _, path := range []string{
+		`C:\`, `Z:\Windows`, `Z:\Windows\Temp`, `Z:\Windows\System32\drivers`, `Z:\Windows\Installer`, `Z:\Windows\SystemApps\Shell`,
+		`D:\System Volume Information\x`, `C:\Program Files`, `C:\ProgramData`,
+		`C:\Program Files\Common Files`, `C:\Program Files (x86)\Common Files`,
+		`C:\Program Files\WindowsApps`, `C:\Program Files\WindowsApps\OpenAI.Codex_1.0\app.exe`,
+		`C:\Program Files\Windows Defender\MsMpEng.exe`, `C:\Program Files\WindowsPowerShell\Modules`,
+		`C:\ProgramData\Microsoft`, `C:\ProgramData\Package Cache`,
+		`D:\Users\Other\AppData\LocalLow`, `C:\Users\Ömer\AppData\Local\Programs`, `C:\Users\Ömer\AppData\Local\Packages`,
+		`C:\Users\Ömer\AppData\Local\Microsoft`, `C:\Users\Ömer\AppData\Roaming\Microsoft`,
+		`C:\Users\Ömer\AppData\Roaming\Microsoft\Windows\Start Menu\Programs`,
+		`C:\Users\ÖMER\Desktop`, `C:\Users\Admin\Documents`, `C:\Users\Public\Libraries`, `Q:\OneDrive\桌面`,
+	} {
 		if !p.protected(path, false) {
 			t.Errorf("not protected: %s", path)
 		}
 	}
-	for _, path := range []string{`Z:\Windows\Temp\a.tmp`, `Z:\Windows\System32foo`, `C:\Program Files\Vendor`, `D:\Users\Other\AppData\Local\Temp`, `C:\Users\Other\appdata2`, `C:\stuff\appdata`, `Q:\OneDrive\桌面\child`, `C:\Users\Public\Desktop\Vendor`} {
+	for _, path := range []string{
+		`Z:\Windows\Temp\a.tmp`, `Z:\Windows\System32foo`, `Z:\Windows\Installer\patch.msp`,
+		`C:\Program Files\Vendor`, `C:\Program Files\Common Files\MyVendor\App`,
+		`C:\ProgramData\Package Cache\{12345678-1234-1234-1234-1234567890AB}`,
+		`D:\Users\Other\AppData\Local\Temp`, `C:\Users\Ömer\AppData\Local\Programs\MyApp`,
+		`C:\Users\Ömer\AppData\Local\Packages\Vendor.App_123`, `C:\Users\Ömer\AppData\Local\Microsoft\Edge\Cache`,
+		`C:\Users\Other\appdata2`, `C:\stuff\appdata`, `Q:\OneDrive\桌面\child`, `C:\Users\Public\Desktop\Vendor`,
+	} {
 		if p.protected(path, false) {
 			t.Errorf("overprotected: %s", path)
 		}

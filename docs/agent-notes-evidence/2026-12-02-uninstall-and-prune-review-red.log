@@ -1,0 +1,20 @@
+--- FAIL: TestReviewedUninstallTrashesOnlyOriginalBundle (0.00s)
+    apps_binary_uninstall_test.go:260: replacement must survive: error=<nil> trash called=true
+--- FAIL: TestStripDeadMSIRetryCompletesAllKeys (0.00s)
+    apps_suite_strip_test.go:212: reported success after removing 1 of 3 keys
+--- FAIL: TestMSITransientExitAllowsRetry (0.09s)
+    apps_suite_strip_test.go:228: exit 1602: expected stop at satellite, calls=[{SAT} {CORE}] error=suite MSI recovery failed for P{CORE} ({SAT}): exit code 0x642
+    apps_suite_strip_test.go:230: exit 1602 authorized stripping
+    apps_suite_strip_test.go:232: exit 1602: legacy transient evidence still eligible
+    apps_suite_strip_test.go:228: exit 1618: expected stop at satellite, calls=[{SAT} {CORE}] error=suite MSI recovery failed for P{CORE} ({SAT}): exit code 0x652
+    apps_suite_strip_test.go:230: exit 1618 authorized stripping
+    apps_suite_strip_test.go:232: exit 1618: legacy transient evidence still eligible
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.297s
+--- FAIL: TestDiskPruneRestoresDirectoryAcrossSlotReordering (0.00s)
+    disk_prune_test.go:543: directory after prune = "aaa", want projects
+--- FAIL: TestStoreResidualsFollowPackageFamilyAcrossVersions (0.00s)
+    native_windows_test.go:26: allowed cleanup while a newer version owns the same package family
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.207s
+FAIL
