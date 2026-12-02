@@ -1,0 +1,23 @@
+$ go test -v ./internal/core -run TestWindowsResidualServiceRejectsSystemServices
+=== RUN   TestWindowsResidualServiceRejectsSystemServices
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/svchost-unexpanded
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (%SystemRoot%\System32\svchost.exe -k LocalService -p): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/svchost-expanded
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (C:\WINDOWS\System32\svchost.exe -k LocalService -p): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/systemroot-driver
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (\SystemRoot\System32\drivers\license.sys): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/relative-driver
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (System32\drivers\license.sys): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/nt-path-driver
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (\??\C:\Windows\System32\drivers\license.sys): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/dotnet-host
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (C:\Windows\Microsoft.NET\Framework64\v4.0.30319\SMSvcHost.exe): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/servicing-exe
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (C:\Windows\servicing\TrustedInstaller.exe): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/bare-svchost
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (svchost.exe -k LocalService): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/system-service-dll
+    apps_residual_windows_policy_test.go:663: claimed protected Windows system service LicenseManager (C:\ThirdParty\host.exe): {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\LicenseManager Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:0 RequiresConfirmation:false Source:LikelyService Identity:<nil> OwnerBundleID:<nil>}
+--- FAIL: TestWindowsResidualServiceRejectsSystemServices (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.225s

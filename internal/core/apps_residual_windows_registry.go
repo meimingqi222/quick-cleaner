@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c windowsResidualContext, r windowsResidualReader) []ResidualItem {
@@ -113,9 +115,22 @@ func scanWindowsResidualRegistry(ctx context.Context, app InstalledApp, c window
 		for _, name := range r.Subkeys("HKLM", anchor) {
 			path := anchor + `\` + name
 			image := r.Value("HKLM", path, "ImagePath")
-			if c.mentions(image) {
+			if image == "" {
+				continue
+			}
+			expanded := r.Expand(image)
+			// Never claim Windows system services, drivers, or svchost-hosted
+			// services (e.g., LicenseManager matched by a third-party license manager).
+			if platform.IsProtectedWindowsServiceImage(image, expanded) {
+				continue
+			}
+			serviceDLL := r.Value("HKLM", path+`\Parameters`, "ServiceDll")
+			if serviceDLL != "" && platform.IsProtectedWindowsServiceImage(serviceDLL, r.Expand(serviceDLL)) {
+				continue
+			}
+			if c.install != "" && atOrUnder(Norm(platform.WindowsServiceImagePath(expanded)), c.install) {
 				key(AppHKLM, path, ResidualService, Certain)
-			} else if image != "" && c.matches(name) {
+			} else if c.matches(name) {
 				key(AppHKLM, path, ResidualLikelyService, Possible)
 			}
 		}

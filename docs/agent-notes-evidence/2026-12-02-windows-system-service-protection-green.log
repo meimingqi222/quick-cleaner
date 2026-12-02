@@ -1,0 +1,22 @@
+$ go test -v ./internal/core -run TestWindowsResidualServiceRejectsSystemServices
+=== RUN   TestWindowsResidualServiceRejectsSystemServices
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/svchost-unexpanded
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/svchost-expanded
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/systemroot-driver
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/relative-driver
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/nt-path-driver
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/dotnet-host
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/servicing-exe
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/bare-svchost
+=== RUN   TestWindowsResidualServiceRejectsSystemServices/system-service-dll
+--- PASS: TestWindowsResidualServiceRejectsSystemServices (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.185s
+
+$ go test -v ./internal/platform -run "TestWindowsResidualCleanProtectsSystemServices|TestWindowsResidualCleanInspectsHostSystemServiceReadOnly"
+=== RUN   TestWindowsResidualCleanProtectsSystemServices
+--- PASS: TestWindowsResidualCleanProtectsSystemServices (0.00s)
+=== RUN   TestWindowsResidualCleanInspectsHostSystemServiceReadOnly
+--- PASS: TestWindowsResidualCleanInspectsHostSystemServiceReadOnly (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/platform	0.941s

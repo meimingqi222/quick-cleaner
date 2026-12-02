@@ -1,0 +1,15 @@
+=== RUN   TestWindowsResidualServiceOwnershipUsesExecutablePath
+    apps_residual_windows_policy_test.go:744: service ownership should recognize only the installed executable: [{Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\BackupAgent Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:1 RequiresConfirmation:false Source:Service Identity:<nil> OwnerBundleID:<nil>} {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\IndexAgent Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:1 RequiresConfirmation:false Source:Service Identity:<nil> OwnerBundleID:<nil>} {Rule:<nil> Kind:{Type:2 Path:SYSTEM\CurrentControlSet\Services\OwnedService Bytes:0 Root:0 Name: TeamID: BundleID:} Confidence:1 RequiresConfirmation:false Source:Service Identity:<nil> OwnerBundleID:<nil>}]
+--- FAIL: TestWindowsResidualServiceOwnershipUsesExecutablePath (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.216s
+=== RUN   TestWindowsResidualCleanProtectsSystemServices
+    apps_residual_clean_windows_policy_test.go:70: protected Windows service image missed: raw="\"C:\\Program Files\\..\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\SMSvcHost.exe\"" expanded=""
+    apps_residual_clean_windows_policy_test.go:85: third-party service image wrongly rejected: "C:\\Windows\\..\\ThirdParty\\svc.exe"
+--- FAIL: TestWindowsResidualCleanProtectsSystemServices (0.00s)
+=== RUN   TestWindowsResidualCleanServiceValueReadErrors
+    apps_residual_clean_windows_test.go:92: unreadable service value: got <nil>, want access denied
+--- FAIL: TestWindowsResidualCleanServiceValueReadErrors (0.00s)
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/platform	0.716s
+FAIL

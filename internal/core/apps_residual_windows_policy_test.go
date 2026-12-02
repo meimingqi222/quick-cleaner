@@ -627,3 +627,120 @@ func TestWindowsResidualTaskEncodingAndVerificationKinds(t *testing.T) {
 		t.Fatalf("wrong views/kinds: %+v", out)
 	}
 }
+
+func TestWindowsResidualServiceRejectsSystemServices(t *testing.T) {
+	c := windowsResidualTestContext(t, "Acme License Manager")
+	c.install = `c:\program files (x86)\acme\licensetools`
+	app := InstalledApp{Name: "Acme License Manager"}
+	services := c.anchor("service_keys")
+
+	systemCases := []struct {
+		label      string
+		svcName    string
+		imagePath  string
+		serviceDLL string
+	}{
+		{"svchost-unexpanded", "LicenseManager", `%SystemRoot%\System32\svchost.exe -k LocalService -p`, `%SystemRoot%\System32\LicenseManagerSvc.dll`},
+		{"svchost-expanded", "LicenseManager", `C:\WINDOWS\System32\svchost.exe -k LocalService -p`, ""},
+		{"systemroot-driver", "LicenseManager", `\SystemRoot\System32\drivers\license.sys`, ""},
+		{"relative-driver", "LicenseManager", `System32\drivers\license.sys`, ""},
+		{"nt-path-driver", "LicenseManager", `\??\C:\Windows\System32\drivers\license.sys`, ""},
+		{"dotnet-host", "LicenseManager", `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\SMSvcHost.exe`, ""},
+		{"servicing-exe", "LicenseManager", `C:\Windows\servicing\TrustedInstaller.exe`, ""},
+		{"bare-svchost", "LicenseManager", `svchost.exe -k LocalService`, ""},
+		{"system-service-dll", "LicenseManager", `C:\ThirdParty\host.exe`, `%SystemRoot%\System32\LicenseManagerSvc.dll`},
+	}
+	for _, tc := range systemCases {
+		t.Run(tc.label, func(t *testing.T) {
+			f := newWindowsResidualFixture()
+			f.subs["HKLM:"+services] = []string{tc.svcName}
+			f.values["HKLM:"+services+`\`+tc.svcName] = map[string]string{"ImagePath": tc.imagePath}
+			if tc.serviceDLL != "" {
+				f.values["HKLM:"+services+`\`+tc.svcName+`\Parameters`] = map[string]string{"ServiceDll": tc.serviceDLL}
+			}
+			for _, item := range scanWindowsResidualRegistry(context.Background(), app, c, f) {
+				if item.Source == ResidualService || item.Source == ResidualLikelyService {
+					t.Fatalf("claimed protected Windows system service %s (%s): %+v", tc.svcName, tc.imagePath, item)
+				}
+			}
+		})
+	}
+
+	f := newWindowsResidualFixture()
+	f.subs["HKLM:"+services] = []string{
+		"Acme License Manager",
+		"Acme License Helper",
+		"Acme License Manager Extra",
+	}
+	f.values["HKLM:"+services+`\Acme License Manager`] = map[string]string{
+		"ImagePath": `"C:\Program Files (x86)\Acme\LicenseTools\bin\lmgrd.exe" -z`,
+	}
+	f.values["HKLM:"+services+`\Acme License Helper`] = map[string]string{
+		"ImagePath": `"C:\Program Files (x86)\Acme\LicenseTools\bin\helper.exe" --sys C:\Windows\System32\cmd.exe`,
+	}
+	f.values["HKLM:"+services+`\Acme License Manager Extra`] = map[string]string{
+		"ImagePath": `C:\OtherVendor\lm.exe`,
+	}
+	got := map[string]Confidence{}
+	for _, item := range scanWindowsResidualRegistry(context.Background(), app, c, f) {
+		if item.Source == ResidualService || item.Source == ResidualLikelyService {
+			got[item.Kind.Path] = item.Confidence
+		}
+	}
+	want := map[string]Confidence{
+		services + `\Acme License Manager`:       Certain,
+		services + `\Acme License Helper`:        Certain,
+		services + `\Acme License Manager Extra`: Possible,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("claimed third-party service keys = %v, want %v", got, want)
+	}
+	for path, conf := range want {
+		actual, ok := got[path]
+		if !ok || actual != conf {
+			t.Fatalf("service %s = (%v, %v), want (%v, true) (all=%v)", path, actual, ok, conf, got)
+		}
+	}
+
+	// Store app services under Program Files\WindowsApps are not Windows system
+	// directory services and must remain claimable by exact install-path match.
+	storeCtx := windowsResidualTestContext(t, "Example Tools")
+	storeCtx.install = `c:\program files\windowsapps\example.tools_1.0.0.0_x64__examplepublisher`
+	storeFix := newWindowsResidualFixture()
+	storeFix.subs["HKLM:"+services] = []string{"ExampleWorkerService.Example.Tools"}
+	storeFix.values["HKLM:"+services+`\ExampleWorkerService.Example.Tools`] = map[string]string{
+		"ImagePath": `"C:\Program Files\WindowsApps\Example.Tools_1.0.0.0_x64__examplepublisher\app\worker.exe"`,
+	}
+	storeItems := scanWindowsResidualRegistry(context.Background(), InstalledApp{Name: "Example Tools"}, storeCtx, storeFix)
+	if !slices.ContainsFunc(storeItems, func(i ResidualItem) bool {
+		return i.Source == ResidualService && i.Confidence == Certain && i.Kind.Path == services+`\ExampleWorkerService.Example.Tools`
+	}) {
+		t.Fatalf("WindowsApps service was wrongly filtered: %+v", storeItems)
+	}
+}
+
+type serviceEnvironmentFixture struct{ *windowsResidualFixture }
+
+func (f serviceEnvironmentFixture) Expand(text string) string {
+	return f.windowsResidualFixture.Expand(strings.ReplaceAll(text, "%ProgramFiles%", `C:\Program Files`))
+}
+
+func TestWindowsResidualServiceOwnershipUsesExecutablePath(t *testing.T) {
+	app := InstalledApp{Name: "ExampleApp"}
+	c := windowsResidualTestContext(t, app.Name)
+	c.install = `c:\program files\exampleapp`
+	anchor := c.anchor("service_keys")
+	f := serviceEnvironmentFixture{newWindowsResidualFixture()}
+	f.subs["HKLM:"+anchor] = []string{"BackupAgent", "IndexAgent", "OwnedService"}
+	for name, image := range map[string]string{
+		"BackupAgent":  `C:\OtherVendor\backup.exe --include "%ProgramFiles%\ExampleApp\data"`,
+		"IndexAgent":   `C:\OtherVendor\index.exe --include "C:\Program Files\ExampleApp\data"`,
+		"OwnedService": `"%ProgramFiles%\ExampleApp\svc.exe" --quiet`,
+	} {
+		f.values["HKLM:"+anchor+`\`+name] = map[string]string{"ImagePath": image}
+	}
+	items := scanWindowsResidualRegistry(context.Background(), app, c, f)
+	if len(items) != 1 || items[0].Source != ResidualService || items[0].Confidence != Certain || items[0].Kind.Path != anchor+`\OwnedService` {
+		t.Fatalf("service ownership should recognize only the installed executable: %+v", items)
+	}
+}

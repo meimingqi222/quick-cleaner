@@ -1,0 +1,10 @@
+=== RUN   TestWindowsResidualServiceOwnershipUsesExecutablePath
+--- PASS: TestWindowsResidualServiceOwnershipUsesExecutablePath (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/core	0.200s
+=== RUN   TestWindowsResidualCleanProtectsSystemServices
+--- PASS: TestWindowsResidualCleanProtectsSystemServices (0.00s)
+=== RUN   TestWindowsResidualCleanServiceValueReadErrors
+--- PASS: TestWindowsResidualCleanServiceValueReadErrors (0.00s)
+PASS
+ok  	github.com/meimingqi222/quick-cleaner/internal/platform	0.641s

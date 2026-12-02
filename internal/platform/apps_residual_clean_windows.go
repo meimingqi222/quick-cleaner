@@ -100,9 +100,58 @@ func (r WindowsResidualCleanAdapter) RegistryAbsent(root, path, name string, val
 	_, _, err = key.GetValue(name, nil)
 	return residualCleanRegistryAbsence(err)
 }
+func (r WindowsResidualCleanAdapter) inspectWindowsService(root, serviceKey string) (rawImage, expandedImage, rawDLL, expandedDLL string, found bool, err error) {
+	h, view, err := r.registryView(root)
+	if err != nil {
+		return "", "", "", "", false, err
+	}
+	key, err := registry.OpenKey(h, serviceKey, view|registry.QUERY_VALUE)
+	if err != nil {
+		if absent, known := residualCleanRegistryAbsence(err); known && absent {
+			return "", "", "", "", false, nil
+		}
+		return "", "", "", "", false, err
+	}
+	defer key.Close()
+	rawImage, expandedImage, err = readWindowsServiceImage(key, "ImagePath")
+	if err != nil {
+		return "", "", "", "", true, err
+	}
+	params, err := registry.OpenKey(h, serviceKey+`\Parameters`, view|registry.QUERY_VALUE)
+	if err != nil {
+		if absent, known := residualCleanRegistryAbsence(err); !known || !absent {
+			return "", "", "", "", true, err
+		}
+		return rawImage, expandedImage, "", "", true, nil
+	}
+	defer params.Close()
+	rawDLL, expandedDLL, err = readWindowsServiceImage(params, "ServiceDll")
+	return rawImage, expandedImage, rawDLL, expandedDLL, true, err
+}
+
+func readWindowsServiceImage(key registry.Key, name string) (string, string, error) {
+	raw, _, err := key.GetStringValue(name)
+	if absent, known := residualCleanRegistryAbsence(err); known && absent {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	expanded, err := registry.ExpandString(raw)
+	return raw, expanded, err
+}
+
 func (r WindowsResidualCleanAdapter) DeleteRegistry(root, path, name string, value bool) error {
 	if !residualCleanRegistryPath(path) {
 		return errors.New("Invalid residual registry path")
+	}
+	if err := r.Context.Err(); err != nil {
+		return err
+	}
+	if err := checkProtectedWindowsService(root, path, value, func(serviceKey string) (string, string, string, string, bool, error) {
+		return r.inspectWindowsService(root, serviceKey)
+	}); err != nil {
+		return err
 	}
 	h, view, err := r.registryView(root)
 	if err != nil {
@@ -189,6 +238,11 @@ func (r WindowsResidualCleanAdapter) StopService(name string) error {
 	}
 	if name == "" || strings.ContainsAny(name, "\\/\x00") {
 		return errors.New("Invalid residual service name")
+	}
+	if err := checkProtectedWindowsService("HKLM", `SYSTEM\CurrentControlSet\Services\`+name, false, func(serviceKey string) (string, string, string, string, bool, error) {
+		return r.inspectWindowsService("HKLM", serviceKey)
+	}); err != nil {
+		return err
 	}
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {

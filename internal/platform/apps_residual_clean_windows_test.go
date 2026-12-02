@@ -58,3 +58,37 @@ func TestWindowsResidualCleanViewAndNativeAbsence(t *testing.T) {
 		t.Fatal("existing target treated as absent")
 	}
 }
+
+func TestWindowsResidualCleanInspectsHostSystemServiceReadOnly(t *testing.T) {
+	r := WindowsResidualCleanAdapter{Context: context.Background()}
+	for _, svc := range []string{"EventLog", "LicenseManager"} {
+		serviceKey := `SYSTEM\CurrentControlSet\Services\` + svc
+		err := checkProtectedWindowsService("HKLM", serviceKey, false, func(key string) (string, string, string, string, bool, error) {
+			return r.inspectWindowsService("HKLM", key)
+		})
+		if err == nil {
+			t.Fatalf("host system service %s was not recognized as protected", svc)
+		}
+	}
+}
+
+func TestWindowsResidualCleanServiceValueReadErrors(t *testing.T) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM`, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	const missingValue = "QuickCleanerMissingServiceImageFixture"
+	if raw, expanded, err := readWindowsServiceImage(key, missingValue); raw != "" || expanded != "" || err != nil {
+		t.Fatalf("absent service value = (%q, %q, %v)", raw, expanded, err)
+	}
+
+	withoutQuery, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer withoutQuery.Close()
+	if _, _, err := readWindowsServiceImage(withoutQuery, missingValue); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("unreadable service value: got %v, want access denied", err)
+	}
+}

@@ -2051,3 +2051,11 @@ Paths: `internal/core/apps_residual_clean_darwin.go`, `internal/core/apps_residu
 - **根因**：按应用残留没有逐项 owner，批次中任意 bootout 被误当成所有写入者都已退出。
 - **防护**：必须是 Certain + 独立确认的精确 OwnerBundleID + 同名服务成功卸载；Possible、无 owner、仅父/子标签和失败的 bootout 均不能放宽。实时占用未知仍拒绝。
 - **禁止回退**：不能恢复批次共享放宽；不能把厂商猜测设成 Certain 或默认勾选来修复可用性；不能把 stopped updater 当成其他 helper 或主应用已停止的证明。
+
+## P150 Windows 残留扫描与清理绝不能认领、停止或删除指向系统目录/宿主的 Windows 服务
+
+Note: `2026-12-02-windows-system-service-protection.md`
+Paths: `internal/core/apps_residual_windows_registry.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`
+
+- **规则**：`service_keys` 扫描与 `DeleteRegistry`/`StopService` 执行前都必须通过 `IsProtectedWindowsServiceImage` 检查服务 `ImagePath` 与 `Parameters\ServiceDll` 的原始值和展开值。以提取并归一化的镜像路径判断系统位置，命中系统目录或 `svchost.exe` 等系统宿主的服务一律拒绝。以展开后的可执行文件路径判断确定归属。执行前仅把明确不存在的键或值视为缺失，其余查询错误一律拒绝，单条值删除（如 `FirewallRules`）仍放行。
+- **禁止回退**：不能只匹配 `\windows\system32\` 字样、跳过盘符绝对路径的 `..` 归一化、把命令行参数当归属证据或吞掉注册表值读取错误。不能撤掉 `DeleteRegistry`/`StopService` 层的守卫（`RegDeleteTreeW` 遇父键 ACL 失败时会先把 `Parameters` 子键删残，直接打坏 `LicenseManager` 等系统服务）。不能改回服务名黑名单。
