@@ -16,6 +16,28 @@ type ProcessResult struct {
 	OK             bool
 }
 
+type startedCommandTree struct {
+	kill func()
+	wait func() (exitCode *int, ok bool, err error)
+}
+
+func waitExecCommand(cmd *exec.Cmd) (*int, bool, error) {
+	err := cmd.Wait()
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); !ok {
+			return nil, false, err
+		}
+	}
+	if cmd.ProcessState == nil {
+		return nil, false, nil
+	}
+	var exitCode *int
+	if code := cmd.ProcessState.ExitCode(); code != -1 {
+		exitCode = &code
+	}
+	return exitCode, cmd.ProcessState.Success(), nil
+}
+
 // RunCommandTree owns cmd's output streams. The deadline includes descendant-held
 // pipes, not just the direct child's lifetime. A command must not already be started.
 func RunCommandTree(cmd *exec.Cmd, timeout time.Duration) (ProcessResult, bool) {
@@ -44,28 +66,35 @@ func RunCommandTreeContext(ctx context.Context, cmd *exec.Cmd, timeout time.Dura
 	defer errR.Close()
 	defer errW.Close()
 	cmd.Stdout, cmd.Stderr = outW, errW
-	kill, err := startCommandTree(cmd)
+	started, err := startCommandTree(cmd)
 	if err != nil {
 		return ProcessResult{}, false
 	}
-	defer kill()
+	defer started.kill()
 	outW.Close()
 	errW.Close()
 	var out, stderr bytes.Buffer
 	reads := make(chan error, 2)
 	go func() { _, e := io.Copy(&out, outR); reads <- e }()
 	go func() { _, e := io.Copy(&stderr, errR); reads <- e }()
-	wait := make(chan error, 1)
-	go func() { wait <- cmd.Wait() }()
+	type waitOutcome struct {
+		exitCode *int
+		ok       bool
+		err      error
+	}
+	wait := make(chan waitOutcome, 1)
+	go func() {
+		code, ok, e := started.wait()
+		wait <- waitOutcome{exitCode: code, ok: ok, err: e}
+	}()
+	var outcome waitOutcome
 	finished, count, valid := false, 0, true
 	for !finished || count < 2 {
 		select {
-		case e := <-wait:
+		case outcome = <-wait:
 			finished = true
-			if e != nil {
-				if _, ok := e.(*exec.ExitError); !ok {
-					valid = false
-				}
+			if outcome.err != nil {
+				valid = false
 			}
 		case e := <-reads:
 			count++
@@ -73,7 +102,7 @@ func RunCommandTreeContext(ctx context.Context, cmd *exec.Cmd, timeout time.Dura
 				valid = false
 			}
 		case <-bounded.Done():
-			kill()
+			started.kill()
 			outR.Close()
 			errR.Close()
 			if !finished {
@@ -89,9 +118,10 @@ func RunCommandTreeContext(ctx context.Context, cmd *exec.Cmd, timeout time.Dura
 	if !valid || bounded.Err() != nil || !time.Now().Before(deadline) {
 		return ProcessResult{}, false
 	}
-	result := ProcessResult{Stdout: out.Bytes(), Stderr: stderr.Bytes(), OK: cmd.ProcessState.Success()}
-	if code := cmd.ProcessState.ExitCode(); code != -1 {
-		result.ExitCode = &code
-	}
-	return result, true
+	return ProcessResult{
+		Stdout:   out.Bytes(),
+		Stderr:   stderr.Bytes(),
+		ExitCode: outcome.exitCode,
+		OK:       outcome.ok,
+	}, true
 }

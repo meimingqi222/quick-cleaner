@@ -104,3 +104,29 @@ func TestFSEventCanonicalPathsAndDirectChildren(t *testing.T) {
 		t.Fatalf("missing root: %v", got)
 	}
 }
+
+func TestFSEventHistoryDoneWithRootPathIsIgnored(t *testing.T) {
+	c := fseventCollector{root: "/Volumes/Example"}
+	c.add("/Volumes/Example", fseventHistoryDone, 1425995461)
+	got, err := c.changes(1425995461, 1430000000, "", nil, 0)
+	if err != nil {
+		t.Fatalf("changes failed: %v", err)
+	}
+	if got.RawEventCount != 0 || len(got.Paths) != 0 || len(got.MustRescan) != 0 || got.Incomplete || got.LastEventID != 1430000000 {
+		t.Fatalf("HistoryDone sentinel with root path polluted batch: %+v", got)
+	}
+}
+
+func TestFSEventRootRescanRecordsFlags(t *testing.T) {
+	c := fseventCollector{root: "/"}
+	c.add("/Users/a", 0, 11)
+	c.add("/", fseventMustScan|fseventUserDropped, 12)
+	got, err := c.changes(10, 99, "", []string{"/Users", "/Library"}, 55)
+	if err != nil {
+		t.Fatalf("changes failed: %v", err)
+	}
+	wantFlags := fseventMustScan | fseventUserDropped
+	if got.RootRescanFlags != wantFlags {
+		t.Fatalf("RootRescanFlags = 0x%x, want 0x%x", got.RootRescanFlags, wantFlags)
+	}
+}

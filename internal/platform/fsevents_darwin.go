@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -116,13 +117,46 @@ func receiveFSEvents(_ uintptr, handle uintptr, count uintptr, paths unsafe.Poin
 	if !ok || paths == nil || flags == nil {
 		return
 	}
-	collector := value.(fseventSink)
 	pathValues := unsafe.Slice((**byte)(paths), count)
 	flagValues := unsafe.Slice(flags, count)
 	var idValues []uint64
 	if ids != nil {
 		idValues = unsafe.Slice(ids, count)
 	}
+	if fc, isCollector := value.(*fseventCollector); isCollector {
+		if !fc.rootRescan {
+			fc.events = slices.Grow(fc.events, int(count))
+		}
+		for i, ptr := range pathValues {
+			var id uint64
+			if idValues != nil {
+				id = idValues[i]
+			}
+			flag := flagValues[i]
+			if fc.rootRescan {
+				fc.maxID = max(fc.maxID, id)
+				if flag&fseventHistoryDone != 0 {
+					fc.historyDone = true
+				}
+				continue
+			}
+			if flag&fseventHistoryDone != 0 {
+				fc.maxID = max(fc.maxID, id)
+				fc.historyDone = true
+				continue
+			}
+			var path string
+			if ptr != nil {
+				path = unix.BytePtrToString(ptr)
+				if !utf8.ValidString(path) {
+					path = ""
+				}
+			}
+			fc.add(path, flag, id)
+		}
+		return
+	}
+	collector := value.(fseventSink)
 	for i, ptr := range pathValues {
 		var id uint64
 		if idValues != nil {
@@ -189,6 +223,7 @@ func ReadFSEventChanges(ctx context.Context, root string, since uint64, cacheDir
 	}
 	defer fseventSystem.streamRelease(stream)
 	defer fseventSystem.invalidate(stream)
+	beforeStartID := fseventSystem.current()
 	fseventSystem.schedule(stream, fseventSystem.runLoop(), mode)
 	if !fseventSystem.start(stream) {
 		return nil, errors.New("FSEvents stream start failed")
@@ -212,6 +247,13 @@ func ReadFSEventChanges(ctx context.Context, root string, since uint64, cacheDir
 		// budget, and its latest ID would silently skip undelivered events.
 		fseventSystem.flush(stream)
 		latest = fseventSystem.latest(stream)
+		// On quiet/read-only volumes FSEventStreamGetLatestEventId stays pinned at
+		// `since`, forcing fseventsd to re-scan ever-growing global history on each
+		// refresh. Once HistoryDone confirms complete replay up to stream start,
+		// advancing to the pre-start checkpoint is safe without skipping events.
+		if collector.historyDone && since != fseventSinceNow && beforeStartID > latest && beforeStartID > since {
+			latest = beforeStartID
+		}
 	}
 	if collector.rootRescan {
 		children := fseventDirectChildren(root)

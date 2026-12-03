@@ -56,19 +56,25 @@ func (r *Root) scanJunk() {
 			providers = append(providers, func() []core.ScanTarget { return core.MacOSSnapshotTargets(rules) }, func() []core.ScanTarget { return core.BrewScanTargets(rules, lastBrew) })
 		}
 		finishNative := startJunkProviders(ctx, providers...)
-		targets := core.FilesystemScanTargets(rules, core.UserRuleRoots(home), platformName())
+		fsTargets := core.FilesystemScanTargets(rules, core.UserRuleRoots(home), platformName())
 		volumes := platform.ListVolumes()
 		planT0 := time.Now()
-		targets = append(targets, finishNative()...)
-		busyPaths := make([]string, len(targets))
-		for i := range targets {
-			busyPaths[i] = targets[i].Path
-		}
+		// Collect native providers (docker/tmutil/brew) concurrently with disk
+		// index preparation so slow subprocesses do not block index loading.
+		nativeReady := make(chan []core.ScanTarget, 1)
 		busyDone := make(chan map[string]core.Busy, 1)
-		owned := append([]core.ScanTarget(nil), targets...)
 		go func() {
+			native := finishNative()
+			all := make([]core.ScanTarget, 0, len(fsTargets)+len(native))
+			all = append(all, fsTargets...)
+			all = append(all, native...)
+			nativeReady <- native
+			busyPaths := make([]string, len(all))
+			for i := range all {
+				busyPaths[i] = all[i].Path
+			}
 			busy := core.DetectInUse(busyPaths)
-			for path, b := range r.runningOwnerBusy(owned) {
+			for path, b := range r.runningOwnerBusy(all) {
 				if _, exists := busy[path]; !exists {
 					busy[path] = b
 				}
@@ -76,8 +82,9 @@ func (r *Root) scanJunk() {
 			busyDone <- busy
 		}()
 		r.armJunkBusy(busyDone)
-		plan, acquiredTrees := prepareJunkIndexPlan(ctx, runtime.GOOS, elevated, owner, home, volumes, indexes, targets)
+		plan, acquiredTrees := prepareJunkIndexPlan(ctx, runtime.GOOS, elevated, owner, home, volumes, indexes, fsTargets)
 		log.Printf("阶段零索引就绪：%s（acquired=%v）", time.Since(planT0).Round(time.Millisecond), plan.Acquired != nil)
+		targets := append(fsTargets[:len(fsTargets):len(fsTargets)], <-nativeReady...)
 		fixedT0 := time.Now()
 		cats := core.ScanFixed(ctx, targets, plan.Query)
 		log.Printf("阶段一 ScanFixed 完成：%s", time.Since(fixedT0).Round(time.Millisecond))

@@ -68,6 +68,12 @@ func WalkMacVolumeFewThreads(ctx context.Context, volume VolumeID, progress func
 	return diskWalkMacVolume(ctx, volume, progress, 2)
 }
 
+// WalkMacVolumeSubtree enumerates one changed subtree using up to workers
+// local workers, still bounded by the process-wide enumeration slot cap.
+func WalkMacVolumeSubtree(ctx context.Context, volume VolumeID, workers int, progress func(MacWalkProgress)) (MacWalkResult, error) {
+	return diskWalkMacVolume(ctx, volume, progress, max(1, min(diskWalkWorkers(), workers)))
+}
+
 func diskWalkMacVolume(ctx context.Context, volume VolumeID, progress func(MacWalkProgress), workers int) (MacWalkResult, error) {
 	if err := ctx.Err(); err != nil {
 		return MacWalkResult{}, err
@@ -77,7 +83,7 @@ func diskWalkMacVolume(ctx context.Context, volume VolumeID, progress func(MacWa
 	}
 	// Loading symbols does not enumerate or mutate any filesystem content.
 	_ = diskWalkLoad() // Missing bulk support is handled by native fd fallback.
-	r, err := diskWalkAcquire(ctx, volume, progress, diskWalkNative, &diskWalkProcess, workers, 15*time.Second, 30*time.Second)
+	r, err := diskWalkAcquireTasks(ctx, volume, progress, diskWalkNativeTask, &diskWalkProcess, workers, 15*time.Second, 30*time.Second)
 	if err == nil {
 		for _, c := range r.Incomplete {
 			if c.Index == 0 && c.Reason == MacWalkUnreadable {
@@ -89,6 +95,10 @@ func diskWalkMacVolume(ctx context.Context, volume VolumeID, progress func(MacWa
 }
 
 func diskWalkNative(ctx context.Context, path string, budget time.Duration) diskWalkBatch {
+	return diskWalkNativeTask(ctx, path, budget, false)
+}
+
+func diskWalkNativeTask(ctx context.Context, path string, budget time.Duration, flagsVerified bool) diskWalkBatch {
 	started := time.Now()
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -102,12 +112,14 @@ func diskWalkNative(ctx context.Context, path string, budget time.Duration) disk
 			_ = unix.Close(fd)
 		}
 	}()
-	var st unix.Stat_t
-	if err = unix.Fstat(fd, &st); err != nil {
-		return diskWalkBatch{reason: MacWalkUnreadable, err: err}
-	}
-	if st.Flags&diskWalkDataless != 0 {
-		return diskWalkBatch{reason: MacWalkDataless}
+	if !flagsVerified {
+		var st unix.Stat_t
+		if err = unix.Fstat(fd, &st); err != nil {
+			return diskWalkBatch{reason: MacWalkUnreadable, err: err}
+		}
+		if st.Flags&diskWalkDataless != 0 {
+			return diskWalkBatch{reason: MacWalkDataless}
+		}
 	}
 	if diskWalkLib.err != nil {
 		f = os.NewFile(uintptr(fd), path)
@@ -120,6 +132,14 @@ func diskWalkNative(ctx context.Context, path string, budget time.Duration) disk
 	defer diskWalkBuffers.Put(slab)
 	buf := slab[:]
 	batch := diskWalkBatch{}
+	// errno is thread-local: lock once for the bulk loop instead of per call.
+	runtime.LockOSThread()
+	locked := true
+	defer func() {
+		if locked {
+			runtime.UnlockOSThread()
+		}
+	}()
 	for {
 		if err = ctx.Err(); err != nil {
 			batch.reason = MacWalkCancelled
@@ -130,16 +150,15 @@ func diskWalkNative(ctx context.Context, path string, budget time.Duration) disk
 			batch.reason = MacWalkBudget
 			return batch
 		}
-		// errno is thread-local: the read must stay on the call's OS thread.
-		runtime.LockOSThread()
 		n := diskWalkLib.bulk(int32(fd), &al, unsafe.Pointer(&buf[0]), uintptr(len(buf)), 0)
 		var callErr error
 		if n < 0 {
 			callErr = unix.Errno(*diskWalkLib.errno())
 		}
-		runtime.UnlockOSThread()
 		if n < 0 {
 			if len(batch.items) == 0 && (errors.Is(callErr, unix.ENOTSUP) || errors.Is(callErr, unix.ENOSYS) || errors.Is(callErr, unix.EINVAL)) {
+				runtime.UnlockOSThread()
+				locked = false
 				f = os.NewFile(uintptr(fd), path)
 				if _, err = f.Seek(0, io.SeekStart); err != nil {
 					batch.reason = MacWalkUnreadable

@@ -14,3 +14,7 @@ func WalkMacVolume(ctx context.Context, volume VolumeID, progress func(MacWalkPr
 func WalkMacVolumeFewThreads(ctx context.Context, volume VolumeID, progress func(MacWalkProgress)) (MacWalkResult, error) {
 	return WalkMacVolume(ctx, volume, progress)
 }
+
+func WalkMacVolumeSubtree(ctx context.Context, volume VolumeID, _ int, progress func(MacWalkProgress)) (MacWalkResult, error) {
+	return WalkMacVolume(ctx, volume, progress)
+}

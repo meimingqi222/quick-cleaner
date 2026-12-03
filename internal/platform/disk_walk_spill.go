@@ -101,12 +101,12 @@ func (s *macWalkSpill) create() error {
 	if err != nil {
 		return err
 	}
-	s.file, s.path, s.buf = file, path, make([]byte, 0, 1<<20)
+	s.file, s.path, s.buf = file, path, make([]byte, 0, 4<<20)
 	return nil
 }
 
 func (s *macWalkSpill) appendEntry(entry MacWalkEntry) error {
-	name := []byte(entry.Name)
+	name := entry.Name
 	if len(name) > 0xffff {
 		name = name[:0xffff]
 	}
@@ -122,7 +122,8 @@ func (s *macWalkSpill) appendEntry(entry MacWalkEntry) error {
 	binary.LittleEndian.PutUint32(s.header[5:9], uint32(mtime))
 	binary.LittleEndian.PutUint64(s.header[9:17], entry.Size)
 	binary.LittleEndian.PutUint16(s.header[17:19], uint16(len(name)))
-	s.buf = append(append(s.buf, s.header[:]...), name...)
+	s.buf = append(s.buf, s.header[:]...)
+	s.buf = append(s.buf, name...)
 	s.n++
 	s.nameBytes += 2 + uint64(len(name))
 	if len(s.buf) >= cap(s.buf)/2 {

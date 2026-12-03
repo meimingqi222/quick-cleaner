@@ -18,11 +18,12 @@ func (b *mappedTreeBase) cacheTagNodes() []uint32                 { return nil }
 
 func (b *mappedTreeBase) children(uint32) treeChildView { return treeChildView{} }
 
-func (b *mappedTreeBase) values(uint32) treeSlot { return treeSlot{} }
-func (b *mappedTreeBase) name(uint32) string     { return "" }
-func (b *mappedTreeBase) pool() []byte           { return nil }
-func (b *mappedTreeBase) poolLen() int           { return 0 }
-func (b *mappedTreeBase) usedCount(bool) uint64  { return 0 }
+func (b *mappedTreeBase) values(uint32) treeSlot             { return treeSlot{} }
+func (b *mappedTreeBase) name(uint32) string                 { return "" }
+func (b *mappedTreeBase) withNameBytes(uint32, func([]byte)) {}
+func (b *mappedTreeBase) pool() []byte                       { return nil }
+func (b *mappedTreeBase) poolLen() int                       { return 0 }
+func (b *mappedTreeBase) usedCount(bool) uint64              { return 0 }
 
 func (b *mappedTreeBase) slot(uint32) treeSlot                                      { return treeSlot{} }
 func (b *mappedTreeBase) header() []byte                                            { return nil }
@@ -33,7 +34,7 @@ func (b *mappedTreeBase) matchName(uint32, func([]byte) bool) bool              
 func (b *mappedTreeBase) matchingNameOffsets(func([]byte) bool) map[uint32]struct{} { return nil }
 
 func mapSpillOutput(*os.File, int) ([]byte, error) {
-	return nil, cacheInvalid("mapped index unavailable")
+	return nil, errMappedOutputUnsupported
 }
 func unmapSpillOutput([]byte) {}
 

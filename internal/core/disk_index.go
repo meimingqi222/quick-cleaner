@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
@@ -42,6 +43,7 @@ type IndexChanges struct {
 	FullScanReason   string
 	RawEventCount    int
 	Incomplete       bool
+	RootRescanFlags  uint32
 }
 
 type DiskIndexSource interface {
@@ -52,6 +54,13 @@ type DiskIndexSource interface {
 	IgnoredPath(path, mount string) bool
 }
 
+// sizedSubtreeScanner is optionally implemented by native sources that can
+// allocate more local workers to large subtrees while staying within their
+// process-wide enumeration cap.
+type sizedSubtreeScanner interface {
+	ScanSubtree(ctx context.Context, volume VolumeID, estimated uint64, totalRoots int) (ScanResult, error)
+}
+
 type diskIndexWriter interface {
 	Load(VolumeID) (*LoadedDiskIndex, error)
 	SaveWatermark(VolumeID, *SizeTree, IndexWatermark) (DiskIndexSaveResult, error)
@@ -59,11 +68,13 @@ type diskIndexWriter interface {
 }
 
 type volumeIndex struct {
-	volume       VolumeID
-	gate         chan struct{}
-	cached       *ScanResult
-	watermark    IndexWatermark
-	hasWatermark bool
+	volume           VolumeID
+	gate             chan struct{}
+	cached           *ScanResult
+	watermark        IndexWatermark
+	hasWatermark     bool
+	needsRebuild     bool
+	rebuildSkippedWM IndexWatermark
 	// gapRetries marks each blocked directory already retried this session;
 	// a gap that still fails is left for the next event-driven pass instead
 	// of rescanned forever.
@@ -112,11 +123,26 @@ func NewDiskIndexWithCache(ctx context.Context, cache *DiskIndexCache, source Di
 }
 
 func diskIndexPathKey(path string) string {
+	if runtime.GOOS != "windows" && isCleanUnixAbsPath(path) {
+		return path
+	}
 	path = filepath.Clean(path)
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(path)
 	}
 	return path
+}
+
+func splitCleanParentBase(path string) (string, string) {
+	if runtime.GOOS != "windows" && isCleanUnixAbsPath(path) && len(path) > 1 {
+		if i := strings.LastIndexByte(path, '/'); i >= 0 {
+			if i == 0 {
+				return "/", path[1:]
+			}
+			return path[:i], path[i+1:]
+		}
+	}
+	return filepath.Dir(path), filepath.Base(path)
 }
 
 func diskIndexPathWithin(path, root string) bool {
@@ -311,33 +337,77 @@ func (m *DiskIndex) Load(ctx context.Context, volume VolumeID) (*ScanResult, err
 		return nil, err
 	}
 	v.cached, v.watermark, v.hasWatermark = scan, nextWM, hasWM
+	v.needsRebuild = false
 	m.startTicker()
 	return scan, nil
 }
+
+const (
+	backgroundRefreshInterval = 15 * time.Minute
+	backgroundCatchUpInterval = 30 * time.Second
+	backgroundCatchUpMaxBurst = 6
+)
 
 // Keep a cache-first owner eligible for the same background replay as Load.
 func (m *DiskIndex) startTicker() {
 	m.ticker.Do(func() {
 		go func() {
-			ticker := time.NewTicker(15 * time.Minute)
-			defer ticker.Stop()
+			timer := time.NewTimer(backgroundRefreshInterval)
+			defer timer.Stop()
+			catchUpBurst := 0
 			for {
 				select {
 				case <-m.ctx.Done():
 					return
-				case <-ticker.C:
-					if _, err := m.Advance(m.ctx); err != nil && !errors.Is(err, ErrDiskIndexRebuildNeeded) && !errors.Is(err, ErrSourceUnavailable) && !errors.Is(err, ErrJournalUnavailable) && !errors.Is(err, context.Canceled) {
+				case <-timer.C:
+					advanced, err := m.advanceScheduled(m.ctx)
+					if err != nil && !errors.Is(err, ErrDiskIndexRebuildNeeded) && !errors.Is(err, ErrSourceUnavailable) && !errors.Is(err, ErrJournalUnavailable) && !errors.Is(err, context.Canceled) {
 						log.Printf("[disk index] background replay: %v", err)
 					}
+					nextInterval := backgroundRefreshInterval
+					if err == nil && advanced && catchUpBurst < backgroundCatchUpMaxBurst && m.hasIncompleteVolume() {
+						catchUpBurst++
+						nextInterval = backgroundCatchUpInterval
+					} else {
+						catchUpBurst = 0
+					}
+					timer.Reset(nextInterval)
 				}
 			}
 		}()
 	})
 }
 
+func (m *DiskIndex) hasIncompleteVolume() bool {
+	for _, v := range m.snapshotVolumeEntries() {
+		select {
+		case v.gate <- struct{}{}:
+			incomplete := v.cached != nil && v.cached.Incomplete
+			<-v.gate
+			if incomplete {
+				return true
+			}
+		default:
+		}
+	}
+	return false
+}
+
 // Advance skips busy or never-loaded volumes. It never performs initial
 // discovery, waits behind a user scan, or turns replay failure into a full scan.
 func (m *DiskIndex) Advance(ctx context.Context) (bool, error) {
+	return m.advance(ctx, false)
+}
+
+// advanceScheduled is used by the periodic background ticker. Volumes that
+// already require an interactive rebuild at their current watermark are skipped
+// so background ticks do not re-read hundreds of thousands of USN/FSEvents
+// records or spam JournalWrapped logs every 15 minutes until Load rebuilds them.
+func (m *DiskIndex) advanceScheduled(ctx context.Context) (bool, error) {
+	return m.advance(ctx, true)
+}
+
+func (m *DiskIndex) advance(ctx context.Context, skipNeedsRebuild bool) (bool, error) {
 	if err := m.ctx.Err(); err != nil {
 		return false, err
 	}
@@ -346,27 +416,46 @@ func (m *DiskIndex) Advance(ctx context.Context) (bool, error) {
 	defer cancel()
 	defer stop()
 	entries := m.snapshotVolumeEntries()
+	if len(entries) == 0 {
+		return false, nil
+	}
+	if len(entries) == 1 {
+		return m.advanceVolume(ctx, entries[0], skipNeedsRebuild)
+	}
+	type advanceOutcome struct {
+		advanced bool
+		err      error
+	}
+	outcomes := make([]advanceOutcome, len(entries))
+	var wg sync.WaitGroup
+	for i, v := range entries {
+		wg.Go(func() {
+			if err := ctx.Err(); err != nil {
+				outcomes[i] = advanceOutcome{err: err}
+				return
+			}
+			advanced, err := m.advanceVolume(ctx, v, skipNeedsRebuild)
+			outcomes[i] = advanceOutcome{advanced: advanced, err: err}
+		})
+	}
+	wg.Wait()
 	anyAdvanced := false
 	var errs []error
-	for _, v := range entries {
-		if err := ctx.Err(); err != nil {
-			return anyAdvanced, err
-		}
-		advanced, err := m.advanceVolume(ctx, v)
-		if advanced {
+	for _, out := range outcomes {
+		if out.advanced {
 			anyAdvanced = true
 		}
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return anyAdvanced, err
+		if out.err != nil {
+			if errors.Is(out.err, context.Canceled) || errors.Is(out.err, context.DeadlineExceeded) {
+				return anyAdvanced, out.err
 			}
-			errs = append(errs, err)
+			errs = append(errs, out.err)
 		}
 	}
 	return anyAdvanced, errors.Join(errs...)
 }
 
-func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex) (bool, error) {
+func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex, skipNeedsRebuild bool) (bool, error) {
 	select {
 	case v.gate <- struct{}{}:
 		defer func() { <-v.gate }()
@@ -380,10 +469,17 @@ func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex) (bool, er
 	if v.cached == nil || !v.hasWatermark {
 		return false, nil
 	}
+	if skipNeedsRebuild && v.needsRebuild && v.watermark == v.rebuildSkippedWM {
+		return false, nil
+	}
 	scan, wm, hasWM, err := m.refresh(ctx, v, v.cached, v.watermark, true)
 	if err != nil {
 		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			v.cached = staleDiskSnapshot(v.cached)
+			if errors.Is(err, ErrDiskIndexRebuildNeeded) {
+				v.needsRebuild = true
+				v.rebuildSkippedWM = v.watermark
+			}
 		}
 		return false, err
 	}
@@ -392,6 +488,7 @@ func (m *DiskIndex) advanceVolume(ctx context.Context, v *volumeIndex) (bool, er
 	}
 	advanced := wm != v.watermark
 	v.cached, v.watermark, v.hasWatermark = scan, wm, hasWM
+	v.needsRebuild = false
 	return advanced, nil
 }
 
@@ -572,17 +669,24 @@ func (m *DiskIndex) refresh(ctx context.Context, v *volumeIndex, original *ScanR
 		}
 		replayStarted := time.Now()
 		changes, err := m.source.Changes(ctx, original.Volume.Mount, wm, m.cache.Root())
-		log.Printf("[disk index] phase=event-replay round=%d duration=%s error=%v", round, time.Since(replayStarted).Round(time.Millisecond), err)
+		replayDur := time.Since(replayStarted).Round(time.Millisecond)
 		if errors.Is(err, ErrSourceUnavailable) {
+			log.Printf("[disk index] phase=event-replay round=%d duration=%s error=%v", round, replayDur, err)
 			return nil, since, true, err
 		}
 		if errors.Is(err, ErrJournalUnavailable) {
+			log.Printf("[disk index] phase=event-replay round=%d duration=%s error=%v", round, replayDur, err)
 			return rebuild("journal-unavailable")
 		}
 		if err != nil || changes == nil {
+			log.Printf("[disk index] phase=event-replay round=%d duration=%s error=%v", round, replayDur, err)
 			return rebuild(fmt.Sprintf("replay error=%v", err))
 		}
-		log.Printf("[disk index] events round=%d raw=%d paths=%d rescan=%d sec=%d hardlink=%v incomplete=%v reason=%s since=%+v delivered=%+v", round, changes.RawEventCount, len(changes.Paths), len(changes.MustRescan), len(changes.SecurityChanged), changes.HardLinkChanged, changes.Incomplete, changes.FullScanReason, wm, changes.Watermark)
+		if changes.RootRescanFlags != 0 {
+			log.Printf("[disk index] phase=event-replay round=%d duration=%s raw=%d paths=%d rescan=%d rescan_flags=0x%x sec=%d hardlink=%v incomplete=%v reason=%s since=%+v delivered=%+v", round, replayDur, changes.RawEventCount, len(changes.Paths), len(changes.MustRescan), changes.RootRescanFlags, len(changes.SecurityChanged), changes.HardLinkChanged, changes.Incomplete, changes.FullScanReason, wm, changes.Watermark)
+		} else {
+			log.Printf("[disk index] phase=event-replay round=%d duration=%s raw=%d paths=%d rescan=%d sec=%d hardlink=%v incomplete=%v reason=%s since=%+v delivered=%+v", round, replayDur, changes.RawEventCount, len(changes.Paths), len(changes.MustRescan), len(changes.SecurityChanged), changes.HardLinkChanged, changes.Incomplete, changes.FullScanReason, wm, changes.Watermark)
+		}
 		if changes.RequiresFullScan || changes.Watermark.Identity != wm.Identity || changes.Watermark.Position < wm.Position {
 			return rebuild("replay " + changes.FullScanReason)
 		}
@@ -643,27 +747,31 @@ func parallelLstatPaths(ctx context.Context, paths []string) ([]lstatOutcome, er
 		outcomes[0] = lstatOutcome{info: info, err: err}
 		return outcomes, nil
 	}
-	workerCount := min(8, len(paths))
-	jobs := make(chan int, workerCount*2)
+	const chunkSize = 64
+	workerCount := min(max(8, runtime.GOMAXPROCS(0)*2), 32, len(paths))
+	var next atomic.Int64
 	var wg sync.WaitGroup
 	for range workerCount {
 		wg.Go(func() {
-			for i := range jobs {
+			for {
 				if ctx.Err() != nil {
-					continue
+					return
 				}
-				info, err := os.Lstat(paths[i])
-				outcomes[i] = lstatOutcome{info: info, err: err}
+				start := int(next.Add(chunkSize) - chunkSize)
+				if start >= len(paths) {
+					return
+				}
+				end := min(start+chunkSize, len(paths))
+				for i := start; i < end; i++ {
+					if i&15 == 0 && ctx.Err() != nil {
+						return
+					}
+					info, err := os.Lstat(paths[i])
+					outcomes[i] = lstatOutcome{info: info, err: err}
+				}
 			}
 		})
 	}
-	for i := range paths {
-		if ctx.Err() != nil {
-			break
-		}
-		jobs <- i
-	}
-	close(jobs)
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -724,6 +832,7 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 	if original.Tree == nil || changes.RequiresFullScan {
 		return ScanResult{}, ErrDiskIndexRebuildNeeded
 	}
+	prepareStarted := time.Now()
 	mount := original.Volume.Mount
 	mountKey := diskIndexPathKey(mount)
 	mustSeen := make(map[string]struct{}, len(changes.MustRescan))
@@ -779,6 +888,9 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 	}
 	var roots, uncertain []string
 	var files []fileChange
+	var lastClassifyDir string
+	var lastClassifyOK bool
+	var hasLastClassifyDir bool
 	classify := func(path string, out lstatOutcome) {
 		switch {
 		case errors.Is(out.err, os.ErrNotExist):
@@ -788,8 +900,14 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 		case out.info.IsDir():
 			roots = append(roots, path)
 		default:
-			if _, ok := original.Tree.FindNodeByPath(filepath.Dir(path)); !ok {
-				roots = append(roots, filepath.Dir(path))
+			dir, _ := splitCleanParentBase(path)
+			ok := lastClassifyOK
+			if !hasLastClassifyDir || dir != lastClassifyDir {
+				_, ok = original.Tree.FindNodeByPath(dir)
+				lastClassifyDir, lastClassifyOK, hasLastClassifyDir = dir, ok, true
+			}
+			if !ok {
+				roots = append(roots, dir)
 			} else {
 				mtime := min(uint64(max(int64(0), out.info.ModTime().Unix())), uint64(math.MaxUint32))
 				files = append(files, fileChange{path: path, size: platform.AllocatedFileSize(out.info), mtime: mtime})
@@ -895,7 +1013,7 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 			err          error
 		}
 		hlOutcomes := make([]hardLinkOutcome, len(hardLinkIndices))
-		workerCount := min(8, len(hardLinkIndices))
+		workerCount := min(max(8, runtime.GOMAXPROCS(0)*2), 32, len(hardLinkIndices))
 		if workerCount == 1 {
 			if err := ctx.Err(); err != nil {
 				return ScanResult{}, err
@@ -903,26 +1021,30 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 			c, k, inacc, e := diskIndexHardLinkCheck(files[hardLinkIndices[0]].path)
 			hlOutcomes[0] = hardLinkOutcome{crossDir: c, known: k, inaccessible: inacc, err: e}
 		} else {
-			hlJobs := make(chan int, workerCount*2)
+			const chunkSize = 64
+			var next atomic.Int64
 			var hlWG sync.WaitGroup
 			for range workerCount {
 				hlWG.Go(func() {
-					for pos := range hlJobs {
+					for {
 						if ctx.Err() != nil {
-							continue
+							return
 						}
-						c, k, inacc, e := diskIndexHardLinkCheck(files[hardLinkIndices[pos]].path)
-						hlOutcomes[pos] = hardLinkOutcome{crossDir: c, known: k, inaccessible: inacc, err: e}
+						start := int(next.Add(chunkSize) - chunkSize)
+						if start >= len(hardLinkIndices) {
+							return
+						}
+						end := min(start+chunkSize, len(hardLinkIndices))
+						for pos := start; pos < end; pos++ {
+							if pos&15 == 0 && ctx.Err() != nil {
+								return
+							}
+							c, k, inacc, e := diskIndexHardLinkCheck(files[hardLinkIndices[pos]].path)
+							hlOutcomes[pos] = hardLinkOutcome{crossDir: c, known: k, inaccessible: inacc, err: e}
+						}
 					}
 				})
 			}
-			for pos := range hardLinkIndices {
-				if ctx.Err() != nil {
-					break
-				}
-				hlJobs <- pos
-			}
-			close(hlJobs)
 			hlWG.Wait()
 			if err := ctx.Err(); err != nil {
 				return ScanResult{}, err
@@ -956,23 +1078,45 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 			log.Printf("[disk index] hardlink check inaccessible=%d checked=%d sample_error=%v", inaccessibleCount, len(hardLinkIndices), sampleInaccessibleErr)
 		}
 	}
+	if len(roots) == 0 && len(files) == 0 && len(uncertain) == 0 {
+		return original, nil
+	}
 	var estimated uint64
-	for _, root := range roots {
+	rootEst := make([]uint64, len(roots))
+	for i, root := range roots {
 		if idx, ok := original.Tree.FindNodeByPath(root); ok {
-			estimated = saturatingAdd(estimated, original.Tree.FileCountOf(idx))
+			est := original.Tree.FileCountOf(idx)
+			rootEst[i] = est
+			estimated = saturatingAdd(estimated, est)
 		}
 	}
 	if len(roots) > 20_000 || (estimated > 50_000 && float64(estimated)/float64(max(uint64(1), original.Tree.FileCountOf(0))) > 0.20 && !diskIndexCoversChildren(mount, roots)) {
 		log.Printf("[disk index] rebuild-detail reason=subtree-budget roots=%d estimated=%d", len(roots), estimated)
 		return ScanResult{}, ErrDiskIndexRebuildNeeded
 	}
+	prepareDur := time.Since(prepareStarted).Round(time.Millisecond)
 	type subtreeResult struct {
 		scan *ScanResult
 		err  error
 	}
-	log.Printf("[disk index] phase=subtree-scans roots=%d files=%d estimated=%d", len(roots), len(files), estimated)
 	subtreeStarted := time.Now()
 	results := make([]subtreeResult, len(roots))
+	// Schedule largest estimated subtrees first (LPT) so one big directory near
+	// the end of a lexicographical list does not leave other workers idle.
+	order := make([]int, len(roots))
+	for i := range order {
+		order[i] = i
+	}
+	if len(order) > 1 {
+		sort.Slice(order, func(a, b int) bool {
+			ia, ib := order[a], order[b]
+			if rootEst[ia] != rootEst[ib] {
+				return rootEst[ia] > rootEst[ib]
+			}
+			return ia < ib
+		})
+	}
+	sizedSource, hasSized := source.(sizedSubtreeScanner)
 	var workers sync.WaitGroup
 	jobs := make(chan int)
 	for range min(8, len(roots)) {
@@ -991,12 +1135,17 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 					results[i].err = ErrDiskIndexRebuildNeeded
 					continue
 				}
-				scan, err := source.Scan(ctx, VolumeFromMountPoint(roots[i]), true)
+				var scan ScanResult
+				if hasSized {
+					scan, err = sizedSource.ScanSubtree(ctx, VolumeFromMountPoint(roots[i]), rootEst[i], len(roots))
+				} else {
+					scan, err = source.Scan(ctx, VolumeFromMountPoint(roots[i]), true)
+				}
 				results[i] = subtreeResult{&scan, err}
 			}
 		})
 	}
-	for i := range roots {
+	for _, i := range order {
 		jobs <- i
 	}
 	close(jobs)
@@ -1008,11 +1157,12 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 			}
 		}
 	}()
-	log.Printf("[disk index] phase=subtree-scans duration=%s", time.Since(subtreeStarted).Round(time.Millisecond))
+	subtreeDur := time.Since(subtreeStarted).Round(time.Millisecond)
 	if err := ctx.Err(); err != nil {
 		return ScanResult{}, err
 	}
 	denied := 0
+	var deniedLogs []string
 	for i, result := range results {
 		if errors.Is(result.err, ErrSourceUnavailable) {
 			return ScanResult{}, result.err
@@ -1023,7 +1173,7 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 			uncertain = append(uncertain, roots[i])
 			denied++
 			if denied <= 5 {
-				log.Printf("[disk index] subtree coverage unknown: %q error=%v", roots[i], result.err)
+				deniedLogs = append(deniedLogs, fmt.Sprintf("[disk index] subtree coverage unknown: %q error=%v", roots[i], result.err))
 			}
 			continue
 		}
@@ -1041,27 +1191,77 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 		return ScanResult{}, ErrDiskIndexRebuildNeeded
 	}
 	if denied > 0 {
-		log.Printf("[disk index] unreadable subtrees retained=%d", denied)
+		deniedLogs = append(deniedLogs, fmt.Sprintf("[disk index] unreadable subtrees retained=%d", denied))
+		log.Print(strings.Join(deniedLogs, "\n"))
 	}
 	cloneStarted := time.Now()
 	updated := original
 	updated.Tree = original.Tree.Clone()
-	log.Printf("[disk index] phase=clone duration=%s mapped=%v nodes=%d", time.Since(cloneStarted).Round(time.Millisecond), original.Tree.base != nil, original.Tree.nodeCount())
+	cloneDur := time.Since(cloneStarted).Round(time.Millisecond)
+	applyStarted := time.Now()
 	previousCoverage := updated.Tree.blocked
 	updated.Tree.blocked = nil
-	cleared := make(diskIndexPathSet)
+	var cleared diskIndexPathSet
+	var coverageAncestors map[string]struct{}
+	if len(previousCoverage) > 0 {
+		coverageAncestors = make(map[string]struct{}, len(previousCoverage)*4)
+		for _, cov := range previousCoverage {
+			for p := diskIndexPathKey(cov); ; {
+				if _, exists := coverageAncestors[p]; exists {
+					break
+				}
+				coverageAncestors[p] = struct{}{}
+				parent := diskIndexPathParent(p)
+				if parent == p {
+					break
+				}
+				p = parent
+			}
+		}
+	}
+	markCleared := func(path string) {
+		if len(coverageAncestors) == 0 {
+			return
+		}
+		key := diskIndexPathKey(path)
+		if _, relevant := coverageAncestors[key]; !relevant {
+			return
+		}
+		if cleared == nil {
+			cleared = make(diskIndexPathSet)
+		}
+		cleared[key] = struct{}{}
+	}
+	var lastDir string
+	var lastDirIdx uint32
+	var lastDirOK bool
+	var hasLastDir bool
+	resolveParent := func(dir string) (uint32, bool) {
+		if hasLastDir && dir == lastDir && (!lastDirOK || (updated.Tree.Valid(lastDirIdx) && updated.Tree.IsDir(lastDirIdx))) {
+			return lastDirIdx, lastDirOK
+		}
+		idx, ok := updated.Tree.FindNodeByPath(dir)
+		ok = ok && updated.Tree.IsDir(idx)
+		lastDir, lastDirIdx, lastDirOK, hasLastDir = dir, idx, ok, true
+		return idx, ok
+	}
 	for _, change := range files {
 		if change.skip || rescanned.contains(change.path) {
 			continue
 		}
+		dir, name := splitCleanParentBase(change.path)
 		if change.removed {
-			if idx, ok := updated.Tree.FindNodeByPath(change.path); ok {
-				updated.Tree.RemoveSubtreeInplace(idx)
+			if parent, ok := resolveParent(dir); ok {
+				if idx, found := updated.Tree.findChild(parent, name); found {
+					updated.Tree.RemoveSubtreeInplace(idx)
+				}
 			}
-			cleared.add(change.path)
+			markCleared(change.path)
 		} else {
-			updated.Tree.UpsertFileWithMtime(change.path, change.size, change.mtime)
-			cleared.add(change.path)
+			if parent, ok := resolveParent(dir); ok {
+				updated.Tree.upsertFileUnderParent(parent, name, change.size, change.mtime)
+			}
+			markCleared(change.path)
 		}
 	}
 	for i, root := range roots {
@@ -1073,33 +1273,37 @@ func refreshDiskIndexWithRetries(ctx context.Context, original ScanResult, chang
 			log.Printf("[disk index] rebuild-detail reason=empty-subtree-scan")
 			return ScanResult{}, ErrDiskIndexRebuildNeeded
 		}
-		parent, ok := updated.Tree.FindNodeByPath(filepath.Dir(root))
+		dir, name := splitCleanParentBase(root)
+		parent, ok := updated.Tree.FindNodeByPath(dir)
 		if !ok || !updated.Tree.IsDir(parent) {
 			continue
 		}
-		cleared.add(root)
-		if idx, ok := updated.Tree.FindNodeByPath(root); ok {
+		markCleared(root)
+		if idx, ok := updated.Tree.findChild(parent, name); ok {
 			updated.Tree.RemoveSubtreeInplace(idx)
 		}
 		if subtree != nil {
 			if subtree.Spill != nil {
-				if err := updated.Tree.appendSpillSubtree(ctx, parent, filepath.Base(root), subtree); err != nil {
+				if err := updated.Tree.appendSpillSubtree(ctx, parent, name, subtree); err != nil {
 					return ScanResult{}, err
 				}
 			} else {
-				updated.Tree.AppendSubtree(parent, subtree.Tree, filepath.Base(root))
+				updated.Tree.AppendSubtree(parent, subtree.Tree, name)
 			}
 		}
 	}
 	// Clear only old gaps. A successfully rescanned subtree may report new
 	// gaps under the same root, which must survive publication.
-	previousCoverage = slices.DeleteFunc(previousCoverage, func(path string) bool { return cleared.contains(path) })
+	if len(cleared) > 0 {
+		previousCoverage = slices.DeleteFunc(previousCoverage, func(path string) bool { return cleared.contains(path) })
+	}
 	updated.Tree.blocked = append(previousCoverage, updated.Tree.blocked...)
 	updated.Tree.blocked = append(updated.Tree.blocked, uncertain...)
+	applyDur := time.Since(applyStarted).Round(time.Millisecond)
 	rebuildStarted := time.Now()
 	updated.Tree.RebuildChildArrays()
 	refreshDiskScanTotals(&updated)
-	log.Printf("[disk index] phase=rebuild-arrays duration=%s", time.Since(rebuildStarted).Round(time.Millisecond))
+	log.Printf("[disk index] phase=subtree-scans lstat=%s subtree-scans=%s clone=%s apply=%s rebuild-arrays=%s roots=%d files=%d estimated=%d mapped=%v nodes=%d", prepareDur, subtreeDur, cloneDur, applyDur, time.Since(rebuildStarted).Round(time.Millisecond), len(roots), len(files), estimated, original.Tree.base != nil, original.Tree.nodeCount())
 	return updated, nil
 }
 
@@ -1111,6 +1315,21 @@ func (paths diskIndexPathSet) add(path string) {
 	paths[diskIndexPathKey(path)] = struct{}{}
 }
 
+func diskIndexPathParent(path string) string {
+	if runtime.GOOS != "windows" && len(path) > 0 && path[0] == '/' {
+		if len(path) == 1 {
+			return "/"
+		}
+		if i := strings.LastIndexByte(path, '/'); i >= 0 {
+			if i == 0 {
+				return "/"
+			}
+			return path[:i]
+		}
+	}
+	return filepath.Dir(path)
+}
+
 func (paths diskIndexPathSet) contains(path string) bool {
 	if len(paths) == 0 {
 		return false
@@ -1120,7 +1339,7 @@ func (paths diskIndexPathSet) contains(path string) bool {
 		if _, ok := paths[path]; ok {
 			return true
 		}
-		parent := filepath.Dir(path)
+		parent := diskIndexPathParent(path)
 		if parent == path {
 			return false
 		}

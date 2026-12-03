@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -71,6 +72,7 @@ type diskWalkBatch struct {
 	fallback bool
 }
 type diskWalkEnumerate func(context.Context, string, time.Duration) diskWalkBatch
+type diskWalkEnumerateTask func(context.Context, string, time.Duration, bool) diskWalkBatch
 type diskWalkState struct {
 	slots chan struct{}
 	hung  sync.Map
@@ -156,23 +158,48 @@ func diskWalkPrepare(dir string, parent uint64, batch diskWalkBatch) diskWalkPre
 	return p
 }
 
-var diskWalkProcess = diskWalkState{slots: make(chan struct{}, 8)}
+const diskWalkMaxConcurrency = 16
+
+var diskWalkProcess = diskWalkState{slots: make(chan struct{}, diskWalkMaxConcurrency)}
+
+type diskWalkJob struct {
+	ctx           context.Context
+	path          string
+	id            uint64
+	parent        uint64
+	flagsVerified bool
+	soft          time.Duration
+}
+
+type diskWalkWorker struct {
+	jobs      chan diskWalkJob
+	abandoned atomic.Bool
+}
 
 type diskWalkTask struct {
-	path    string
-	index   uint64
-	started time.Time
-	cancel  context.CancelFunc
+	path          string
+	index         uint64
+	flagsVerified bool
+	started       time.Time
+	worker        *diskWalkWorker
 }
 type diskWalkCompletion struct {
 	id       uint64
 	prepared diskWalkPrepared
+	worker   *diskWalkWorker
+}
+
+func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalkProgress), enum diskWalkEnumerate, state *diskWalkState, workers int, soft, hard time.Duration) (MacWalkResult, error) {
+	return diskWalkAcquireTasks(ctx, volume, progress, func(ctx context.Context, path string, budget time.Duration, _ bool) diskWalkBatch {
+		return enum(ctx, path, budget)
+	}, state, workers, soft, hard)
 }
 
 // Hung native calls keep their process-wide slot until they actually return.
-// Unlike unbounded replacement threads, abandoning a timeout cannot exceed eight
-// simultaneous kernel enumerations, including across scans and cancellations.
-func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalkProgress), enum diskWalkEnumerate, state *diskWalkState, workers int, soft, hard time.Duration) (MacWalkResult, error) {
+// Unlike unbounded replacement threads, abandoning a timeout cannot exceed the
+// process-wide slot cap of simultaneous kernel enumerations, including across
+// scans and cancellations.
+func diskWalkAcquireTasks(ctx context.Context, volume VolumeID, progress func(MacWalkProgress), enum diskWalkEnumerateTask, state *diskWalkState, workers int, soft, hard time.Duration) (MacWalkResult, error) {
 	r := MacWalkResult{Volume: volume, RootIndex: MacWalkRootIndex}
 	if err := ctx.Err(); err != nil {
 		return r, err
@@ -182,11 +209,14 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 	r.Counts.Entries = 1
 	r.Counts.Directories = 1
 	spill := &macWalkSpill{}
-	queue := []diskWalkTask{{path: root, index: 0}}
+	queue := []diskWalkTask{{path: root, index: 0, flagsVerified: false}}
+	qHead := 0
 	active := map[uint64]diskWalkTask{}
 	var sequence uint64
-	workers = max(1, min(8, workers))
-	done := make(chan diskWalkCompletion, 8)
+	maxSlots := max(1, cap(state.slots))
+	workers = max(1, min(maxSlots, workers))
+	done := make(chan diskWalkCompletion, maxSlots+workers)
+	idle := make([]*diskWalkWorker, 0, workers)
 	covered := map[uint64]bool{}
 	addCoverage := func(task diskWalkTask, reason MacWalkCoverageReason, err error) {
 		if covered[task.index] {
@@ -209,38 +239,56 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 			progress(r.Counts)
 		}
 	}
+	popQueue := func() diskWalkTask {
+		task := queue[qHead]
+		queue[qHead] = diskWalkTask{}
+		qHead++
+		if qHead >= 4096 && qHead*2 >= len(queue) {
+			n := copy(queue, queue[qHead:])
+			clear(queue[n:])
+			queue = queue[:n]
+			qHead = 0
+		}
+		return task
+	}
 	tick := time.NewTicker(min(50*time.Millisecond, max(time.Millisecond, hard/4)))
 	defer tick.Stop()
 	defer func() {
+		for _, w := range idle {
+			close(w.jobs)
+		}
 		for _, task := range active {
-			task.cancel()
+			if task.worker != nil {
+				task.worker.abandoned.Store(true)
+				close(task.worker.jobs)
+			}
 		}
 		// A scan that returns early must not leave its spill behind. A finished
 		// spill is detached below, so this only catches cancellation and failure.
 		spill.remove()
 	}()
-	for len(queue) > 0 || len(active) > 0 {
+	for qHead < len(queue) || len(active) > 0 {
 		if err := ctx.Err(); err != nil {
 			for _, task := range active {
 				addCoverage(task, MacWalkCancelled, err)
 			}
-			for _, task := range queue {
-				addCoverage(task, MacWalkCancelled, err)
+			for i := qHead; i < len(queue); i++ {
+				addCoverage(queue[i], MacWalkCancelled, err)
 			}
 			notify()
 			return r, err
 		}
 		jammed := false
 	dispatch:
-		for len(queue) > 0 && len(active) < workers {
-			task := queue[0]
+		for qHead < len(queue) && len(active) < workers {
+			task := queue[qHead]
 			if _, hung := state.hung.Load(task.path); hung {
-				queue = queue[1:]
+				popQueue()
 				addCoverage(task, MacWalkHung, nil)
 				continue
 			}
 			if jammed {
-				queue = queue[1:]
+				popQueue()
 				addCoverage(task, MacWalkCapacity, nil)
 				continue
 			}
@@ -267,30 +315,46 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 					break dispatch
 				case <-timer.C:
 					jammed = true
-					queue = queue[1:]
+					popQueue()
 					addCoverage(task, MacWalkCapacity, nil)
 					continue
 				}
 			}
 			jammed = false
-			queue = queue[1:]
+			popQueue()
 			sequence++
 			id := sequence
+			var w *diskWalkWorker
+			if n := len(idle); n > 0 {
+				w = idle[n-1]
+				idle = idle[:n-1]
+			} else {
+				w = &diskWalkWorker{jobs: make(chan diskWalkJob, 1)}
+				go func(w *diskWalkWorker) {
+					for job := range w.jobs {
+						batch := enum(job.ctx, job.path, job.soft, job.flagsVerified)
+						// Release the enumeration slot before preparing so a hung or
+						// slow prepare cannot hold back kernel enumerations elsewhere.
+						<-state.slots
+						if w.abandoned.Load() {
+							return
+						}
+						prepared := diskWalkPrepare(job.path, job.parent, batch)
+						if w.abandoned.Load() {
+							return
+						}
+						select {
+						case done <- diskWalkCompletion{id: job.id, prepared: prepared, worker: w}:
+						case <-job.ctx.Done():
+							return
+						}
+					}
+				}(w)
+			}
 			task.started = time.Now()
-			jobctx, cancel := context.WithCancel(ctx)
-			task.cancel = cancel
+			task.worker = w
 			active[id] = task
-			go func(path string, id uint64, parent uint64) {
-				batch := enum(jobctx, path, soft)
-				// Release the enumeration slot before preparing so a hung or
-				// slow prepare cannot hold back kernel enumerations elsewhere.
-				<-state.slots
-				prepared := diskWalkPrepare(path, parent, batch)
-				select {
-				case done <- diskWalkCompletion{id, prepared}:
-				case <-jobctx.Done():
-				}
-			}(task.path, id, task.index)
+			w.jobs <- diskWalkJob{ctx: ctx, path: task.path, id: id, parent: task.index, flagsVerified: task.flagsVerified, soft: soft}
 		}
 		if len(active) == 0 {
 			continue
@@ -301,7 +365,10 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 		case <-tick.C:
 			for id, task := range active {
 				if time.Since(task.started) >= hard {
-					task.cancel()
+					if task.worker != nil {
+						task.worker.abandoned.Store(true)
+						close(task.worker.jobs)
+					}
 					state.hung.Store(task.path, true)
 					addCoverage(task, MacWalkTimeout, context.DeadlineExceeded)
 					delete(active, id)
@@ -311,10 +378,16 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 		case completed := <-done:
 			task, ok := active[completed.id]
 			if !ok {
+				if completed.worker != nil && !completed.worker.abandoned.Load() {
+					completed.worker.abandoned.Store(true)
+					close(completed.worker.jobs)
+				}
 				continue
 			}
-			task.cancel()
 			delete(active, completed.id)
+			if completed.worker != nil {
+				idle = append(idle, completed.worker)
+			}
 			batch := completed.prepared
 			if batch.fallback {
 				r.Counts.FallbackDirectories++
@@ -342,7 +415,7 @@ func diskWalkAcquire(ctx context.Context, volume VolumeID, progress func(MacWalk
 			}
 			r.Counts.Entries += uint64(len(batch.entries))
 			for _, sub := range batch.subdirs {
-				child := diskWalkTask{path: sub.path, index: base + uint64(sub.pos)}
+				child := diskWalkTask{path: sub.path, index: base + uint64(sub.pos), flagsVerified: true}
 				if sub.reason != "" {
 					addCoverage(child, sub.reason, nil)
 				} else {
@@ -395,4 +468,4 @@ func (s *macWalkSpill) keepAll(entries []MacWalkEntry, r *MacWalkResult) error {
 	return nil
 }
 
-func diskWalkWorkers() int { return max(1, min(8, runtime.NumCPU())) }
+func diskWalkWorkers() int { return max(1, min(diskWalkMaxConcurrency, runtime.NumCPU()*2)) }

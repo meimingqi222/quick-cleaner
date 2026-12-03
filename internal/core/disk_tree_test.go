@@ -682,3 +682,133 @@ func BenchmarkSizeTreeClone(b *testing.B) {
 		_ = tree.Clone()
 	}
 }
+
+func TestUpsertFileWithMtimeSkipsNoOpAndMtimeOnlyAncestorOverrides(t *testing.T) {
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := shortTestVolume('M')
+	dirA := filepath.Join(v.Mount, "a")
+	dirB := filepath.Join(dirA, "b")
+	fileP := filepath.Join(dirB, "f.bin")
+	baseTree := SizeTreeFromSnapshot(v, []TreeSnapshotEntry{
+		{Path: v.Mount, IsDir: true},
+		{Path: dirA, IsDir: true},
+		{Path: dirB, IsDir: true},
+		{Path: fileP, Size: 100, Mtime: 50},
+	})
+	if _, err := cache.Save(v, baseTree, 1); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := cache.Load(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	tree := loaded.Scan.Tree.Clone()
+	if tree.base == nil {
+		t.Skip("mapped base unavailable on this platform")
+	}
+
+	// 1. Exact no-op update must not create any override.
+	if !tree.UpsertFileWithMtime(fileP, 100, 50) {
+		t.Fatal("no-op upsert returned false")
+	}
+	if len(tree.overrides) != 0 {
+		t.Fatalf("no-op upsert created %d overrides, want 0", len(tree.overrides))
+	}
+
+	// 2. Mtime-only update must override only the file itself, not ancestors.
+	if !tree.UpsertFileWithMtime(fileP, 100, 99) {
+		t.Fatal("mtime-only upsert returned false")
+	}
+	fileIdx, ok := tree.FindNodeByPath(fileP)
+	if !ok {
+		t.Fatal("file missing after mtime-only upsert")
+	}
+	if len(tree.overrides) != 1 {
+		t.Fatalf("mtime-only upsert created %d overrides, want 1 (file only)", len(tree.overrides))
+	}
+	if _, hasFile := tree.overrides[fileIdx]; !hasFile {
+		t.Fatalf("expected override on file slot %d, got keys %v", fileIdx, tree.overrides)
+	}
+	if tree.slot(fileIdx).Mtime != 99 || tree.SizeOf(0) != 100 {
+		t.Fatalf("unexpected mtime/size after mtime-only upsert: mtime=%d rootSize=%d", tree.slot(fileIdx).Mtime, tree.SizeOf(0))
+	}
+
+	// 3. Size change must still roll up to all ancestors.
+	if !tree.UpsertFileWithMtime(fileP, 250, 99) {
+		t.Fatal("size upsert returned false")
+	}
+	if tree.SizeOf(0) != 250 {
+		t.Fatalf("root size = %d, want 250", tree.SizeOf(0))
+	}
+	dirBIdx, ok := tree.FindNodeByPath(dirB)
+	if !ok || tree.SizeOf(dirBIdx) != 250 {
+		t.Fatalf("dirB size = %d (ok=%v), want 250", tree.SizeOf(dirBIdx), ok)
+	}
+}
+
+func TestFindNodeByPathFastPathMatchesUncleanAndUnixBackslash(t *testing.T) {
+	v := VolumeFromMountPoint("/")
+	if filepath.Separator != '/' {
+		t.Skip("unix separator test")
+	}
+	tree := SizeTreeFromSnapshot(v, []TreeSnapshotEntry{
+		{Path: "/", IsDir: true},
+		{Path: "/dir", IsDir: true},
+		{Path: "/dir/.hidden", IsDir: true},
+		{Path: "/dir/.hidden/..dots", Size: 10},
+		{Path: `/dir/back\slash.txt`, Size: 20},
+	})
+	for _, p := range []string{
+		"/",
+		"/dir",
+		"/dir/",
+		"/dir//.hidden/..dots",
+		"/dir/.hidden/../.hidden/..dots",
+		`/dir/back\slash.txt`,
+	} {
+		idx, ok := tree.FindNodeByPath(p)
+		if !ok {
+			t.Fatalf("FindNodeByPath(%q) failed", p)
+		}
+		chain := tree.FindPath(p)
+		if len(chain) == 0 || chain[len(chain)-1] != idx {
+			t.Fatalf("FindPath(%q) = %v, want tail %d", p, chain, idx)
+		}
+	}
+	if _, ok := tree.FindNodeByPath("/dir/missing"); ok {
+		t.Fatal("missing path unexpectedly found")
+	}
+}
+
+func TestRelWithinWindowsDriveMountFastPath(t *testing.T) {
+	for _, tc := range []struct {
+		mount, path string
+		wantRel     string
+		wantOK      bool
+		wantHandled bool
+	}{
+		{`C:\`, `C:\`, ".", true, true},
+		{`C:\`, `c:\Users\Alice\a.txt`, `Users\Alice\a.txt`, true, true},
+		{`C:\`, `D:\Users\Alice\a.txt`, "", false, true},
+		{`C:\Work`, `c:\work`, ".", true, true},
+		{`C:\Work`, `C:\Work\repo\file.go`, `repo\file.go`, true, true},
+		{`C:\Work`, `C:\Worker\file.go`, "", false, true},
+		{`C:\`, `C:\Users\.git\..dots`, `Users\.git\..dots`, true, true},
+		{`C:\`, `C:\Users\..\Windows`, "", false, false},
+		{`C:\`, `C:\Users\\a`, "", false, false},
+		{`C:\`, `C:/Users/a`, "", false, false},
+		{`\\server\share`, `\\server\share\a`, "", false, false},
+	} {
+		rel, ok, handled := relWithinWindowsDriveMount(tc.mount, tc.path)
+		if rel != tc.wantRel || ok != tc.wantOK || handled != tc.wantHandled {
+			t.Errorf("relWithinWindowsDriveMount(%q, %q) = (%q, %v, %v), want (%q, %v, %v)",
+				tc.mount, tc.path, rel, ok, handled, tc.wantRel, tc.wantOK, tc.wantHandled)
+		}
+	}
+}

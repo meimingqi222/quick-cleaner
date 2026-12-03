@@ -3,7 +3,10 @@ package platform
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -39,5 +42,45 @@ func TestFSEventNativeRead(t *testing.T) {
 	}
 	if changes, err := ReadFSEventChanges(context.Background(), t.TempDir(), id, ""); err != nil || changes == nil {
 		t.Fatalf("replay from current event ID: %+v, %v", changes, err)
+	}
+}
+
+func TestFSEventNativeQuietVolumeAdvancesWatermark(t *testing.T) {
+	quietDir := t.TempDir()
+	otherDir := t.TempDir()
+	// Wait for quietDir's mkdir event to flush into fseventsd, then take a baseline.
+	if err := os.WriteFile(filepath.Join(otherDir, "settle"), []byte("0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	before, err := CurrentFSEventID()
+	if err != nil || before == 0 {
+		t.Fatalf("baseline event ID: %d, %v", before, err)
+	}
+	// Advance the global FSEvents journal outside quietDir.
+	if err := os.WriteFile(filepath.Join(otherDir, "bump"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	var after uint64
+	for time.Now().Before(deadline) {
+		after, err = CurrentFSEventID()
+		if err == nil && after > before {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if after <= before {
+		t.Skipf("global FSEvents ID did not advance during test window (before=%d after=%d)", before, after)
+	}
+	changes, err := ReadFSEventChanges(context.Background(), quietDir, before, "")
+	if err != nil {
+		t.Fatalf("ReadFSEventChanges failed: %v", err)
+	}
+	if changes.Incomplete || changes.RawEventCount != 0 || len(changes.Paths) != 0 {
+		t.Fatalf("expected clean empty replay on quiet dir, got %+v", changes)
+	}
+	if changes.LastEventID < after {
+		t.Fatalf("quiet volume watermark did not advance: before=%d after=%d got=%d", before, after, changes.LastEventID)
 	}
 }

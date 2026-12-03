@@ -102,6 +102,16 @@ func (b *mappedTreeBase) name(idx uint32) string {
 	n := int(binary.LittleEndian.Uint16(pool[off:]))
 	return string(pool[off+2 : off+2+n])
 }
+
+// withNameBytes passes the node's raw UTF-8 name bytes to fn without allocating
+// a Go string. The slice must not escape fn.
+func (b *mappedTreeBase) withNameBytes(idx uint32, fn func([]byte)) {
+	defer runtime.KeepAlive(b.mapped)
+	pool := b.pool()
+	off := int(b.nameOff(idx))
+	n := int(binary.LittleEndian.Uint16(pool[off:]))
+	fn(pool[off+2 : off+2+n])
+}
 func (b *mappedTreeBase) slot(idx uint32) treeSlot {
 	slot := b.values(idx)
 	slot.Name = b.name(idx)

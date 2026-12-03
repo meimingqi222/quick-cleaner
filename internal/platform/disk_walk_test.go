@@ -492,3 +492,32 @@ func TestDiskWalkHelperVolumesAndMountsSkipped(t *testing.T) {
 		t.Fatal("Recovery mount leaked into another volume's index")
 	}
 }
+
+func TestDiskWalkFlagsVerifiedOnlyForSubdirs(t *testing.T) {
+	var rootChecked, subChecked atomic.Int32
+	enum := func(_ context.Context, path string, _ time.Duration, flagsVerified bool) diskWalkBatch {
+		if path == "/fixture" {
+			if flagsVerified {
+				t.Errorf("root must not skip dataless Fstat check")
+			}
+			rootChecked.Add(1)
+			items := make([]diskWalkItem, 32)
+			for i := range items {
+				items[i] = diskWalkTestItem(filepath.Base(filepath.Join("/fixture", string(rune('a'+i%26))+string(rune('0'+i/26)))), true)
+			}
+			return diskWalkBatch{items: items}
+		}
+		if !flagsVerified {
+			t.Errorf("verified subdir %s unexpectedly required re-fstat", path)
+		}
+		subChecked.Add(1)
+		return diskWalkBatch{items: []diskWalkItem{diskWalkTestItem("f.bin", false)}}
+	}
+	r, err := diskWalkAcquireTasks(context.Background(), VolumeID{Mount: "/fixture"}, nil, enum, diskWalkTestState(), 4, time.Second, time.Second)
+	if err != nil {
+		t.Fatalf("diskWalkAcquireTasks failed: %v", err)
+	}
+	if rootChecked.Load() != 1 || subChecked.Load() != 32 || r.Counts.Files != 32 {
+		t.Fatalf("unexpected counts: root=%d sub=%d counts=%+v", rootChecked.Load(), subChecked.Load(), r.Counts)
+	}
+}

@@ -453,19 +453,183 @@ func (t *SizeTree) findChild(parent uint32, name string) (uint32, bool) {
 	t.childNameCount--
 	return 0, false
 }
+func isCleanUnixAbsPath(p string) bool {
+	if filepath.Separator != '/' || len(p) == 0 || p[0] != '/' {
+		return false
+	}
+	if len(p) == 1 {
+		return true
+	}
+	if p[len(p)-1] == '/' {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] != '/' {
+			continue
+		}
+		if i+1 < len(p) {
+			next := p[i+1]
+			if next == '/' {
+				return false
+			}
+			if next == '.' {
+				if i+2 == len(p) || p[i+2] == '/' {
+					return false
+				}
+				if p[i+2] == '.' && (i+3 == len(p) || p[i+3] == '/') {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func isCleanWindowsDrivePath(p string) bool {
+	if len(p) < 3 || p[1] != ':' || p[2] != '\\' {
+		return false
+	}
+	d := p[0]
+	if !((d >= 'A' && d <= 'Z') || (d >= 'a' && d <= 'z')) {
+		return false
+	}
+	if len(p) == 3 {
+		return true
+	}
+	if p[len(p)-1] == '\\' {
+		return false
+	}
+	for i := 2; i < len(p); i++ {
+		c := p[i]
+		if c == '/' {
+			return false
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 < len(p) {
+			next := p[i+1]
+			if next == '\\' {
+				return false
+			}
+			if next == '.' {
+				if i+2 == len(p) || p[i+2] == '\\' {
+					return false
+				}
+				if p[i+2] == '.' && (i+3 == len(p) || p[i+3] == '\\') {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func asciiEqualFoldBytes(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+func relWithinWindowsDriveMount(mount, path string) (string, bool, bool) {
+	if !isCleanWindowsDrivePath(mount) || !isCleanWindowsDrivePath(path) {
+		return "", false, false
+	}
+	if len(path) < len(mount) || !asciiEqualFoldBytes(path[:len(mount)], mount) {
+		// Non-ASCII case differences fall back to filepath.Rel.
+		for i := 0; i < len(mount) && i < len(path); i++ {
+			if mount[i] >= 0x80 || path[i] >= 0x80 {
+				return "", false, false
+			}
+		}
+		return "", false, true
+	}
+	if len(mount) == 3 {
+		if len(path) == 3 {
+			return ".", true, true
+		}
+		return path[3:], true, true
+	}
+	if len(path) == len(mount) {
+		return ".", true, true
+	}
+	if path[len(mount)] == '\\' {
+		return path[len(mount)+1:], true, true
+	}
+	return "", false, true
+}
+
+// relWithinMount returns path relative to mount when path is inside mount.
+// Clean Unix and Windows drive absolute paths bypass filepath.Rel/Clean to
+// avoid per-lookup allocations on hot incremental refresh paths.
+func relWithinMount(mount, path string) (string, bool) {
+	if filepath.Separator == '\\' {
+		if rel, ok, handled := relWithinWindowsDriveMount(mount, path); handled {
+			return rel, ok
+		}
+	}
+	if isCleanUnixAbsPath(mount) && isCleanUnixAbsPath(path) {
+		if mount == "/" {
+			if path == "/" {
+				return ".", true
+			}
+			return path[1:], true
+		}
+		if len(path) >= len(mount) && path[:len(mount)] == mount {
+			if len(path) == len(mount) {
+				return ".", true
+			}
+			if path[len(mount)] == '/' {
+				return path[len(mount)+1:], true
+			}
+		}
+		return "", false
+	}
+	rel, err := filepath.Rel(mount, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
 func (t *SizeTree) FindPath(path string) []uint32 {
-	if !pathWithin(path, t.volume.Mount) || !t.Valid(0) {
+	if !t.Valid(0) {
 		return nil
 	}
-	rel, _ := filepath.Rel(t.volume.Mount, path)
+	rel, ok := relWithinMount(t.volume.Mount, path)
+	if !ok {
+		return nil
+	}
 	chain := []uint32{0}
 	if rel == "." {
 		return chain
 	}
 	cur := uint32(0)
-	for _, comp := range strings.Split(rel, string(filepath.Separator)) {
-		idx, ok := t.findChild(cur, comp)
-		if !ok {
+	for len(rel) > 0 {
+		var comp string
+		if i := strings.IndexByte(rel, filepath.Separator); i >= 0 {
+			comp, rel = rel[:i], rel[i+1:]
+		} else {
+			comp, rel = rel, ""
+		}
+		idx, found := t.findChild(cur, comp)
+		if !found {
 			break
 		}
 		chain = append(chain, idx)
@@ -474,19 +638,31 @@ func (t *SizeTree) FindPath(path string) []uint32 {
 	return chain
 }
 func (t *SizeTree) FindNodeByPath(path string) (uint32, bool) {
-	if !pathWithin(path, t.volume.Mount) {
+	if !t.Valid(0) {
 		return 0, false
 	}
-	rel, _ := filepath.Rel(t.volume.Mount, path)
-	want := 1
-	if rel != "." {
-		want += len(strings.Split(rel, string(filepath.Separator)))
-	}
-	chain := t.FindPath(path)
-	if len(chain) != want {
+	rel, ok := relWithinMount(t.volume.Mount, path)
+	if !ok {
 		return 0, false
 	}
-	return chain[len(chain)-1], true
+	if rel == "." {
+		return 0, true
+	}
+	cur := uint32(0)
+	for len(rel) > 0 {
+		var comp string
+		if i := strings.IndexByte(rel, filepath.Separator); i >= 0 {
+			comp, rel = rel[:i], rel[i+1:]
+		} else {
+			comp, rel = rel, ""
+		}
+		idx, found := t.findChild(cur, comp)
+		if !found {
+			return 0, false
+		}
+		cur = idx
+	}
+	return cur, true
 }
 func (t *SizeTree) ownSize(idx uint32) uint64 {
 	if !t.IsDir(idx) {
@@ -891,21 +1067,30 @@ func (t *SizeTree) UpsertFileWithMtime(path string, size, mtime uint64) bool {
 	if !ok || !t.IsDir(parent) {
 		return false
 	}
-	name := filepath.Base(path)
-	if name == "." || name == string(filepath.Separator) {
+	return t.upsertFileUnderParent(parent, filepath.Base(path), size, mtime)
+}
+
+func (t *SizeTree) upsertFileUnderParent(parent uint32, name string, size, mtime uint64) bool {
+	if !t.IsDir(parent) || name == "." || name == string(filepath.Separator) || name == "" {
 		return false
 	}
-	if idx, found := t.FindNodeByPath(path); found {
-		if !t.IsDir(idx) && t.EntryName(idx) == name {
-			old := t.SizeOf(idx)
+	if idx, found := t.findChild(parent, name); found {
+		if !t.IsDir(idx) && t.matchNodeName(idx, func(b []byte) bool { return string(b) == name }, func(s string) bool { return s == name }) {
+			cur := t.slotValues(idx)
+			if cur.Size == size && cur.Mtime == mtime {
+				return true
+			}
+			old := cur.Size
 			slot := t.slot(idx)
 			slot.Size = size
 			slot.Mtime = mtime
 			t.setSlot(idx, slot)
-			t.ancestors(parent, func(e *treeSlot) { e.Size = saturatingAdd(saturatingSub(e.Size, old), size) })
-			for _, ep := range t.extraParents[idx] {
-				if ep != parent && t.Valid(ep) {
-					t.ancestors(ep, func(e *treeSlot) { e.Size = saturatingAdd(saturatingSub(e.Size, old), size) })
+			if old != size {
+				t.ancestors(parent, func(e *treeSlot) { e.Size = saturatingAdd(saturatingSub(e.Size, old), size) })
+				for _, ep := range t.extraParents[idx] {
+					if ep != parent && t.Valid(ep) {
+						t.ancestors(ep, func(e *treeSlot) { e.Size = saturatingAdd(saturatingSub(e.Size, old), size) })
+					}
 				}
 			}
 			return true

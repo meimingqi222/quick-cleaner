@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package platform
 
@@ -8,7 +8,11 @@ import (
 	"syscall"
 )
 
-func startCommandTree(cmd *exec.Cmd) (func(), error) {
+func startCommandTree(cmd *exec.Cmd) (*startedCommandTree, error) {
+	return startExecCommandTree(cmd)
+}
+
+func startExecCommandTree(cmd *exec.Cmd) (*startedCommandTree, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -18,5 +22,8 @@ func startCommandTree(cmd *exec.Cmd) (func(), error) {
 		return nil, err
 	}
 	var once sync.Once
-	return func() { once.Do(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }) }, nil
+	return &startedCommandTree{
+		kill: func() { once.Do(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }) },
+		wait: func() (*int, bool, error) { return waitExecCommand(cmd) },
+	}, nil
 }

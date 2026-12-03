@@ -140,3 +140,59 @@ func TestValidatedLargeOverlayCompactsWithoutRedecodingBase(t *testing.T) {
 		t.Fatal("compaction lost unknown coverage")
 	}
 }
+
+func TestCompactedBaseStreamsViaMappingWithoutMaterializingIndex(t *testing.T) {
+	cache, volume, tree := overrideFixture(t, 5_000, 39)
+	// Add a uniquely named deleted directory to verify dead names are dropped
+	// when the compacted base streams directly into a mapped output file.
+	tree.UpsertFile(filepath.Join(volume.Mount, "d1", "transient-dead-name-xyz"), 12)
+	if idx, ok := tree.FindNodeByPath(filepath.Join(volume.Mount, "d1", "transient-dead-name-xyz")); ok {
+		tree.RemoveSubtreeInplace(idx)
+	}
+	entries := []TreeIndexEntry{{Used: true, IsDir: true, Name: "large"}}
+	for i := 0; i <= DiskIndexDeltaCompactThreshold/2; i++ {
+		entries = append(entries, TreeIndexEntry{Used: true, Name: "added-" + strconv.Itoa(i), Size: 3})
+	}
+	tree.AppendSubtree(mustNode(t, tree, filepath.Join(volume.Mount, "d0")), NewSizeTree(VolumeFromMountPoint("/large"), entries), "large")
+	tree.RemoveSubtreeInplace(mustNode(t, tree, filepath.Join(volume.Mount, "d1", "f0")))
+	gap := filepath.Join(volume.Mount, "d2", "unknown")
+	tree.SetBlockedSubtrees([]string{gap})
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	result, err := cache.PersistIncremental(volume, tree, 11)
+	runtime.ReadMemStats(&after)
+	if err != nil || !result.Compacted || result.Delta {
+		t.Fatalf("compaction failed: %+v %v", result, err)
+	}
+	basePath, _ := cache.Paths(volume)
+	baseBytes := diskCacheRead(t, basePath)
+	allocated := after.TotalAlloc - before.TotalAlloc
+	t.Logf("streamed compaction: base=%d bytes allocated=%d bytes (%.2fx base)",
+		len(baseBytes), allocated, float64(allocated)/float64(len(baseBytes)))
+	// Materializing the full v7 buffer + string intern maps allocates ~3-4x
+	// the output file size on the Go heap. Streaming into the mapped temp file
+	// must stay strictly below the output file size itself.
+	if allocated >= uint64(len(baseBytes)) {
+		t.Fatalf("compaction allocated %d bytes on Go heap for a %d-byte base (expected streaming mmap < base size)",
+			allocated, len(baseBytes))
+	}
+	if bytes.Contains(baseBytes, []byte("transient-dead-name-xyz")) {
+		t.Fatal("compacted base retained dead name from removed node")
+	}
+	loaded, err := cache.Load(volume)
+	if err != nil || loaded.LastEventID != 11 || loaded.Scan.FileCount != tree.FileCountOf(0) || loaded.TotalSize != tree.SizeOf(0) {
+		t.Fatalf("reloaded compacted base mismatch: %+v %v", loaded, err)
+	}
+	t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d0", "large", "added-100000")); !ok {
+		t.Fatal("appended subtree lost after streamed compaction")
+	}
+	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d1", "f0")); ok {
+		t.Fatal("deleted file resurrected after streamed compaction")
+	}
+	if loaded.Scan.Tree.CoversSubtree(filepath.Join(volume.Mount, "d2")) {
+		t.Fatal("streamed compaction lost unknown coverage")
+	}
+}

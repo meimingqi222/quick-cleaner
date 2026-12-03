@@ -28,6 +28,7 @@ type FSEventChanges struct {
 	FullScanReason                     string
 	FilteredCacheEvents, RawEventCount int
 	Incomplete                         bool
+	RootRescanFlags                    uint32
 }
 
 // CanonicalFSEventPath folds the Data-volume mirror, without resolving symlinks
@@ -53,23 +54,30 @@ type fseventCollector struct {
 	events                  []fseventEntry
 	maxID                   uint64
 	historyDone, rootRescan bool
+	rootRescanFlags         uint32
 }
 
 func (c *fseventCollector) add(path string, flags uint32, id uint64) {
 	c.maxID = max(c.maxID, id)
+	if flags&fseventHistoryDone != 0 {
+		// HistoryDone is a synthetic sentinel marking the end of historical replay,
+		// not a filesystem mutation; macOS may still attach a non-empty root path.
+		c.historyDone = true
+		return
+	}
 	if path != "" {
 		if flags&(fseventMustScan|fseventUserDropped|fseventKernelDropped) != 0 && CanonicalFSEventPath(path) == c.root {
 			c.rootRescan = true
+			c.rootRescanFlags |= flags
 		}
 		if !c.rootRescan {
 			c.events = append(c.events, fseventEntry{path, flags})
 		}
 	}
-	c.historyDone = c.historyDone || flags&fseventHistoryDone != 0
 }
 
 func (c *fseventCollector) changes(since, latest uint64, cacheDir string, children []string, checkpoint uint64) (*FSEventChanges, error) {
-	result := &FSEventChanges{LastEventID: latest, RawEventCount: len(c.events)}
+	result := &FSEventChanges{LastEventID: latest, RawEventCount: len(c.events), RootRescanFlags: c.rootRescanFlags}
 	if c.rootRescan {
 		result.LastEventID = since
 		if len(children) == 0 {

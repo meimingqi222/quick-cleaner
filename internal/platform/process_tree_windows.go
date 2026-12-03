@@ -63,7 +63,7 @@ func resumeCommand(pid uint32) error {
 	return fmt.Errorf("suspended child has no initial thread")
 }
 
-func startCommandTree(cmd *exec.Cmd) (func(), error) {
+func startCommandTree(cmd *exec.Cmd) (*startedCommandTree, error) {
 	job, _, e := createCommandJob.Call(0, 0)
 	if job == 0 {
 		return nil, e
@@ -104,5 +104,8 @@ func startCommandTree(cmd *exec.Cmd) (func(), error) {
 		_ = cmd.Wait()
 		return nil, err
 	}
-	return closeJob, nil
+	return &startedCommandTree{
+		kill: closeJob,
+		wait: func() (*int, bool, error) { return waitExecCommand(cmd) },
+	}, nil
 }

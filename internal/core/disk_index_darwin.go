@@ -30,6 +30,7 @@ func (nativeMacDiskIndexSource) Changes(ctx context.Context, mount string, since
 		FullScanReason:   raw.FullScanReason,
 		RawEventCount:    raw.RawEventCount,
 		Incomplete:       raw.Incomplete,
+		RootRescanFlags:  raw.RootRescanFlags,
 	}, nil
 }
 
@@ -42,6 +43,19 @@ func (nativeMacDiskIndexSource) Scan(ctx context.Context, volume VolumeID, few b
 	} else {
 		raw, err = platform.WalkMacVolume(ctx, volume, nil)
 	}
+	return finishMacWalkScan(ctx, raw, err, started)
+}
+
+func (nativeMacDiskIndexSource) ScanSubtree(ctx context.Context, volume VolumeID, estimated uint64, totalRoots int) (ScanResult, error) {
+	started := time.Now()
+	workers := 2
+	switch {
+	case totalRoots <= 2 || estimated >= 8_000:
+		workers = 8
+	case totalRoots <= 4 || estimated >= 1_000:
+		workers = 4
+	}
+	raw, err := platform.WalkMacVolumeSubtree(ctx, volume, workers, nil)
 	return finishMacWalkScan(ctx, raw, err, started)
 }
 

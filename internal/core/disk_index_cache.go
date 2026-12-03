@@ -21,7 +21,18 @@ var (
 	ErrDiskIndexStale      = errors.New("disk index event watermark is stale")
 )
 
-const DiskIndexDeltaCompactThreshold = 200_000
+const (
+	DiskIndexDeltaCompactThreshold    = 200_000
+	diskIndexDeltaCompactMaxThreshold = 1_000_000
+)
+
+// diskIndexCompactThreshold scales the delta budget with base size (up to 10%
+// of base nodes, capped at 1M) while keeping DiskIndexDeltaCompactThreshold as
+// the floor for small bases. This prevents a multi-million-node base (~330 MiB)
+// from rewriting completely on every ~3–5 MiB incremental delta.
+func diskIndexCompactThreshold(baseNodes int) int {
+	return min(diskIndexDeltaCompactMaxThreshold, max(DiskIndexDeltaCompactThreshold, baseNodes/10))
+}
 
 // DiskIndexCache owns paths, not trees. Callers must serialize tree mutation
 // with Load/Save/PersistIncremental. Publication is serialized across instances
@@ -351,7 +362,7 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWaterm
 	if incremental && loadErr == nil && wm.Identity == previous.WatermarkIdentity {
 		if bytes, err := readDiskIndexRegular(base); err == nil {
 			if original, err := decodeDiskIndex(bytes, volume); err == nil {
-				if d, count, err := encodeDiskIndexDelta(tree, original, meta); err == nil && count <= DiskIndexDeltaCompactThreshold {
+				if d, count, err := encodeDiskIndexDelta(tree, original, meta); err == nil && count <= diskIndexCompactThreshold(original.recordCount()) {
 					if err := publishDiskIndexCovered(delta, d, tree, original.checksum, wm, true); err == nil {
 						setDiskIndexWatermark(base, wm)
 						result.BaseChecksum, result.Delta = original.checksum, true
@@ -368,6 +379,9 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWaterm
 // event watermark, either as a full tree or a validated base plus checked edits.
 func (c *DiskIndexCache) publishBase(volume VolumeID, tree *SizeTree, meta DiskIndexMetadata, compacted bool) (DiskIndexSaveResult, error) {
 	base, delta := c.Paths(volume)
+	if result, ok, err := c.publishOrderedBaseMapped(base, delta, volume, tree, meta, compacted); ok {
+		return result, err
+	}
 	result := DiskIndexSaveResult{DiskIndexMetadata: meta}
 	b, err := encodeDiskIndex(tree, volume, meta)
 	if err != nil {

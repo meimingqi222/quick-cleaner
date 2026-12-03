@@ -1,8 +1,8 @@
 package core
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -267,9 +267,11 @@ func brokenLoginItemTargets(s *RuleSnapshot, home string) []ScanTarget {
 var launchAgentReader = readPlistJSON
 
 func readPlistJSON(path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", path).Output()
+	res, ok := platform.RunCommandTree(exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", path), 2*time.Second)
+	if !ok || !res.OK {
+		return nil, errors.New("plutil failed")
+	}
+	return res.Stdout, nil
 }
 
 func launchAgentExecutableMissing(path string, read func(string) ([]byte, error)) bool {

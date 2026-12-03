@@ -77,7 +77,7 @@ func (c *DiskIndexCache) persistOverrides(volume VolumeID, tree *SizeTree, wm In
 	for _, kids := range extra {
 		count += len(kids)
 	}
-	if count > DiskIndexDeltaCompactThreshold {
+	if count > diskIndexCompactThreshold(tree.baseCount) {
 		// The base binding and every possible edit have already passed the
 		// same validation as a delta. Only the publication format changes.
 		r, err := c.publishBase(volume, tree, meta, true)

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1546,5 +1547,320 @@ func TestDiskIndexDiscardsSupersededRebind(t *testing.T) {
 	owner.adoptPersisted(v)
 	if v.cached != current || v.persist.original != nil || v.persist.rebound != nil {
 		t.Fatal("superseded save retained obsolete snapshots or replaced newer data")
+	}
+}
+
+func TestDiskIndexRefreshNoEffectiveChangesSkipsCloneAndPersist(t *testing.T) {
+	ctx := context.Background()
+	root, err := os.MkdirTemp("", "qcn-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	if err := os.WriteFile(filepath.Join(root, "a.bin"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol := VolumeFromMountPoint(root)
+	wm := IndexWatermark{Position: 42}
+	source := newMultiVolumeTestSource()
+	source.set(root, &testVolumeSourceState{watermark: wm})
+	owner := NewDiskIndexWithCache(ctx, cache, source)
+	cleanupTestDiskIndex(t, owner)
+
+	initial, err := owner.Load(ctx, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, deltaPath := cache.Paths(vol)
+	if _, err := os.Lstat(deltaPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no delta after initial save, got err=%v", err)
+	}
+	// Deliver only the mount root path with unchanged watermark (filtered out to
+	// zero effective changes). Must not clone the tree or write an empty delta.
+	source.set(root, &testVolumeSourceState{
+		watermark: wm,
+		changes:   &IndexChanges{Paths: []string{root}, Watermark: wm},
+	})
+	beforeTree := owner.Peek(vol).Tree
+	if advanced, err := owner.Advance(ctx); err != nil || advanced {
+		t.Fatalf("Advance = (%v, %v), want (false, nil)", advanced, err)
+	}
+	if err := owner.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if afterTree := owner.Peek(vol).Tree; afterTree != beforeTree {
+		t.Fatalf("no-op refresh cloned SizeTree unnecessarily (initial=%p before=%p after=%p)", initial.Tree, beforeTree, afterTree)
+	}
+	if _, err := os.Lstat(deltaPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no-op refresh with unchanged watermark wrote delta: err=%v", err)
+	}
+
+	// Advancing watermark with zero tree changes must still persist metadata-only delta without cloning.
+	nextWM := IndexWatermark{Position: 100}
+	source.set(root, &testVolumeSourceState{
+		watermark: nextWM,
+		changes:   &IndexChanges{Paths: []string{root}, Watermark: nextWM},
+	})
+	if advanced, err := owner.Advance(ctx); err != nil || !advanced {
+		t.Fatalf("Advance with watermark progress = (%v, %v), want (true, nil)", advanced, err)
+	}
+	if err := owner.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if afterTree := owner.Peek(vol).Tree; afterTree != beforeTree {
+		t.Fatal("watermark-only refresh cloned SizeTree unnecessarily")
+	}
+	loaded, err := cache.Load(vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Scan.Tree.base != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	if !loaded.DeltaApplied || loaded.Watermark() != nextWM {
+		t.Fatalf("expected persisted metadata-only delta at %+v, got delta=%v wm=%+v", nextWM, loaded.DeltaApplied, loaded.Watermark())
+	}
+}
+
+type barrierDiskIndexSource struct {
+	*multiVolumeTestSource
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *barrierDiskIndexSource) Changes(ctx context.Context, mount string, since IndexWatermark, cacheDir string) (*IndexChanges, error) {
+	s.entered <- struct{}{}
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return s.multiVolumeTestSource.Changes(ctx, mount, since, cacheDir)
+}
+
+func TestDiskIndexAdvanceRunsVolumesConcurrently(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rootA, err := os.MkdirTemp("", "qca-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rootA) })
+	rootB, err := os.MkdirTemp("", "qcb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rootB) })
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := newMultiVolumeTestSource()
+	base.set(rootA, &testVolumeSourceState{watermark: IndexWatermark{Position: 1}})
+	base.set(rootB, &testVolumeSourceState{watermark: IndexWatermark{Position: 1}})
+	source := &barrierDiskIndexSource{
+		multiVolumeTestSource: base,
+		entered:               make(chan struct{}, 2),
+		release:               make(chan struct{}),
+	}
+	owner := NewDiskIndexWithCache(ctx, cache, source)
+	cleanupTestDiskIndex(t, owner)
+
+	if _, err := owner.Load(ctx, VolumeFromMountPoint(rootA)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Load(ctx, VolumeFromMountPoint(rootB)); err != nil {
+		t.Fatal(err)
+	}
+
+	base.set(rootA, &testVolumeSourceState{
+		watermark: IndexWatermark{Position: 2},
+		changes:   &IndexChanges{Watermark: IndexWatermark{Position: 2}},
+	})
+	base.set(rootB, &testVolumeSourceState{
+		watermark: IndexWatermark{Position: 2},
+		changes:   &IndexChanges{Watermark: IndexWatermark{Position: 2}},
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := owner.Advance(ctx)
+		done <- err
+	}()
+	for range 2 {
+		select {
+		case <-source.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Advance did not enter both volumes concurrently")
+		}
+	}
+	close(source.release)
+	if err := <-done; err != nil {
+		t.Fatalf("Advance failed: %v", err)
+	}
+}
+
+func TestDiskIndexCompactThresholdScalesWithLargeBase(t *testing.T) {
+	if got := diskIndexCompactThreshold(0); got != DiskIndexDeltaCompactThreshold {
+		t.Fatalf("threshold(0) = %d, want %d", got, DiskIndexDeltaCompactThreshold)
+	}
+	if got := diskIndexCompactThreshold(500_000); got != DiskIndexDeltaCompactThreshold {
+		t.Fatalf("threshold(500k) = %d, want %d", got, DiskIndexDeltaCompactThreshold)
+	}
+	if got := diskIndexCompactThreshold(8_000_000); got != 800_000 {
+		t.Fatalf("threshold(8M) = %d, want 800000", got)
+	}
+	if got := diskIndexCompactThreshold(20_000_000); got != diskIndexDeltaCompactMaxThreshold {
+		t.Fatalf("threshold(20M) = %d, want %d", got, diskIndexDeltaCompactMaxThreshold)
+	}
+}
+
+type recordingSizedSubtreeSource struct {
+	*multiVolumeTestSource
+	mu    sync.Mutex
+	calls []struct {
+		mount      string
+		estimated  uint64
+		totalRoots int
+	}
+}
+
+func (s *recordingSizedSubtreeSource) ScanSubtree(ctx context.Context, volume VolumeID, estimated uint64, totalRoots int) (ScanResult, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, struct {
+		mount      string
+		estimated  uint64
+		totalRoots int
+	}{volume.Mount, estimated, totalRoots})
+	s.mu.Unlock()
+	return s.multiVolumeTestSource.Scan(ctx, volume, true)
+}
+
+func TestDiskIndexSubtreeScanPassesEstimatedSizeToSizedScanner(t *testing.T) {
+	root, err := os.MkdirTemp("", "qclpt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	smallDir := filepath.Join(root, "a_small")
+	bigDir := filepath.Join(root, "z_big")
+	for _, d := range []string{smallDir, bigDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vol := VolumeFromMountPoint(root)
+	snap := []TreeSnapshotEntry{
+		{Path: root, IsDir: true},
+		{Path: smallDir, IsDir: true},
+		{Path: filepath.Join(smallDir, "f0"), Size: 1},
+		{Path: bigDir, IsDir: true},
+	}
+	for i := range 20 {
+		snap = append(snap, TreeSnapshotEntry{Path: filepath.Join(bigDir, fmt.Sprintf("f%d", i)), Size: 1})
+	}
+	orig := ScanResult{Volume: vol, Tree: SizeTreeFromSnapshot(vol, snap)}
+	src := &recordingSizedSubtreeSource{multiVolumeTestSource: newMultiVolumeTestSource()}
+	if _, err := refreshDiskIndex(context.Background(), orig, &IndexChanges{
+		Paths:     []string{smallDir, bigDir},
+		Watermark: IndexWatermark{Position: 2},
+	}, src); err != nil {
+		t.Fatalf("refreshDiskIndex failed: %v", err)
+	}
+	if len(src.calls) != 2 {
+		t.Fatalf("expected 2 ScanSubtree calls, got %+v", src.calls)
+	}
+	byMount := map[string]uint64{}
+	for _, c := range src.calls {
+		if c.totalRoots != 2 {
+			t.Fatalf("totalRoots = %d, want 2", c.totalRoots)
+		}
+		byMount[diskIndexPathKey(c.mount)] = c.estimated
+	}
+	if byMount[diskIndexPathKey(smallDir)] != 1 || byMount[diskIndexPathKey(bigDir)] != 20 {
+		t.Fatalf("unexpected estimated counts: %+v", byMount)
+	}
+}
+
+type countingChangesSource struct {
+	*multiVolumeTestSource
+	changeCalls atomic.Int32
+}
+
+func (s *countingChangesSource) Changes(ctx context.Context, mount string, since IndexWatermark, cacheDir string) (*IndexChanges, error) {
+	s.changeCalls.Add(1)
+	return s.multiVolumeTestSource.Changes(ctx, mount, since, cacheDir)
+}
+
+func TestDiskIndexScheduledAdvanceSkipsVolumeNeedingRebuildUntilLoad(t *testing.T) {
+	ctx := context.Background()
+	root, err := os.MkdirTemp("", "qcrb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	if err := os.WriteFile(filepath.Join(root, "a.bin"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewDiskIndexCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol := VolumeFromMountPoint(root)
+	base := newMultiVolumeTestSource()
+	base.set(root, &testVolumeSourceState{watermark: IndexWatermark{Position: 10, Identity: 1}})
+	src := &countingChangesSource{multiVolumeTestSource: base}
+	owner := NewDiskIndexWithCache(ctx, cache, src)
+	cleanupTestDiskIndex(t, owner)
+
+	if _, err := owner.Load(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate hard-link change requiring rebuild.
+	base.set(root, &testVolumeSourceState{
+		watermark: IndexWatermark{Position: 20, Identity: 1},
+		changes:   &IndexChanges{Watermark: IndexWatermark{Position: 20, Identity: 1}, HardLinkChanged: true},
+	})
+	if _, err := owner.advanceScheduled(ctx); !errors.Is(err, ErrDiskIndexRebuildNeeded) {
+		t.Fatalf("first scheduled advance = %v, want ErrDiskIndexRebuildNeeded", err)
+	}
+	if calls := src.changeCalls.Load(); calls != 1 {
+		t.Fatalf("changeCalls after first scheduled advance = %d, want 1", calls)
+	}
+	if peek := owner.Peek(vol); peek == nil || !peek.Stale {
+		t.Fatalf("expected stale snapshot after rebuild-needed failure, got %+v", peek)
+	}
+	// Subsequent scheduled ticks must skip the volume without re-reading USN/FSEvents.
+	if adv, err := owner.advanceScheduled(ctx); adv || err != nil {
+		t.Fatalf("second scheduled advance = (%v, %v), want (false, nil)", adv, err)
+	}
+	if calls := src.changeCalls.Load(); calls != 1 {
+		t.Fatalf("scheduled advance re-read changes for rebuild-needed volume: calls=%d", calls)
+	}
+	// Interactive Load rebuilds the volume and re-enables scheduled ticks.
+	base.set(root, &testVolumeSourceState{
+		watermark: IndexWatermark{Position: 20, Identity: 1},
+		changes:   &IndexChanges{Watermark: IndexWatermark{Position: 20, Identity: 1}, HardLinkChanged: true},
+	})
+	if _, err := owner.Load(ctx, vol); err != nil {
+		t.Fatalf("interactive Load rebuild failed: %v", err)
+	}
+	callsAfterLoad := src.changeCalls.Load()
+	base.set(root, &testVolumeSourceState{
+		watermark: IndexWatermark{Position: 30, Identity: 1},
+		changes:   &IndexChanges{Watermark: IndexWatermark{Position: 30, Identity: 1}},
+	})
+	if adv, err := owner.advanceScheduled(ctx); !adv || err != nil {
+		t.Fatalf("scheduled advance after rebuild = (%v, %v), want (true, nil)", adv, err)
+	}
+	if src.changeCalls.Load() != callsAfterLoad+1 {
+		t.Fatalf("scheduled advance did not resume after interactive rebuild")
 	}
 }

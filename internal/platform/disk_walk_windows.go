@@ -38,7 +38,7 @@ type WindowsSubtreeResult struct {
 }
 
 const (
-	winWalkDirBufSize   = 64 * 1024
+	winWalkDirBufSize   = 256 * 1024
 	winWalkMaxDepth     = 256
 	winFileIdBothHeader = 104
 )
@@ -336,6 +336,7 @@ type winDirItem struct {
 
 func readWindowsDirHandle(ctx context.Context, h windows.Handle, buf []byte) ([]winDirItem, error) {
 	var out []winDirItem
+	var units []uint16
 	le := binary.LittleEndian
 	for {
 		if err := ctx.Err(); err != nil {
@@ -359,7 +360,12 @@ func readWindowsDirHandle(ctx context.Context, h windows.Handle, buf []byte) ([]
 			nameBytes := int(le.Uint32(buf[off+60 : off+64]))
 			nameStart := off + winFileIdBothHeader
 			if nameBytes > 0 && nameBytes%2 == 0 && nameStart+nameBytes <= len(buf) {
-				units := make([]uint16, nameBytes/2)
+				nUnits := nameBytes / 2
+				if cap(units) < nUnits {
+					units = make([]uint16, nUnits)
+				} else {
+					units = units[:nUnits]
+				}
 				for i := range units {
 					units[i] = le.Uint16(buf[nameStart+i*2 : nameStart+i*2+2])
 				}

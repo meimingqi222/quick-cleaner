@@ -14,9 +14,12 @@ import (
 	"sort"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
+
+var errMappedOutputUnsupported = cacheInvalid("mapped index unavailable")
 
 const cacheParentMask uint32 = 0x3fffffff
 const cacheUsedBit uint32 = 0x40000000
@@ -26,15 +29,38 @@ func cacheU32(b []byte, off int) uint32      { return binary.LittleEndian.Uint32
 func cacheU64(b []byte, off int) uint64      { return binary.LittleEndian.Uint64(b[off : off+8]) }
 func cachePut32(b []byte, off int, v uint32) { binary.LittleEndian.PutUint32(b[off:off+4], v) }
 func cachePut64(b []byte, off int, v uint64) { binary.LittleEndian.PutUint64(b[off:off+8], v) }
-func cacheChecksum(b []byte, off int) uint64 {
-	h := uint64(0xcbf29ce484222325)
-	for i, v := range b {
-		if i >= off && i < off+8 {
-			v = 0
-		}
-		h = (h ^ uint64(v)) * 0x100000001b3
+func fnv1a64Step(h uint64, b []byte) uint64 {
+	const prime = 0x100000001b3
+	for len(b) >= 8 {
+		_ = b[7]
+		h = (h ^ uint64(b[0])) * prime
+		h = (h ^ uint64(b[1])) * prime
+		h = (h ^ uint64(b[2])) * prime
+		h = (h ^ uint64(b[3])) * prime
+		h = (h ^ uint64(b[4])) * prime
+		h = (h ^ uint64(b[5])) * prime
+		h = (h ^ uint64(b[6])) * prime
+		h = (h ^ uint64(b[7])) * prime
+		b = b[8:]
+	}
+	for _, v := range b {
+		h = (h ^ uint64(v)) * prime
 	}
 	return h
+}
+
+func cacheChecksum(b []byte, off int) uint64 {
+	const prime = 0x100000001b3
+	h := uint64(0xcbf29ce484222325)
+	if off < 0 || off >= len(b) {
+		return fnv1a64Step(h, b)
+	}
+	end := min(off+8, len(b))
+	h = fnv1a64Step(h, b[:off])
+	for range end - off {
+		h *= prime
+	}
+	return fnv1a64Step(h, b[end:])
 }
 func cacheInvalid(reason string) error { return fmt.Errorf("%w: %s", ErrDiskIndexCorrupt, reason) }
 func cacheRange(b []byte, off, count uint64) ([]byte, error) {
@@ -835,7 +861,10 @@ func encodeOrderedDiskIndex(t *SizeTree, v VolumeID, meta DiskIndexMetadata) ([]
 		}
 	}
 	n := len(order)
+	names = nil
+	baseNames = nil
 	b, eo, cs, ca, err := allocateDiskIndex(v, meta, pool, n)
+	pool = nil
 	if err != nil {
 		return nil, true, err
 	}
@@ -865,4 +894,276 @@ func encodeOrderedDiskIndex(t *SizeTree, v VolumeID, meta DiskIndexMetadata) ([]
 	}
 	cachePut64(b, 72, cacheChecksum(b, 72))
 	return b, true, nil
+}
+
+// mappedNameTable deduplicates UTF-8 name bytes directly inside a mapped v7
+// output pool via open addressing. Storing pool-relative offsets + 1 in a
+// pointer-free uint32 slice avoids allocating millions of Go strings and
+// GC-scanned map buckets during background base compaction.
+type mappedNameTable struct {
+	slots []uint32
+	used  int
+}
+
+func newMappedNameTable(estUnique int) mappedNameTable {
+	size := 1024
+	want := max(estUnique*2, 1024)
+	for size < want && size < (1<<26) {
+		size <<= 1
+	}
+	return mappedNameTable{slots: make([]uint32, size)}
+}
+
+func (t *mappedNameTable) intern(buf []byte, cursor *int, poolOff int, name []byte) uint32 {
+	if (t.used+1)*10 >= len(t.slots)*7 {
+		t.grow(buf, poolOff)
+	}
+	mask := uint64(len(t.slots) - 1)
+	h := fnv1a64(name)
+	for pos := h & mask; ; pos = (pos + 1) & mask {
+		entry := t.slots[pos]
+		if entry == 0 {
+			off := uint32(*cursor - poolOff)
+			binary.LittleEndian.PutUint16(buf[*cursor:], uint16(len(name)))
+			*cursor += 2
+			copy(buf[*cursor:], name)
+			*cursor += len(name)
+			t.slots[pos] = off + 1
+			t.used++
+			return off
+		}
+		off := entry - 1
+		existing := buf[poolOff+int(off):]
+		n := int(binary.LittleEndian.Uint16(existing))
+		if n == len(name) && bytes.Equal(existing[2:2+n], name) {
+			return off
+		}
+	}
+}
+
+func (t *mappedNameTable) internString(buf []byte, cursor *int, poolOff int, name string) uint32 {
+	return t.intern(buf, cursor, poolOff, unsafe.Slice(unsafe.StringData(name), len(name)))
+}
+
+func (t *mappedNameTable) grow(buf []byte, poolOff int) {
+	old := t.slots
+	t.slots = make([]uint32, len(old)*2)
+	mask := uint64(len(t.slots) - 1)
+	for _, entry := range old {
+		if entry == 0 {
+			continue
+		}
+		off := entry - 1
+		existing := buf[poolOff+int(off):]
+		n := int(binary.LittleEndian.Uint16(existing))
+		pos := fnv1a64(existing[2:2+n]) & mask
+		for t.slots[pos] != 0 {
+			pos = (pos + 1) & mask
+		}
+		t.slots[pos] = entry
+	}
+}
+
+// publishOrderedBaseMapped streams an already parent-first tree straight into a
+// writable mapped temp file using the v7 names-trailing layout, then publishes
+// it atomically with its coverage sidecar. This eliminates the ~600–900 MiB Go
+// heap spike of materializing the whole base, name pool, and string intern maps
+// in memory during background compaction.
+func (c *DiskIndexCache) publishOrderedBaseMapped(base, delta string, volume VolumeID, tree *SizeTree, meta DiskIndexMetadata, compacted bool) (DiskIndexSaveResult, bool, error) {
+	var result DiskIndexSaveResult
+	nSlots := tree.nodeCount()
+	if nSlots == 0 {
+		return result, false, nil
+	}
+	remap := make([]uint32, nSlots)
+	n := 0
+	var extraNameBytes uint64
+	hasOverrides := len(tree.overrides) > 0
+	for i := 0; i < nSlots; i++ {
+		var e treeSlot
+		var ov treeSlot
+		var isOv bool
+		if i < tree.baseCount {
+			if hasOverrides {
+				ov, isOv = tree.overrides[uint32(i)]
+			}
+			if isOv {
+				e = ov
+			} else {
+				e = tree.base.values(uint32(i))
+			}
+		} else {
+			e = tree.entries[i-tree.baseCount]
+		}
+		if !e.Used {
+			continue
+		}
+		if i > 0 && (e.Parent >= uint32(i) || !tree.slotValues(e.Parent).Used) {
+			return result, false, nil
+		}
+		remap[i] = uint32(n)
+		n++
+		if i >= tree.baseCount {
+			extraNameBytes += uint64(len(e.Name)) + 2
+		} else if isOv {
+			extraNameBytes += uint64(len(ov.Name)) + 2
+		}
+	}
+	if n == 0 || uint64(n) > uint64(cacheParentMask)+1 {
+		return result, true, cacheInvalid("base exceeds v7 offsets")
+	}
+	maxPoolBytes := extraNameBytes
+	estUnique := 0
+	if tree.base != nil {
+		basePoolLen := tree.base.poolLen()
+		maxPoolBytes += uint64(basePoolLen)
+		estUnique = basePoolLen / 24
+	}
+	if extraNameBytes > 0 {
+		estUnique += int(extraNameBytes / 24)
+	}
+	entOff := align8(128 + len(volume.Mount) + len(volume.Label))
+	csOff := entOff + n*24
+	caOff := csOff + (n+1)*4
+	poolOff := caOff + (n-1)*4
+	reserveU64 := uint64(poolOff) + maxPoolBytes
+	if reserveU64 > math.MaxUint32 {
+		// Actual deduplicated pool may still fit within 4 GiB; fall back to the
+		// regular encoder to make the final size determination.
+		return result, false, nil
+	}
+	reserve := int(reserveU64)
+	if err := os.MkdirAll(filepath.Dir(base), 0700); err != nil {
+		return result, true, err
+	}
+	out, err := os.CreateTemp(filepath.Dir(base), ".scan-index-*.tmp")
+	if err != nil {
+		return result, true, err
+	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
+	defer out.Close()
+	mapped, err := mapSpillOutput(out, reserve)
+	if err != nil {
+		if errors.Is(err, errMappedOutputUnsupported) {
+			return result, false, nil
+		}
+		return result, true, err
+	}
+	defer func() {
+		if mapped != nil {
+			unmapSpillOutput(mapped)
+		}
+	}()
+
+	table := newMappedNameTable(estUnique)
+	cursor := poolOff
+	for i := 0; i < nSlots; i++ {
+		var e treeSlot
+		var isOv bool
+		if i < tree.baseCount {
+			if hasOverrides {
+				e, isOv = tree.overrides[uint32(i)]
+			}
+			if !isOv {
+				e = tree.base.values(uint32(i))
+			}
+		} else {
+			e = tree.entries[i-tree.baseCount]
+		}
+		if !e.Used {
+			continue
+		}
+		newIdx := remap[i]
+		var nameOff uint32
+		if i < tree.baseCount {
+			if isOv {
+				nameOff = table.internString(mapped, &cursor, poolOff, e.Name)
+			} else {
+				tree.base.withNameBytes(uint32(i), func(name []byte) {
+					nameOff = table.intern(mapped, &cursor, poolOff, name)
+				})
+			}
+		} else {
+			nameOff = table.internString(mapped, &cursor, poolOff, e.Name)
+		}
+		e.Parent = remap[e.Parent]
+		cacheWriteRecord(mapped[entOff+int(newIdx)*24:entOff+int(newIdx+1)*24], e, nameOff)
+		if newIdx > 0 {
+			at := csOff + (int(e.Parent)+1)*4
+			cachePut32(mapped, at, cacheU32(mapped, at)+1)
+		}
+	}
+	table = mappedNameTable{}
+	remap = nil
+
+	for i := 0; i < n; i++ {
+		cachePut32(mapped, csOff+(i+1)*4, cacheU32(mapped, csOff+i*4)+cacheU32(mapped, csOff+(i+1)*4))
+	}
+	// Fill childAt in ascending slot order using csOff itself as each parent's
+	// write cursor, then shift right by one slot to restore the prefix sums.
+	for newIdx := 1; newIdx < n; newIdx++ {
+		parent := int(cacheU32(mapped, entOff+newIdx*24) & cacheParentMask)
+		pos := cacheU32(mapped, csOff+parent*4)
+		cachePut32(mapped, caOff+int(pos)*4, uint32(newIdx))
+		cachePut32(mapped, csOff+parent*4, pos+1)
+	}
+	for i := n - 1; i > 0; i-- {
+		cachePut32(mapped, csOff+i*4, cacheU32(mapped, csOff+(i-1)*4))
+	}
+	cachePut32(mapped, csOff, 0)
+
+	copy(mapped[:8], "QCIDXV07")
+	cachePut32(mapped, 8, 7)
+	cachePut32(mapped, 12, uint32(n))
+	cachePut32(mapped, 16, uint32(cursor-poolOff))
+	cachePut32(mapped, 20, uint32(n-1))
+	cachePut32(mapped, 24, uint32(len(volume.Mount)))
+	cachePut32(mapped, 28, uint32(len(volume.Label)))
+	cachePut64(mapped, 32, meta.FileCount)
+	cachePut64(mapped, 40, meta.DirCount)
+	cachePut64(mapped, 48, meta.TotalSize)
+	cachePut64(mapped, 56, meta.LastEventID)
+	cachePut64(mapped, 64, meta.ScannedAt)
+	cachePut32(mapped, 80, uint32(poolOff))
+	cachePut32(mapped, 84, uint32(entOff))
+	cachePut32(mapped, 88, uint32(csOff))
+	cachePut32(mapped, 92, uint32(caOff))
+	copy(mapped[128:], volume.Mount)
+	copy(mapped[128+len(volume.Mount):], volume.Label)
+
+	index := mapped[:cursor]
+	wm := meta.Watermark()
+	coveragePath, coverage, err := prepareDiskIndexCoverage(base, index, tree, 0, wm, false)
+	if err != nil {
+		return result, true, err
+	}
+	checksum := cacheU64(index, 72)
+	unmapSpillOutput(mapped)
+	mapped = nil
+	if err := out.Truncate(int64(cursor)); err != nil {
+		return result, true, err
+	}
+	if err := out.Sync(); err != nil {
+		return result, true, err
+	}
+	if err := out.Close(); err != nil {
+		return result, true, err
+	}
+	// Content-addressed sidecars publish FIRST before the atomic base rename.
+	if err := publishDiskIndex(coveragePath, coverage); err != nil {
+		return result, true, err
+	}
+	if err := replaceDiskIndexFile(tmp, base); err != nil {
+		return result, true, err
+	}
+	setDiskIndexWatermark(base, wm)
+	if err := syncDiskIndexDirectory(base); err != nil {
+		return result, true, err
+	}
+	result = DiskIndexSaveResult{DiskIndexMetadata: meta, BaseChecksum: checksum, Compacted: compacted}
+	if err := os.Remove(delta); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return result, true, err
+	}
+	return result, true, nil
 }
