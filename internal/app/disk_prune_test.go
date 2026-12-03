@@ -545,7 +545,12 @@ func TestDiskPruneRestoresDirectoryAcrossSlotReordering(t *testing.T) {
 }
 
 func TestDiskIgnoresMappedTreeFromDifferentScan(t *testing.T) {
-	vol := core.VolumeFromMountPoint(t.TempDir())
+	mount, err := os.MkdirTemp("", "qc-vol-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(mount) })
+	vol := core.VolumeFromMountPoint(mount)
 	original := core.NewSizeTree(vol, nil)
 	other := core.NewSizeTree(vol, []core.TreeIndexEntry{{IsDir: true, Used: true}, {Parent: 0, Name: "new", Size: 3, Used: true}})
 	cache, err := core.NewDiskIndexCache(t.TempDir())
