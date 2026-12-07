@@ -5,7 +5,7 @@ Status: implemented
 ## Problem
 
 Windows native residual deletion had three gaps in the same code path
-(`platform/windows/residuals.rs::clean_residuals`):
+(`src/platform/windows/residuals.rs::clean_residuals`):
 
 1. **Registry key/value deletion had no completion verification.** `RegDeleteTreeW` /
    `RegDeleteValueW` returning success was recorded as `ok` without re-checking that the

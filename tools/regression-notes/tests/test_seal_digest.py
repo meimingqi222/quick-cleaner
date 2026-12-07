@@ -19,7 +19,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-TOOL = Path(__file__).resolve().parent.parent / "verify-notes.py"
+TOOL = Path(__file__).resolve().parent.parent / "scripts" / "verify-notes.py"
 
 NOTE = """# Agent Note: Fixture decision
 

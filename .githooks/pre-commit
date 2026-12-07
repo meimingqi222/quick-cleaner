@@ -50,18 +50,18 @@ if [ -z "$PY" ]; then
     exit 0
 fi
 
-# 反查提醒（不阻断）：暂存文件若有 note 锁定，打印出来提醒先读。
-VN=tools/regression-notes/verify-notes.py
+# regression-notes：先做非阻塞发现，再跑硬校验。高影响改动的按需反查见 AGENTS.md，
+# 不把每次提交都变成人工 note 清单仪式。
+VN=tools/regression-notes/scripts/verify-notes.py
 staged=$(git diff --cached --name-only --diff-filter=ACMR | tr '\n' ' ')
-if [ -f "$VN" ] && [ -n "$staged" ]; then
-    out=$(run_py "$VN" --notes-dir docs/agent-notes --for-path $staged 2>/dev/null)
-    case "$out" in
-        *"note(s) cite"*) ;;
-        *) out="" ;;
-    esac
-    if [ -n "$out" ] && ! echo "$out" | grep -q "^0 note(s)"; then
-        echo "== 以下暂存文件被回归 note 锁定，提交前确认已读 ==" >&2
-        echo "$out" | grep -v "note(s) cite" | grep . >&2
+if [ -f "$VN" ]; then
+    run_py "$VN" --notes-dir docs/agent-notes --suggest --staged 2>/dev/null || true
+    run_py "$VN" --notes-dir docs/agent-notes --stale --staged 2>/dev/null || true
+    verify_out=$(run_py tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --strict-anchors --retired-prefix src/ --retired-prefix examples/ --retired-prefix scripts/test_ui_ 2>&1)
+    verify_status=$?
+    if [ "$verify_status" -ne 0 ]; then
+        echo "$verify_out" >&2
+        exit "$verify_status"
     fi
 fi
 # PITFALLS 路由（不阻断）：只打印 Paths 覆盖了暂存文件的条目，提交前逐条核对。

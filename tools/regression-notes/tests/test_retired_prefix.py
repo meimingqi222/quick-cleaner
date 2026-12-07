@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TOOL = Path(__file__).resolve().parent.parent / "verify-notes.py"
+TOOL = Path(__file__).resolve().parent.parent / "scripts" / "verify-notes.py"
 
 NOTE = """# Agent Note: Fixture decision
 
@@ -25,7 +25,7 @@ Fixture problem with enough prose to satisfy the linter for this fixture.
 
 ## Decision
 
-Fixture decision.
+Fixture decision. Historical evidence outside verification: `src/core/other.rs::outside_test`.
 
 ## Alternatives considered
 

@@ -13,7 +13,7 @@ like `path::to::test_name: test`, unioned across platforms); this was the Rust
 directories with `--retired-prefix` so those historical citations are skipped.
 
 Usage:
-    python tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --dump-anchors > anchors.txt
+    python tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --dump-anchors > anchors.txt
     python scripts/check-anchors-vs-tests.py anchors.txt [testlist ...] [--retired-prefix src/ ...]
 
 Exit 1 when any bound anchor is missing.
