@@ -1013,12 +1013,11 @@ def covered_notes(notes, paths, limit=10, include_archived=False):
 
 
 def dump_anchors(notes):
-    """Print every `path::anchor` bound in a ## Verification section.
+    """Print every live `path::anchor` binding, whichever section holds it.
 
-    Archived notes are skipped: they are sealed (see the manifest) and therefore
-    cannot be edited to follow a renamed or retired test — the seal, not the live
-    test list, is what keeps them honest. Their anchors may legitimately name
-    tests that were later removed.
+    Verification uses the same whole-note binding rule, so the CI declaration
+    check must export the same set. Archived notes are skipped: they are sealed
+    (see the manifest) and cannot be edited to follow a renamed or retired test.
     """
     count = 0
     for top in sorted(p for p in notes.iterdir() if p.is_dir() and p.name in LIFECYCLES):
@@ -1027,14 +1026,16 @@ def dump_anchors(notes):
         for second in sorted(p for p in top.iterdir() if p.is_dir() and p.name in CLASSES):
             for md in sorted(second.glob("*.md")):
                 text = "\n".join(strip_fences(read_text_safe(md)))
-                if "## Verification" not in text:
-                    continue
-                ver = text.split("## Verification", 1)[1]
-                for token in TEST_RE.findall(ver):
+                seen = set()
+                for token in TEST_RE.findall(text):
                     left, sep, right = token.strip().partition(ANCHOR_SEP)
                     if sep and right:
+                        binding = (left.strip(), right.strip())
+                        if binding in seen:
+                            continue
+                        seen.add(binding)
                         count += 1
-                        print(f"{left.strip()}::{right.strip()}")
+                        print(f"{binding[0]}::{binding[1]}")
     print(f"{count} anchor(s)", file=sys.stderr)
     return 0
 

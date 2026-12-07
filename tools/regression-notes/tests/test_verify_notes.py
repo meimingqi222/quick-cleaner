@@ -142,6 +142,21 @@ class TestVerifyNotes(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_new_note_generic_template_keeps_explicit_tests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            notes = root / "notes"
+            r = subprocess.run(
+                [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
+                 "cache-policy", "--class", "architecture", "--status", "proposed",
+                 "--test", "tests/test_cache.py::test_policy",
+                 "--notes-dir", str(notes)],
+                capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            created = next(notes.rglob("*cache-policy.md")).read_text(encoding="utf-8")
+            self.assertIn("## Verification", created)
+            self.assertIn("- `tests/test_cache.py::test_policy`", created)
+
     def test_new_note_rejected_passes_verifier(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1311,6 +1326,27 @@ class TestArchiveFlow(unittest.TestCase):
                 (notes / "implemented" / "bug-fix" / "2026-09-09-new-decision.md").exists())
             self.assertFalse((notes / "archived").exists())
 
+    def test_archive_rejects_proposed_successor_without_touching_old_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            notes = root / "notes"
+            write_tree(notes, {
+                "implemented/bug-fix/2026-09-01-old-decision.md": GOOD,
+                "proposed/bug-fix/2026-09-09-new-decision.md": GOOD,
+            })
+            old = notes / "implemented" / "bug-fix" / "2026-09-01-old-decision.md"
+            before = old.read_text(encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
+                 "--archive", "2026-09-01-old-decision.md",
+                 "--successor", "2026-09-09-new-decision.md",
+                 "--notes-dir", str(notes), "--repo-root", str(root)],
+                capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not an implemented note", r.stderr)
+            self.assertTrue(old.exists())
+            self.assertEqual(old.read_text(encoding="utf-8"), before)
+
     def test_archive_missing_successor_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1543,14 +1579,23 @@ class TestSealDigestAndArchivedAnchors(unittest.TestCase):
                 "Covered by `tests/test_login.py`.\n\n"
                 "Proved: temporarily disabled the latch → the test above failed as expected, then reverted.",
                 "Covered by `tests/test_login.py::test_retired_long_ago`.")
+            outside = live.replace(
+                "Covered by `tests/test_login.py::test_retry_after_lockout`.",
+                "Covered by `tests/test_login.py`.")
+            outside = outside.replace(
+                "One in-flight retry at a time.",
+                "One in-flight retry at a time. Mirrored by "
+                "`tests/test_login.py::test_retry_after_lockout`.")
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-08-login-retry-race.md": live,
+                "implemented/bug-fix/2026-09-09-outside-verification.md": outside,
                 "archived/bug-fix/2026-09-01-login-retry-race.md": retired,
             })
 
             dumped = self.run_verifier(notes, root, "--dump-anchors")
             self.assertEqual(dumped.returncode, 0, dumped.stdout + dumped.stderr)
-            self.assertIn("tests/test_login.py::test_retry_after_lockout", dumped.stdout)
+            self.assertEqual(dumped.stdout.count(
+                "tests/test_login.py::test_retry_after_lockout"), 2)
             self.assertNotIn("test_retired_long_ago", dumped.stdout)
 
 

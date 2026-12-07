@@ -68,7 +68,7 @@ python tools/regression-notes/scripts/new-note.py --notes-dir docs/agent-notes <
 python tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --for-path <路径>
 ```
 
-pre-commit 与 CI 用 `--suggest` / `--stale` 做非阻塞发现，再跑硬校验。本地全量校验与 CI 一致：
+pre-commit 用 `--suggest` / `--stale` 做基于暂存 diff 的非阻塞发现；CI 对提交内容运行硬校验。本地全量校验与 CI 一致：
 
 ```bash
 RETIRED="--retired-prefix src/ --retired-prefix examples/ --retired-prefix scripts/test_ui_"

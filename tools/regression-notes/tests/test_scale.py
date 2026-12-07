@@ -69,7 +69,7 @@ class Repo:
     def new_note(self, *args):
         # A scratch tree has no gate and these tests are about other behaviours
         # (duplicate warning, supersede chain); ungated behaviour is covered by
-        # test_install.TestImplementedWarnsWithoutGate.
+        # ungated scaffold tests.
         return run(NEW_NOTE, "--notes-dir", str(self.notes), "--repo-root", str(self.root),
                    "--allow-ungated", "test scaffold", *args, cwd=self.root)
 
@@ -142,6 +142,20 @@ class TestDuplicateWarning(unittest.TestCase):
             self.assertNotIn("existing note", r.stdout)
 
 
+class TestArchiveVerificationOptions(unittest.TestCase):
+    def test_archive_forwards_retired_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            repo.write("implemented/bug-fix/2026-01-01-old.md",
+                       note("Old", "src/core.py", test="legacy/test_old.py"))
+            repo.write("implemented/bug-fix/2026-01-02-new.md",
+                       note("New", "src/core.py", test="legacy/test_old.py"))
+            r = repo.new_note("--archive", "2026-01-01-old.md",
+                              "--successor", "2026-01-02-new.md",
+                              "--retired-prefix", "legacy/")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class TestRetire(unittest.TestCase):
     def archived_tree(self, repo):
         repo.write("implemented/bug-fix/2026-01-02-new.md", note("New", "src/core.py"))
@@ -174,6 +188,19 @@ class TestRetire(unittest.TestCase):
             self.assertEqual(repo.verify("--seal").returncode, 0)
             self.assertTrue(json.loads((repo.notes / "archived" / "manifest.json")
                                        .read_text())["archived/bug-fix/2026-01-01-old.md"]["retired"])
+
+    def test_retire_refuses_modified_archived_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            path = self.archived_tree(repo)
+            path.write_text(path.read_text(encoding="utf-8") + "\nlocal edit\n",
+                            encoding="utf-8")
+            before = path.read_text(encoding="utf-8")
+            r = repo.new_note("--retire", path.name, "--reason", "gone")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not sealed at its current content", r.stderr)
+            self.assertTrue(path.exists())
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
 
     def test_reappearing_retired_note_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

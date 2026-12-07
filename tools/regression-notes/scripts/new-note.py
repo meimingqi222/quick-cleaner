@@ -9,8 +9,6 @@ Usage:
     python3 new-note.py --archive <old-note.md> --successor <new-note.md> \
         [--notes-dir .agents/notes] [--repo-root .]
 
-    python3 new-note.py --install [--dry-run] [--notes-dir .agents/notes] [--repo-root .]
-
     python3 new-note.py --retire <archived-note.md> --reason "why it no longer matters" \
         [--notes-dir .agents/notes]
 
@@ -20,9 +18,6 @@ The class set is read from the verifier, so it is defined in exactly one place
 per the gate's archived grammar.
 `--archive` moves an implemented note to `archived/`, adds `Archived:` plus
 `Superseded-by:`, then verifies and seals in the same step.
-`--install` wires the consistency check into a repository in one step: the notes
-tree and a pre-commit hook, then runs the verifier's `--check-install`. Agent
-instruction files are left unchanged. Existing foreign hooks are never edited.
 `--retire` deletes an archived note whose subject no longer exists and records
 the retirement in the seal manifest, so the tree can shrink without the gate
 mistaking a deliberate removal for tampering. Git history keeps the text.
@@ -35,8 +30,7 @@ import importlib.util
 import os
 import json
 import re
-import stat
-import subprocess
+import shlex
 import sys
 from datetime import date
 from pathlib import Path
@@ -67,6 +61,34 @@ def template_for(cls):
     return specific if specific.exists() else TEMPLATES / "generic.md"
 
 
+def is_implemented_note(notes, path):
+    """Whether `path` is a valid note under implemented/<class>/."""
+    try:
+        parts = path.relative_to(notes).parts
+    except ValueError:
+        return False
+    if len(parts) != 3 or parts[0] != "implemented" or parts[1] not in VERIFIER.CLASSES:
+        return False
+    lines = path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()
+    return len(lines) > 2 and lines[2].strip() == "Status: implemented"
+
+
+def verifier_args(args, notes, *extra):
+    """Verifier arguments carrying the repository's project-specific gate options."""
+    out = ["--notes-dir", str(notes), "--repo-root", str(args.repo_root)]
+    if getattr(args, "strict_anchors", False):
+        out.append("--strict-anchors")
+    for prefix in getattr(args, "retired_prefix", None) or []:
+        out.extend(["--retired-prefix", prefix])
+    out.extend(extra)
+    return out
+
+
+def verifier_command_text(args, notes, *extra):
+    return " ".join(shlex.quote(x) for x in
+                    ["python3", "verify-notes.py", *verifier_args(args, notes, *extra)])
+
+
 def do_archive(ap, args):
     """Move an implemented note to `archived/` with its supersede pointer,
     then verify and seal in the same step. Returns a process exit code."""
@@ -95,11 +117,10 @@ def do_archive(ap, args):
         ap.error(f"successor {succ_name} does not resolve to a note in this tree")
     if any(p.resolve() == src.resolve() for p in succ_files):
         ap.error(f"successor {succ_name} is the note being archived")
-    live = [p for p in succ_files
-            if "archived" not in p.relative_to(notes).parts]
+    live = [p for p in succ_files if is_implemented_note(notes, p)]
     if not live:
-        ap.error(f"successor {succ_name} is archived; it cannot own "
-                 f"current authority")
+        ap.error(f"successor {succ_name} is not an implemented note; proposals "
+                 f"and archived notes cannot own current authority")
 
     text = src.read_text(encoding="utf-8-sig")
     lines = text.splitlines()
@@ -121,11 +142,10 @@ def do_archive(ap, args):
     src.unlink()
     print(f"archived {src} -> {dst}")
 
-    rc = VERIFIER.main(["--notes-dir", str(notes),
-                        "--repo-root", str(args.repo_root), "--seal"])
+    rc = VERIFIER.main(verifier_args(args, notes, "--seal"))
     if rc != 0:
         print(f"archive done, seal deferred (exit {rc}): fix the errors "
-              f"above, then re-run `verify-notes.py --seal`",
+              f"above, then re-run `{verifier_command_text(args, notes, '--seal')}`",
               file=sys.stderr)
     return rc
 
@@ -158,13 +178,18 @@ def do_retire(ap, args):
     if manifest is None:
         ap.error(f"{archived}/{VERIFIER.MANIFEST_NAME} is not a JSON object")
     rel = target.relative_to(notes).as_posix()
+    digest = VERIFIER.note_digest(target)
+    sealed = manifest.get(rel)
+    if VERIFIER.is_retired(sealed) or sealed != digest:
+        ap.error(f"{rel} is not sealed at its current content; seal the archived tree "
+                 f"first and commit that state before retiring it")
     manifest[rel] = {"retired": f"{date.today():%Y-%m-%d}", "reason": args.reason.strip(),
-                     "sha256": VERIFIER.note_digest(target)}
+                     "sha256": digest}
     (archived / VERIFIER.MANIFEST_NAME).write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     target.unlink()
     print(f"retired {rel} (recorded in {VERIFIER.MANIFEST_NAME}; git history keeps the text)")
-    return VERIFIER.main(["--notes-dir", str(notes), "--repo-root", str(args.repo_root)])
+    return VERIFIER.main(verifier_args(args, notes))
 
 
 def warn_existing(notes, tests):
@@ -176,90 +201,6 @@ def warn_existing(notes, tests):
     files = [t.partition("::")[0] for t in tests]
     return VERIFIER.notes_citing(notes, files, include_archived=False)
 
-
-HOOK = """#!/bin/sh
-# regression-notes: advisory discovery, then the consistency gate.
-if command -v python3 >/dev/null 2>&1; then PY=python3; else PY="py -3"; fi
-$PY "{verifier}" --notes-dir "{notes}" --suggest --staged || true
-$PY "{verifier}" --notes-dir "{notes}" --stale --staged || true
-$PY "{verifier}" --notes-dir "{notes}" || exit 1
-"""
-
-
-def _rel(path, repo):
-    """`path` relative to `repo` in POSIX form when inside it, else absolute."""
-    try:
-        return path.resolve().relative_to(repo.resolve()).as_posix()
-    except ValueError:
-        return path.resolve().as_posix()
-
-
-def _hooks_dir(repo):
-    """The pre-commit hook directory git actually uses (honours core.hooksPath),
-    or None when `repo` is not a git work tree."""
-    if not (repo / ".git").exists():
-        return None
-    try:
-        out = subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath"],
-                             capture_output=True, text=True).stdout.strip()
-    except OSError:
-        out = ""
-    if out:
-        hooks = Path(out)
-        return hooks if hooks.is_absolute() else repo / hooks
-    return repo / ".git" / "hooks"
-
-
-def do_install(args):
-    """Wire the gate into --repo-root, then report via the verifier's
-    --check-install. Returns a process exit code."""
-    repo = Path(args.repo_root)
-    notes = Path(args.notes_dir)
-    verifier = _rel(HERE / "verify-notes.py", repo)
-    notes_rel = _rel(notes, repo)
-    dry = args.dry_run
-    act = "would " if dry else ""
-
-    readme = notes / "README.md"
-    if notes.is_dir() and any(notes.iterdir()):
-        print(f"notes tree: present ({notes_rel})")
-    else:
-        print(f"notes tree: {act}create {notes_rel}/README.md")
-        if not dry:
-            notes.mkdir(parents=True, exist_ok=True)
-            readme.write_text("Regression notes; see the regression-notes skill. "
-                              "Verified by verify-notes.py.\n", encoding="utf-8")
-
-    hooks = _hooks_dir(repo)
-    hook_text = HOOK.format(verifier=verifier, notes=notes_rel)
-    if hooks is None:
-        print("pre-commit hook: skipped -- not a git work tree; add these CI steps:")
-        print(f"  python3 \"{verifier}\" --notes-dir \"{notes_rel}\" --suggest")
-        print(f"  python3 \"{verifier}\" --notes-dir \"{notes_rel}\" --stale")
-        print(f"  python3 \"{verifier}\" --notes-dir \"{notes_rel}\"")
-    else:
-        hook = hooks / "pre-commit"
-        existing = hook.read_text(encoding="utf-8", errors="ignore") if hook.exists() else None
-        if existing is None:
-            print(f"pre-commit hook: {act}create {_rel(hook, repo)}")
-            if not dry:
-                hooks.mkdir(parents=True, exist_ok=True)
-                hook.write_text(hook_text, encoding="utf-8")
-                hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        elif "verify-notes" in existing:
-            print(f"pre-commit hook: already runs the verifier ({_rel(hook, repo)})")
-        else:
-            # Never edit someone else's hook: its exit semantics are theirs.
-            print(f"pre-commit hook: {_rel(hook, repo)} exists and does not run the "
-                  f"verifier; add this line to it yourself:\n"
-                  f"  python3 \"{verifier}\" --notes-dir \"{notes_rel}\" || exit 1")
-
-    print("agent docs: left unchanged; notes are discovered with --suggest/--for-path")
-
-    if dry:
-        return 0
-    print()
-    return VERIFIER.check_install(notes, repo)
 
 
 def main():
@@ -298,27 +239,21 @@ def main():
     ap.add_argument("--retire", metavar="ARCHIVED.md", default="",
                     help="delete an archived note whose subject no longer exists, "
                          "recording the retirement in the seal manifest (needs --reason)")
-    ap.add_argument("--install", action="store_true",
-                    help="wire the consistency check into --repo-root: notes tree and "
-                         "pre-commit hook; agent instruction files are left unchanged")
-    ap.add_argument("--dry-run", action="store_true",
-                    help="with --install: print what would change, write nothing")
     ap.add_argument("--repo-root", default=".",
-                    help="repo root for --install and for the verify-and-seal step of "
-                         "--archive (default: .)")
+                    help="repo root for the verification step of --archive/--retire "
+                         "(default: .)")
+    ap.add_argument("--strict-anchors", action="store_true",
+                    help="forward strict anchor checking to lifecycle verification")
+    ap.add_argument("--retired-prefix", action="append", default=[], metavar="PATH/",
+                    help="forward a retired source prefix to lifecycle verification "
+                         "(repeatable)")
     ap.add_argument("--notes-dir", default=os.environ.get("NOTES_DIR", ".agents/notes"))
     args = ap.parse_args()
 
-    if args.dry_run and not args.install:
-        ap.error("--dry-run is only valid with --install")
     if args.retire:
-        if args.slug or args.archive or args.tests or args.install:
-            ap.error("--retire cannot be combined with a slug, --archive, --test, or --install")
+        if args.slug or args.archive or args.tests:
+            ap.error("--retire cannot be combined with a slug, --archive, or --test")
         return do_retire(ap, args)
-    if args.install:
-        if args.slug or args.archive or args.tests or args.reason:
-            ap.error("--install cannot be combined with a slug, --archive, --test, or --reason")
-        return do_install(args)
 
     if args.archive:
         if args.slug or args.tests or args.reason or args.partly or args.supersedes:
@@ -426,6 +361,8 @@ def main():
         bullets = "\n".join(f"- `{t}`" for t in args.tests)
         text = text.replace("- `tests/...::test_name`", bullets)
         text = text.replace("- `tests/...`", bullets)
+        if bullets not in text and "## Verification" not in text:
+            text = text.rstrip() + "\n\n## Verification\n\n" + bullets + "\n"
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
