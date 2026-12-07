@@ -1016,12 +1016,13 @@ def dump_anchors(notes):
     """Print every live `path::anchor` binding, whichever section holds it.
 
     Verification uses the same whole-note binding rule, so the CI declaration
-    check must export the same set. Archived notes are skipped: they are sealed
-    (see the manifest) and cannot be edited to follow a renamed or retired test.
+    check must export the same implemented set. Proposed notes may cite tests
+    that do not exist yet; archived notes are sealed history. Neither is a live
+    declaration contract.
     """
     count = 0
     for top in sorted(p for p in notes.iterdir() if p.is_dir() and p.name in LIFECYCLES):
-        if top.name == "archived":
+        if top.name != "implemented":
             continue
         for second in sorted(p for p in top.iterdir() if p.is_dir() and p.name in CLASSES):
             for md in sorted(second.glob("*.md")):

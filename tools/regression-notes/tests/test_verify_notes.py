@@ -1589,6 +1589,9 @@ class TestSealDigestAndArchivedAnchors(unittest.TestCase):
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-08-login-retry-race.md": live,
                 "implemented/bug-fix/2026-09-09-outside-verification.md": outside,
+                "proposed/bug-fix/2026-09-10-planned-test.md": live.replace(
+                    "Status: implemented", "Status: proposed").replace(
+                    "test_retry_after_lockout", "test_planned"),
                 "archived/bug-fix/2026-09-01-login-retry-race.md": retired,
             })
 
@@ -1597,6 +1600,7 @@ class TestSealDigestAndArchivedAnchors(unittest.TestCase):
             self.assertEqual(dumped.stdout.count(
                 "tests/test_login.py::test_retry_after_lockout"), 2)
             self.assertNotIn("test_retired_long_ago", dumped.stdout)
+            self.assertNotIn("test_planned", dumped.stdout)
 
 
 if __name__ == "__main__":
