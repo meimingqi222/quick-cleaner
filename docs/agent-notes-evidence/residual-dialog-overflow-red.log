@@ -1,0 +1,13 @@
+go: downloading golang.org/x/text v0.43.0
+go: downloading github.com/pelletier/go-toml/v2 v2.4.3
+go: downloading github.com/shirou/gopsutil/v4 v4.26.9
+go: downloading golang.org/x/image v0.46.0
+go: downloading golang.org/x/sys v0.48.0
+go: downloading github.com/ebitengine/purego v0.11.1
+go: downloading github.com/tklauser/go-sysconf v0.4.0
+go: downloading github.com/go-text/typesetting v0.3.5
+--- FAIL: TestResidualReviewKeepsActionsInsideDialog (0.49s)
+    apps_page_test.go:493: clean action bottom 701 escapes dialog bottom 685 (action {X:811.0209 Y:685.43945 W:173.97913 H:16} dialog {X:264 Y:115 W:752 H:570})
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/ui	0.514s
+FAIL
