@@ -4,10 +4,12 @@
 Usage:
     python3 verify-notes.py [--notes-dir .agents/notes] [--repo-root .]
                             [--no-strict] [--allow-missing] [--seal] [--reseal]
-                            [--strict-anchors] [--no-name-heuristic]
+                            [--strict-anchors] [--retired-prefix PATH/]
+                            [--no-name-heuristic]
                             [--no-bare-resolution] [--find REGEX]
                             [--for-path PATH [...]] [--dump-anchors]
-                            [--audit-commits [N]]
+                            [--metrics] [--bound-changes|--stale [--base REF]]
+                            [--suggest] [--staged] [--audit-commits [N]]
                             [--baseline FILE [--update-baseline]]
                             [--changed-only [--base HEAD]]
                             [--check-install]
@@ -29,9 +31,11 @@ instead of an index file to locate the note that owns a decision.
 
 --for-path PATH [...] prints the notes that cite each PATH -- a note cites a
 file when a backticked repo-relative path in its body equals the path or names
-a directory containing it -- and exits without verifying. This is the edit-time
-reverse lookup: run it on the files you are about to change so the notes
-guarding them surface before the edit, not after.
+a directory containing it -- and exits without verifying. This is an on-demand
+reverse lookup, not a mandatory pre-edit step. Output is one entry per note
+(title plus the first line of its decision), newest first, capped by --limit
+(default 10); archived notes are counted but listed only with
+--include-archived.
 
 --dump-anchors prints every `path::anchor` bound in any ## Verification
 section, one per line, and exits. Feed it to a repo-side check that intersects
@@ -40,6 +44,21 @@ the anchors with the real test list (`cargo test -- --list`, `pytest
 orphan substring. Notes under `archived/` are skipped: they are sealed and
 frozen, so they cannot be edited to follow a renamed or retired test, and their
 history may legitimately name tests that were later removed.
+
+--metrics prints an advisory note-debt report and exits: note volume by
+lifecycle and class, test files cited by more than one note, bug-fix notes
+whose verification names no test, and how often the supersede path is used. A
+tree can pass the verifier while filling up with one-incident notes; this makes
+that cost visible so it can be consolidated.
+
+--bound-changes [--base REF], also available as --stale, lists notes whose bound
+test file changed in the current diff but that were not themselves updated.
+Advisory: it never fails the gate.
+
+--suggest reviews the current diff for code changes without test changes and for
+unchanged notes bound to changed tests. It is a non-blocking report, not a rule
+that every code change needs a test or every test change needs a note. Pass
+--staged to inspect only the index, as a pre-commit hook should.
 
 --audit-commits [N] is an advisory scan of the last N commits (default 100,
 0 = all history): it warns on commits whose subject looks like a fix and that
@@ -60,6 +79,12 @@ language list. Two further checks are heuristic and therefore warnings, never
 errors: a backticked bare filename that resolves nowhere under the repo, and a
 backticked `snake_case`/`Pascal_Case` identifier that is absent from every test
 file the note cites (likely a renamed test).
+
+`--retired-prefix PATH/` is repeatable and names repo-relative prefixes of
+deliberately deleted reference code. Verification targets and `path::anchor`
+bindings under those prefixes remain readable history instead of missing-file
+errors; every other missing target still fails. Do not add live directories to
+this escape hatch.
 
 Noise controls (all generic, all optional, gate stays red on errors only):
 - `--baseline FILE` suppresses known warnings so a large tree can adopt the
@@ -85,7 +110,32 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
+
+
+def force_utf8_output():
+    """Make stdout/stderr UTF-8 on every platform.
+
+    A redirected child process on Windows encodes with the locale codepage, so
+    a single non-ASCII byte in a message (an em dash, a CJK comment) reaches a
+    UTF-8 reader as invalid bytes. Every consumer that decodes as UTF-8 then
+    fails: this skill's own tests die in the subprocess reader thread and see
+    `stdout=None`, a CI log mojibakes, a pre-commit hook piping to a file
+    breaks. Reconfiguring makes the encoding a property of the tool instead of
+    a property of the machine that happens to run it.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8")
+        except (ValueError, OSError):
+            pass
+
+
+force_utf8_output()
 
 
 def latest_civil_date():
@@ -94,7 +144,7 @@ def latest_civil_date():
     return datetime.datetime.now(easternmost).date()
 
 LIFECYCLES = ("proposed", "implemented", "rejected", "archived")
-CLASSES = ("bug-fix", "feature", "architecture", "process", "testing", "simplification")
+CLASSES = ("bug-fix", "spec-change", "feature", "architecture", "process", "testing", "simplification")
 FILENAME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})-.+\.md$")
 SKIP_NAMES = {"AGENTS.md", "CLAUDE.md", "README.md", "manifest.json"}
 MANIFEST_NAME = "manifest.json"
@@ -119,8 +169,9 @@ BANNED_IMPLEMENTED_HEADINGS = re.compile(
     r"^## (?:Proposal\b|Plan\b|Migration plan\b|Acceptance criteria\b)", re.I
 )
 
-# Backticked path-like token that contains a directory separator.
-TEST_RE = re.compile(r"`([^`\s]*[/\\][^`\s]*)`")
+# Backticked path-like token; only the ::anchor may contain spaces, not prose
+# commands such as `python tests/test_login.py`. Anchors stay on one line.
+TEST_RE = re.compile(r"`([^`\s]*[/\\][^`\s]*(?:::[^`\r\n]+)?)`")
 PROVED_RE = re.compile(r"^Proved:\s*\S", re.M)
 
 # Tokens that are machine-absolute, never repo-relative: URI schemes,
@@ -285,15 +336,19 @@ def load_baseline(path):
     return set(w for w in data["warnings"] if isinstance(w, str))
 
 
-def get_changed_paths(repo_root, base):
+def get_changed_paths(repo_root, base, include_ignored=True):
     """Absolute changed paths versus git <base> (tracked diff + untracked).
 
     Both listings are made cwd-relative to `repo_root` (`diff --relative`,
-    `ls-files` without `--exclude-standard`) so joining them onto `repo_root`
-    is sound even when `repo_root` is a subdirectory of the work tree.
-    Untracked listing intentionally includes ignored files: this set only
-    decides warning membership, so wider is strictly more conservative (a
-    git-ignored notes dir must never silence its own warnings).
+    `ls-files`) so joining them onto `repo_root` is sound even when
+    `repo_root` is a subdirectory of the work tree.
+
+    `include_ignored` defaults to True because `--changed-only` uses this set
+    only to decide warning membership, where wider is strictly more
+    conservative (a git-ignored notes dir must never silence its own
+    warnings). `--bound-changes` passes False: there the set decides whether a
+    test changed, and an ignored `node_modules/` tree would drown the signal.
+
     Returns None when git is unavailable/fails, so callers fall back to the
     full tree instead of silently skipping notes.
     """
@@ -304,13 +359,40 @@ def get_changed_paths(repo_root, base):
             capture_output=True, timeout=30)
         if diff.returncode != 0:
             return None
-        others = subprocess.run(
-            ["git", "-C", str(repo_root), "ls-files", "--others", "-z"],
-            capture_output=True, timeout=30)
+        others_args = ["git", "-C", str(repo_root), "ls-files", "--others"]
+        if not include_ignored:
+            others_args.append("--exclude-standard")
+        others_args.append("-z")
+        others = subprocess.run(others_args, capture_output=True, timeout=30)
         if others.returncode != 0:
             return None
         changed = set()
         for raw in (diff.stdout.split(b"\x00") + others.stdout.split(b"\x00")):
+            if not raw:
+                continue
+            rel = raw.decode("utf-8", "ignore")
+            if rel:
+                changed.add((Path(repo_root) / rel).resolve())
+        return changed
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def get_staged_paths(repo_root):
+    """Absolute staged paths from `git diff --cached`, relative-safe.
+
+    Pre-commit discovery must not be masked or polluted by unstaged and
+    untracked changes that are outside the commit being prepared.
+    """
+    try:
+        diff = subprocess.run(
+            ["git", "-C", str(repo_root), "diff", "--cached", "--name-only",
+             "--relative", "-z"],
+            capture_output=True, timeout=30)
+        if diff.returncode != 0:
+            return None
+        changed = set()
+        for raw in diff.stdout.split(b"\x00"):
             if not raw:
                 continue
             rel = raw.decode("utf-8", "ignore")
@@ -448,6 +530,13 @@ def note_digest(path):
     return hashlib.sha256(data).hexdigest()
 
 
+def is_retired(entry):
+    """A manifest entry recording a deliberately retired (deleted) archived note:
+    `{"retired": "YYYY-MM-DD", "reason": "...", "sha256": "<last digest>"}`.
+    Plain string entries are live seals."""
+    return isinstance(entry, dict) and "retired" in entry
+
+
 def load_manifest(notes):
     """The archived-freeze manifest, or None when the file is not a JSON object."""
     path = notes / "archived" / MANIFEST_NAME
@@ -458,6 +547,66 @@ def load_manifest(notes):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def is_retired_target(target, opts):
+    normalized = target.replace("\\", "/")
+    retired = tuple(getattr(opts, "retired_prefix", None) or ())
+    return normalized.startswith(retired)
+
+
+def check_bound_tokens(path, text, repo_root, strict, opts, disables,
+                        file_cache=None):
+    """Check every `path::anchor` binding in `text`, whatever section holds it.
+
+    Bindings rot wherever they live: a `## Verification` list, a `## Bound
+    tests` list, a sentence in `## Decision`. Until this check existed only
+    bug-fix `## Verification` was inspected, so every other class's list rotted
+    unseen -- a package move left notes naming files that no longer existed.
+    Only the explicit `path::anchor` form is a binding; a bare backticked path
+    in prose stays a reference. A test that died with its feature is demoted to
+    prose in the same change, because a binding must name a test that exists.
+    """
+    errors, warnings = [], []
+    if file_cache is None:
+        file_cache = {}
+
+    def cached_text(rel):
+        if rel not in file_cache:
+            file_cache[rel] = read_text_safe(repo_root / rel)
+        return file_cache[rel]
+
+    anchor_disabled = "anchor" in disables or "all" in disables
+    seen = set()
+    for token in TEST_RE.findall(text):
+        left, sep, right = token.strip().partition(ANCHOR_SEP)
+        if not sep or not right:
+            continue
+        left, right = left.strip(), right.strip()
+        if (left, right) in seen:
+            continue
+        seen.add((left, right))
+        if is_retired_target(left, opts):
+            continue
+        if not (repo_root / left).is_file():
+            # Name the whole binding, not just the file: one note often bound
+            # several tests of a deleted file, and identical per-file lines
+            # hide which anchor went with which.
+            msg = f"{path}: binding target not found: `{left}::{right}`"
+            if strict:
+                errors.append("ERROR: " + msg)
+            else:
+                warnings.append("WARNING: " + msg)
+            continue
+        if right not in cached_text(left):
+            msg = f"{path}: anchor `{right}` not found in `{left}`"
+            if opts.strict_anchors:
+                # Errors are never suppressible: a per-note `anchor` disable
+                # only silences the warning form.
+                errors.append("ERROR: " + msg)
+            elif not anchor_disabled:
+                warnings.append("WARNING: " + msg)
+    return errors, warnings
 
 
 def check_verification(path, ver, repo_root, strict, opts, bare_index,
@@ -473,10 +622,12 @@ def check_verification(path, ver, repo_root, strict, opts, bare_index,
         return file_cache[rel]
 
     if not PROVED_RE.search(ver):
-        errors.append(
-            f"{path}: `## Verification` must contain a `Proved:` line recording the red-run proof"
+        warnings.append(
+            f"WARNING: {path}: no `Proved:` evidence recorded; add a short red/green "
+            "note only if the test and commit message do not already explain the fix"
         )
-    if "<what you re-broke>" in ver:
+    if ("<what you re-broke>" in ver
+            or "<optional short red/green evidence" in ver):
         errors.append(f"{path}: `Proved:` line still carries the template placeholder")
 
     # `Proved:` lines cite evidence as well as tests: a backticked path on a
@@ -519,17 +670,13 @@ def check_verification(path, ver, repo_root, strict, opts, bare_index,
     if evidence_missing:
         warnings.append(
             f"WARNING: {path}: `Proved:` cites evidence not present in the "
-            f"repo: {', '.join(evidence_missing)}; commit the red-run output "
-            f"somewhere durable (e.g. a `<notes>-evidence/` sibling of the "
-            f"notes tree) or record the natural-red source inline")
+            f"repo: {', '.join(evidence_missing)}; record the command, old revision, "
+            f"failing assertion and fixed result inline, or retain a minimal "
+            f"sanitized evidence excerpt (not the complete log)")
 
-    # A target under a --retired-prefix names code that was deliberately
-    # deleted (e.g. a retired reference implementation). The note keeps it as
-    # history; its absence is expected, so it is neither an error nor a warning.
-    retired = tuple(getattr(opts, "retired_prefix", None) or ())
     missing = [t for t in targets
                if not (repo_root / t).exists() and t not in proved_tokens
-               and not t.replace("\\", "/").startswith(retired)]
+               and not is_retired_target(t, opts)]
     if missing:
         msg = f"{path}: verification target(s) not found: {', '.join(missing)}"
         if strict:
@@ -622,9 +769,6 @@ def check_file(path, lifecycle, cls, repo_root, strict, opts, bare_index,
         if sec not in h2s:
             errors.append(f"{path}: missing `## {sec}` for `{lifecycle}/`")
 
-    if "Alternatives considered" not in h2s:
-        errors.append(f"{path}: missing mandatory `## Alternatives considered`")
-
     if lifecycle in ("implemented", "archived"):
         for h2 in h2s:
             if BANNED_IMPLEMENTED_HEADINGS.match(f"## {h2}"):
@@ -638,17 +782,31 @@ def check_file(path, lifecycle, cls, repo_root, strict, opts, bare_index,
             f"what still holds and what no longer does"
         )
 
-    if cls == "bug-fix" and lifecycle in ("implemented", "archived"):
-        if "Verification" not in h2s:
-            errors.append(f"{path}: bug-fix notes require `## Verification`")
-        else:
-            body = "\n".join(prose)
-            ver = body.split("## Verification", 1)[1]
-            ver = re.split(r"^## ", ver, maxsplit=1, flags=re.M)[0]
-            e, w = check_verification(path, ver, repo_root, strict, opts, bare_index,
-                                      disables, file_cache)
-            errors.extend(e)
-            warnings.extend(w)
+    if lifecycle in ("implemented", "archived"):
+        # Bindings are checked wherever they appear, for every class. A
+        # proposal may name tests that do not exist yet, so only shipped notes
+        # are checked.
+        body = "\n".join(prose)
+        outside = body
+        if cls == "bug-fix":
+            if "Verification" not in h2s:
+                errors.append(f"{path}: bug-fix notes require `## Verification`")
+            else:
+                # check_verification owns the ## Verification section (its
+                # targets, the Proved: line, the heuristics); `outside` is the
+                # rest of the prose, so a binding in ## Consequences rots as
+                # loudly as one in the list.
+                head, _sep, tail = body.partition("## Verification")
+                ver = re.split(r"^## ", tail, maxsplit=1, flags=re.M)[0]
+                outside = head + tail[len(ver):]
+                e, w = check_verification(path, ver, repo_root, strict, opts,
+                                          bare_index, disables, file_cache)
+                errors.extend(e)
+                warnings.extend(w)
+        e, w = check_bound_tokens(path, outside, repo_root, strict, opts,
+                                  disables, file_cache)
+        errors.extend(e)
+        warnings.extend(w)
 
     if note_names is not None and "note-ref" not in disables and "all" not in disables:
         for ref in sorted(set(NOTE_REF_RE.findall(text))):
@@ -770,76 +928,313 @@ def _norm_repo_path(token):
     return tuple(p.lower() for p in parts)
 
 
-def covered_notes(notes, paths):
-    """Print the notes citing each PATH: a note cites a file when a backticked
-    repo-relative path anywhere in its body equals PATH or names a directory
-    containing it. Archived and rejected notes are labelled, since they are
-    context, not current locks."""
-    wanted = []
-    for raw in paths:
-        norm = _norm_repo_path(raw)
-        if norm is None:
-            print(f"{raw}: not a repo-relative path, skipped")
-        else:
-            wanted.append((raw, norm))
-    hits = 0
+def _note_summary(text, fallback):
+    """(title, first line of the decision) for compact listings."""
+    lines = text.splitlines()
+    title = lines[0][len("# Agent Note: "):] if lines and lines[0].startswith("# Agent Note: ") else fallback
+    decision = ""
+    for heading in ("## Decision", "## Proposal"):
+        if heading in text:
+            for ln in text.split(heading, 1)[1].splitlines():
+                ln = ln.strip()
+                if ln.startswith("## "):
+                    break
+                if ln:
+                    decision = ln
+                    break
+            break
+    if len(decision) > 110:
+        decision = decision[:107].rstrip() + "..."
+    return title, decision
+
+
+def notes_citing(notes, paths, include_archived=True):
+    """Notes whose body cites any of PATHS (a backticked repo-relative path equal
+    to a queried path or naming a directory containing it), newest first.
+
+    Returns dicts with rel, lifecycle, title, decision, and matched paths.
+    Shared by `--for-path` and the duplicate check in new-note.py.
+    """
+    wanted = [(raw, norm) for raw in paths
+              for norm in [_norm_repo_path(raw)] if norm is not None]
+    hits = []
+    if not wanted or not notes.is_dir():
+        return hits
     for top in sorted(p for p in notes.iterdir() if p.is_dir() and p.name in LIFECYCLES):
+        if top.name == "archived" and not include_archived:
+            continue
         for second in sorted(p for p in top.iterdir() if p.is_dir() and p.name in CLASSES):
             for md in sorted(second.glob("*.md")):
                 if md.name.endswith(".zh.md") or md.name in SKIP_NAMES:
                     continue
                 text = read_text_safe(md)
-                cited = set()
-                for token in TEST_RE.findall(text):
-                    norm = _norm_repo_path(token)
-                    if norm:
-                        cited.add(norm)
-                matched = []
-                for raw, norm in wanted:
-                    for c in cited:
-                        if norm == c or norm[: len(c)] == c:
-                            matched.append(raw)
-                            break
+                cited = {norm for token in TEST_RE.findall(text)
+                         for norm in [_norm_repo_path(token)] if norm}
+                matched = [raw for raw, norm in wanted
+                           if any(norm == c or norm[: len(c)] == c for c in cited)]
                 if not matched:
                     continue
-                hits += 1
-                lines = text.splitlines()
-                title = lines[0][len("# Agent Note: "):] if lines and lines[0].startswith("# Agent Note: ") else md.name
-                state = {"implemented": "locks", "archived": "history",
-                         "proposed": "proposed", "rejected": "rejected"}.get(top.name, top.name)
-                print(md.relative_to(notes).as_posix())
-                print(f"    title:  {title}")
-                print(f"    state:  {state}")
-                print(f"    covers: {', '.join(matched)}")
-                print()
-    print(f"{hits} note(s) cite {len(wanted)} queried path(s)")
+                title, decision = _note_summary(text, md.name)
+                hits.append({"rel": md.relative_to(notes).as_posix(), "name": md.name,
+                             "lifecycle": top.name, "title": title,
+                             "decision": decision, "matched": matched})
+    # Filenames start with yyyy-mm-dd, so the basename orders by date.
+    hits.sort(key=lambda h: h["name"], reverse=True)
+    return hits
+
+
+def covered_notes(notes, paths, limit=10, include_archived=False):
+    """Print the notes citing each PATH, newest first, one compact entry each.
+
+    Archived notes are history, not current locks, so they are counted but not
+    listed unless asked for. The listing is capped so a hot file with hundreds
+    of notes still yields something an agent will actually read.
+    """
+    for raw in paths:
+        if _norm_repo_path(raw) is None:
+            print(f"{raw}: not a repo-relative path, skipped")
+    hits = notes_citing(notes, paths, include_archived=True)
+    archived = [h for h in hits if h["lifecycle"] == "archived"]
+    shown = hits if include_archived else [h for h in hits if h["lifecycle"] != "archived"]
+    label = {"implemented": "locks", "archived": "history",
+             "proposed": "proposed", "rejected": "rejected"}
+    listed = shown if limit <= 0 else shown[:limit]
+    for h in listed:
+        print(f"[{label.get(h['lifecycle'], h['lifecycle'])}] {h['rel']}: {h['title']}")
+        if h["decision"]:
+            print(f"    {h['decision']}")
+    rest = len(shown) - len(listed)
+    if rest:
+        print(f"... and {rest} more; narrow with --find REGEX, or pass --limit 0")
+    if archived and not include_archived:
+        print(f"({len(archived)} archived note(s) also cite these paths; --include-archived lists them)")
+    print(f"{len(shown)} note(s) cite {len(paths)} queried path(s)")
     return 0
 
 
 def dump_anchors(notes):
-    """Print every `path::anchor` bound in a ## Verification section.
+    """Print every live `path::anchor` binding, whichever section holds it.
 
-    Archived notes are skipped: they are sealed (see the manifest) and therefore
-    cannot be edited to follow a renamed or retired test — the seal, not the live
-    test list, is what keeps them honest. Their anchors may legitimately name
-    tests that were later removed.
+    Verification uses the same whole-note binding rule, so the CI declaration
+    check must export the same implemented set. Proposed notes may cite tests
+    that do not exist yet; archived notes are sealed history. Neither is a live
+    declaration contract.
     """
     count = 0
     for top in sorted(p for p in notes.iterdir() if p.is_dir() and p.name in LIFECYCLES):
-        if top.name == "archived":
+        if top.name != "implemented":
             continue
         for second in sorted(p for p in top.iterdir() if p.is_dir() and p.name in CLASSES):
             for md in sorted(second.glob("*.md")):
                 text = "\n".join(strip_fences(read_text_safe(md)))
-                if "## Verification" not in text:
-                    continue
-                ver = text.split("## Verification", 1)[1]
-                for token in TEST_RE.findall(ver):
+                seen = set()
+                for token in TEST_RE.findall(text):
                     left, sep, right = token.strip().partition(ANCHOR_SEP)
                     if sep and right:
+                        binding = (left.strip(), right.strip())
+                        if binding in seen:
+                            continue
+                        seen.add(binding)
                         count += 1
-                        print(f"{left.strip()}::{right.strip()}")
+                        print(f"{binding[0]}::{binding[1]}")
     print(f"{count} anchor(s)", file=sys.stderr)
+    return 0
+
+
+def metrics(notes):
+    """Advisory note-debt report: volume, hot files and duplicate bindings.
+
+    The verifier can keep a tree consistent while it grows into a pile of
+    one-incident notes. This report makes that cost visible: which files many
+    notes cite, which bug-fix notes are not actually bound to a test, and how
+    often the supersede path is used. It never fails.
+    """
+    by_lifecycle = Counter()
+    by_class = Counter()
+    test_files = Counter()
+    bug_without_test = []
+    supersedes = 0
+
+    for top in sorted(p for p in notes.iterdir()
+                      if p.is_dir() and p.name in LIFECYCLES):
+        for second in sorted(p for p in top.iterdir()
+                             if p.is_dir() and p.name in CLASSES):
+            for md in sorted(second.glob("*.md")):
+                if md.name.endswith(".zh.md") or md.name in SKIP_NAMES:
+                    continue
+                text = "\n".join(strip_fences(read_text_safe(md)))
+                by_lifecycle[top.name] += 1
+                if top.name == "archived":
+                    # Archived notes are history, not live locks; --for-path
+                    # already excludes them by default, and counting them here
+                    # would hide whether a merge actually reduced the live set.
+                    continue
+                by_class[second.name] += 1
+                header = "\n".join(text.splitlines()[:6])
+                if ("Superseded-by:" in header
+                        or "Partly-superseded-by:" in header):
+                    supersedes += 1
+                seen = set()
+                for token in TEST_RE.findall(text):
+                    left = token.partition(ANCHOR_SEP)[0].strip()
+                    if left in seen:
+                        continue
+                    seen.add(left)
+                    if TESTY_RE.search(left):
+                        test_files[left] += 1
+                if (second.name == "bug-fix"
+                        and top.name in ("implemented", "proposed")):
+                    ver = (text.split("## Verification", 1)[1]
+                           if "## Verification" in text else "")
+                    bound = [t.partition(ANCHOR_SEP)[0].strip()
+                             for t in TEST_RE.findall(ver)]
+                    if not any(TESTY_RE.search(t) for t in bound):
+                        bug_without_test.append(
+                            md.relative_to(notes).as_posix())
+
+    total = sum(by_lifecycle.values())
+    print(f"notes: {total} ("
+          + ", ".join(f"{k} {v}" for k, v in sorted(by_lifecycle.items()))
+          + ")")
+    print("by class: "
+          + ", ".join(f"{k} {v}" for k, v in by_class.most_common()))
+    hot = [(f, n) for f, n in test_files.most_common() if n > 1]
+    print(f"test files cited by more than one note: {len(hot)}")
+    for f, n in hot[:10]:
+        print(f"  {n:3d}  {f}")
+    if len(hot) > 10:
+        print(f"  ... and {len(hot) - 10} more")
+    print(f"bug-fix notes without a tests/ path: {len(bug_without_test)}")
+    for rel in bug_without_test[:5]:
+        print(f"  {rel}")
+    if len(bug_without_test) > 5:
+        print(f"  ... and {len(bug_without_test) - 5} more")
+    print(f"supersede pointers: {supersedes}")
+    return 0
+
+
+def hot_bindings(notes, limit):
+    """Error when more than `limit` live notes bind the same test file.
+
+    `--metrics` has always reported which files many notes cite; nothing ever
+    acted on it, and the report is advisory by design. This turns the hottest
+    number into a gate: a file bound by four notes makes every edit to it read
+    four notes, which is exactly how a corpus becomes the pile of one-incident
+    notes nobody reads. Crossing the threshold is an error, not a warning,
+    because the fix is a decision (consolidate under the mechanism note), not
+    a cleanup. Only `implemented/` notes count: a proposal names tests that may
+    not exist yet, a rejected note never shipped, and an archived note is
+    sealed history that cannot be edited to follow a consolidation.
+
+    Only a `path::anchor` binding counts. A bare mention -- `./test -run ...`
+    in a `Proved:` line, a path named in prose -- is not a lock on that file:
+    no consolidation can remove it, so counting mentions made the gate fire on
+    the test *runner* (which nearly every note's Proved line names) and on
+    prose, where the gate's remedy does not apply. The reading cost of a
+    mention is what `--for-path` reports; this gate is about bindings.
+    """
+    if limit <= 0:
+        return []
+    bound = {}
+    for top in sorted(p for p in notes.iterdir()
+                      if p.is_dir() and p.name in LIFECYCLES):
+        # Only shipped notes are locks. A proposal names tests that may not
+        # exist yet and a rejected one never shipped; counting either would
+        # make an idea look like an obligation. Archived notes are sealed
+        # history and cannot be consolidated, so they never count either.
+        if top.name != "implemented":
+            continue
+        for second in sorted(p for p in top.iterdir()
+                             if p.is_dir() and p.name in CLASSES):
+            for md in sorted(second.glob("*.md")):
+                if md.name.endswith(".zh.md") or md.name in SKIP_NAMES:
+                    continue
+                text = "\n".join(strip_fences(read_text_safe(md)))
+                rel = md.relative_to(notes).as_posix()
+                seen = set()
+                for token in TEST_RE.findall(text):
+                    left, sep, right = token.strip().partition(ANCHOR_SEP)
+                    if not sep or not right:
+                        continue  # a mention, not a binding
+                    left = left.strip()
+                    if left in seen or not TESTY_RE.search(left):
+                        continue
+                    seen.add(left)
+                    bound.setdefault(left, set()).add(rel)
+    errors = []
+    for path in sorted(bound):
+        citing = sorted(bound[path])
+        if len(citing) > limit:
+            errors.append(
+                f"{path}: bound by {len(citing)} notes (limit {limit}): "
+                + ", ".join(citing)
+                + "; consolidate them into one note per mechanism "
+                  "(`new-note.py --archive OLD.md --successor NEW.md`), or pass "
+                  "--max-bindings N if the sharing is deliberate")
+    return errors
+
+
+def bound_changes(notes, repo, base, staged=False):
+    """Advisory: notes whose bound test changed in this diff but that were not
+    updated in it.
+
+    This file-level overlap is a review prompt, not proof of a stale note.
+    Update the note only if its decision, contract or binding changed; an
+    unrelated test addition or formatting change needs no note edit.
+    """
+    changed = (get_staged_paths(repo) if staged
+               else get_changed_paths(repo, base, include_ignored=False))
+    if changed is None:
+        print("bound-changes: git unavailable; cannot read the diff",
+              file=sys.stderr)
+        return 1
+    scope = "the staged index" if staged else base
+    repo_resolved = repo.resolve()
+    changed_rel = set()
+    for path in changed:
+        try:
+            changed_rel.add(path.relative_to(repo_resolved).as_posix())
+        except ValueError:
+            continue
+    changed_tests = {p for p in changed_rel if TESTY_RE.search(p)}
+    if not changed_tests:
+        print(f"bound-changes: no changed test file versus {scope}")
+        return 0
+    try:
+        notes_rel = notes.resolve().relative_to(repo_resolved).as_posix()
+    except (OSError, ValueError):
+        notes_rel = notes.as_posix()
+    note_prefix = notes_rel.rstrip("/") + "/"
+
+    stale = []
+    for top in sorted(p for p in notes.iterdir()
+                      if p.is_dir() and p.name in LIFECYCLES):
+        if top.name == "archived":
+            continue
+        for second in sorted(p for p in top.iterdir()
+                             if p.is_dir() and p.name in CLASSES):
+            for md in sorted(second.glob("*.md")):
+                if md.name.endswith(".zh.md") or md.name in SKIP_NAMES:
+                    continue
+                rel = note_prefix + md.relative_to(notes).as_posix()
+                if rel in changed_rel:
+                    continue
+                text = "\n".join(strip_fences(read_text_safe(md)))
+                if "## Verification" not in text:
+                    continue
+                cited = {t.partition(ANCHOR_SEP)[0].strip()
+                         for t in TEST_RE.findall(
+                             text.split("## Verification", 1)[1])}
+                overlap = sorted(cited & changed_tests)
+                if overlap:
+                    stale.append((rel, overlap))
+
+    for rel, paths in stale:
+        print(f"WARNING: {rel} binds {', '.join(paths)}, which changed versus "
+              f"{scope}; review whether its contract or binding changed; "
+              f"leave unchanged if still accurate")
+    print(f"{len(stale)} note(s) bind changed test(s); "
+          f"{len(changed_tests)} test file(s) changed versus {scope}")
     return 0
 
 
@@ -849,6 +1244,83 @@ TESTY_RE = re.compile(
     r"(^|/)(tests?|__tests__|spec)(/|$)|(_test|\.test|\.spec)\.[a-z0-9]+$|"
     r"(^|/)test_[^/]*\.[a-z0-9]+$", re.I)
 DOCPATH_RE = re.compile(r"(^|/)docs?/|\.(md|markdown|rst|txt|adoc)$", re.I)
+
+
+def suggest(notes, repo, base, staged=False):
+    """Non-blocking change review: test gaps and notes worth re-reading.
+
+    This is deliberately a report, not a gate. A code change without a test may
+    be documentation, generated code, or a refactor; a changed test may be an
+    unrelated addition. The output asks for review instead of inventing a rule.
+    """
+    changed = (get_staged_paths(repo) if staged
+               else get_changed_paths(repo, base, include_ignored=False))
+    if changed is None:
+        print("suggest: git unavailable; cannot inspect the current diff")
+        return 0
+    scope = "the staged index" if staged else base
+    repo_resolved = repo.resolve()
+    changed_rel = set()
+    for path in changed:
+        try:
+            changed_rel.add(path.relative_to(repo_resolved).as_posix())
+        except ValueError:
+            continue
+    if not changed_rel:
+        print(f"suggest: no changes versus {scope}")
+        return 0
+
+    try:
+        notes_rel = notes.resolve().relative_to(repo_resolved).as_posix()
+    except (OSError, ValueError):
+        notes_rel = notes.as_posix()
+    notes_prefix = notes_rel.rstrip("/") + "/"
+    changed_tests = {p for p in changed_rel if TESTY_RE.search(p)}
+    changed_code = {
+        p for p in changed_rel
+        if not TESTY_RE.search(p)
+        and not DOCPATH_RE.search(p)
+        and not p.startswith(notes_prefix)
+    }
+
+    if not changed_code and not changed_tests:
+        print("suggest: documentation/notes-only changes; no test or note suggestion")
+        return 0
+    if changed_code and not changed_tests:
+        print("SUGGEST: code changed without a test file; add or update a regression "
+              "test if behavior changed")
+    if changed_code and changed_tests:
+        print("INFO: code and tests changed; no note is required unless this encodes "
+              "a non-obvious decision")
+
+    stale = []
+    for top in sorted(p for p in notes.iterdir()
+                      if p.is_dir() and p.name in LIFECYCLES):
+        if top.name == "archived":
+            continue
+        for second in sorted(p for p in top.iterdir()
+                             if p.is_dir() and p.name in CLASSES):
+            for md in sorted(second.glob("*.md")):
+                if md.name.endswith(".zh.md") or md.name in SKIP_NAMES:
+                    continue
+                rel = notes_prefix + md.relative_to(notes).as_posix()
+                if rel in changed_rel:
+                    continue
+                text = "\n".join(strip_fences(read_text_safe(md)))
+                if "## Verification" not in text:
+                    continue
+                cited = {t.partition(ANCHOR_SEP)[0].strip()
+                         for t in TEST_RE.findall(
+                             text.split("## Verification", 1)[1])}
+                overlap = sorted(cited & changed_tests)
+                if overlap:
+                    stale.append((rel, overlap))
+    for rel, paths in stale:
+        print(f"REVIEW: {rel} binds changed test(s) {', '.join(paths)}; "
+              "leave it unchanged if still accurate")
+    if changed_tests and not stale:
+        print("OK: no unchanged note binds a changed test")
+    return 0
 
 
 def _audit_paths(repo, sha):
@@ -870,9 +1342,11 @@ def audit_commits(notes, repo, limit):
     """Heuristic 'should have had a note' scan over recent history.
 
     Flags commits whose subject looks like a fix AND which touched real code
-    but added neither a note nor a test-looking file. Advisory only — the
-    heuristic cannot tell a trivial fix from a non-trivial one, so output is a
-    report, never a gate failure. Returns 0 always.
+    but added neither a note nor a test-looking file. A fix that ships a
+    regression test is already locked by that test; the skill's default for a
+    routine fix is a test plus a clear commit message, so a note is not owed.
+    Advisory only — the heuristic cannot tell a trivial fix from a non-trivial
+    one, so output is a report, never a gate failure. Returns 0 always.
     """
     try:
         notes_rel = notes.resolve().relative_to(repo.resolve()).as_posix()
@@ -906,7 +1380,7 @@ def audit_commits(notes, repo, limit):
         print(f"git log failed: {r.stderr.strip()}", file=sys.stderr)
         return 1
 
-    flagged, fixish, skipped = [], 0, 0
+    flagged, fixish, skipped, noted, tested = [], 0, 0, 0, 0
     for line in r.stdout.splitlines():
         if "\x09" not in line:
             continue
@@ -918,6 +1392,7 @@ def audit_commits(notes, repo, limit):
         touched_note = any(p.startswith(notes_prefix) and p.endswith(".md")
                            for p in paths)
         if touched_note:
+            noted += 1
             continue
         code = [p for p in paths
                 if not TESTY_RE.search(p) and not DOCPATH_RE.search(p)
@@ -927,23 +1402,131 @@ def audit_commits(notes, repo, limit):
             # docs-only or test-only "fix" commits carry no behavior change.
             skipped += 1
             continue
-        short = sha[:10]
         if tests:
-            flagged.append(
-                f"{short} {subject} -- touched code + test file(s) "
-                f"({tests[0]}) but no note")
-        else:
-            flagged.append(
-                f"{short} {subject} -- touched code but no note and no "
-                f"test file ({code[0]}{'...' if len(code) > 1 else ''})")
+            # A regression test is the default lock for a routine fix; only a
+            # note-less, test-less behavior change is a candidate for a note.
+            tested += 1
+            continue
+        short = sha[:10]
+        flagged.append(
+            f"{short} {subject} -- touched code but no note and no test file "
+            f"({code[0]}{'...' if len(code) > 1 else ''})")
 
     for f in flagged:
         print(f"WARNING: {f}")
     print(f"{fixish} fix-looking commit(s) scanned "
           f"({'all history' if not limit or limit <= 0 else f'last {limit}'}), "
-          f"{fixish - len(flagged) - skipped} carried a note, "
+          f"{noted} carried a note, {tested} carried a test, "
           f"{skipped} touched no code, {len(flagged)} look unnoted")
     return 0
+
+
+def gate_wired(notes, repo):
+    """Detect whether anything runs the verifier. Returns (wired, report).
+
+    Detection is separated from printing so `new-note.py` can refuse to mark a
+    note `implemented` in a repository where nothing runs the gate: a note in
+    an ungated tree is a note nobody will ever be reminded to read.
+    """
+    report = []
+    wired = True
+
+    if notes.is_dir():
+        report.append(f"notes dir: OK ({notes})")
+    else:
+        report.append(f"notes dir: MISSING ({notes}) -- create it with a one-line "
+                      f"README.md so the gate has a tree on a fresh clone")
+        wired = False
+
+    QUERY_FLAGS = ("--for-path", "--find", "--dump-anchors",
+                   "--check-install", "--audit-commits", "--metrics",
+                   "--bound-changes", "--stale", "--suggest")
+
+    def command_runs_verifier(command):
+        line = command.strip()
+        return bool(line and not line.startswith("#")
+                    and "verify-notes" in line and "--notes-dir" in line
+                    and not any(flag in line for flag in QUERY_FLAGS))
+
+    def runs_verifier(text):
+        """True only for a verifier invocation, not an advisory query.
+
+        GitHub Actions commonly uses `run: |` / `run: >-`; those blocks must be
+        evaluated as one command so a wrapped `--suggest` cannot look like a
+        bare verifier invocation on its first line.
+        """
+        lines = text.splitlines()
+        i = 0
+        while i < len(lines):
+            raw = lines[i]
+            stripped = raw.strip()
+            if re.match(r"run:\s*[|>]", stripped):
+                indent = len(raw) - len(raw.lstrip())
+                block = []
+                i += 1
+                while i < len(lines):
+                    nxt = lines[i]
+                    if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                        break
+                    block.append(nxt.strip())
+                    i += 1
+                if command_runs_verifier(" ".join(block)):
+                    return True
+                continue
+            if stripped.endswith("\\"):
+                parts = [stripped[:-1]]
+                i += 1
+                while i < len(lines) and lines[i].rstrip().endswith("\\"):
+                    parts.append(lines[i].strip()[:-1])
+                    i += 1
+                if i < len(lines):
+                    parts.append(lines[i].strip())
+                if command_runs_verifier(" ".join(parts)):
+                    return True
+                i += 1
+                continue
+            if command_runs_verifier(stripped):
+                return True
+            i += 1
+        return False
+
+    hook_ok = False
+    # Check the default location plus `.githooks/`, the conventional tracked
+    # hooks dir for repos that wire `core.hooksPath`. Query-only invocations
+    # are reminders, not the consistency gate.
+    for hook in (repo / ".git" / "hooks" / "pre-commit",
+                 repo / ".githooks" / "pre-commit"):
+        try:
+            hook_text = hook.read_text(encoding="utf-8-sig", errors="ignore")
+        except OSError:
+            continue
+        if runs_verifier(hook_text):
+            hook_ok = True
+    report.append(f"pre-commit hook: {'OK' if hook_ok else 'MISSING'} "
+                  f"(.git/hooks or .githooks; query-only invocations do not count)")
+
+    ci_hits = []
+    workflows = repo / ".github" / "workflows"
+    if workflows.is_dir():
+        for wf in sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml")):
+            try:
+                text = wf.read_text(encoding="utf-8-sig", errors="ignore")
+            except OSError:
+                continue
+            if runs_verifier(text):
+                ci_hits.append(wf.relative_to(repo).as_posix())
+    for candidate in (".gitlab-ci.yml", "azure-pipelines.yml"):
+        p = repo / candidate
+        try:
+            if p.is_file() and runs_verifier(p.read_text(
+                    encoding="utf-8-sig", errors="ignore")):
+                ci_hits.append(candidate)
+        except OSError:
+            continue
+    report.append(f"CI config: {', '.join(ci_hits) if ci_hits else 'NOT FOUND'} "
+                  f"(a packaging-script wiring cannot be auto-detected)")
+
+    return wired and (hook_ok or ci_hits), report
 
 
 def check_install(notes, repo):
@@ -953,87 +1536,11 @@ def check_install(notes, repo):
     gate counts a pre-commit hook or a CI config that mentions verify-notes.
     Prints one line per check plus a verdict; returns 0 only when installed.
     """
-    wired = True
-
-    if notes.is_dir():
-        print(f"notes dir: OK ({notes})")
-    else:
-        print(f"notes dir: MISSING ({notes}) -- create it with a one-line "
-              f"README.md so the gate has a tree on a fresh clone")
-        wired = False
-
-    hook_ok = False
-    # Check the default location plus `.githooks/`, the conventional tracked
-    # hooks dir for repos that wire `core.hooksPath`. A hook counts as a gate
-    # only when some line invokes the verifier without a query-mode flag —
-    # a hook that merely prints `--for-path` reminders is a reminder, not a
-    # gate, and must not satisfy the install check.
-    QUERY_FLAGS = ("--for-path", "--find", "--dump-anchors",
-                   "--check-install", "--audit-commits")
-    for hook in (repo / ".git" / "hooks" / "pre-commit",
-                 repo / ".githooks" / "pre-commit"):
-        try:
-            lines = hook.read_text(
-                encoding="utf-8-sig", errors="ignore").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            if ("verify-notes" in line and "--notes-dir" in line
-                    and not any(f in line for f in QUERY_FLAGS)):
-                hook_ok = True
-    print(f"pre-commit hook: {'OK' if hook_ok else 'MISSING'} "
-          f"(.git/hooks or .githooks; query-only invocations do not count)")
-
-    ci_hits = []
-    workflows = repo / ".github" / "workflows"
-    if workflows.is_dir():
-        for wf in sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml")):
-            try:
-                if "verify-notes" in wf.read_text(encoding="utf-8-sig", errors="ignore"):
-                    ci_hits.append(wf.relative_to(repo).as_posix())
-            except OSError:
-                continue
-    for candidate in (".gitlab-ci.yml", "azure-pipelines.yml"):
-        p = repo / candidate
-        try:
-            if p.is_file() and "verify-notes" in p.read_text(
-                    encoding="utf-8-sig", errors="ignore"):
-                ci_hits.append(candidate)
-        except OSError:
-            continue
-    print(f"CI config: {', '.join(ci_hits) if ci_hits else 'NOT FOUND'} "
-          f"(a packaging-script wiring cannot be auto-detected)")
-
-    # Agent-facing docs: the gate can be perfectly wired and still useless when
-    # no standing doc tells agents the tree exists. Advisory only — a missing
-    # pointer is a discoverability gap, not a broken gate.
-    try:
-        doc_rel = notes.resolve().relative_to(repo.resolve()).as_posix()
-    except (OSError, ValueError):
-        doc_rel = notes.as_posix()
-    doc_hit = None
-    for candidate in ("AGENTS.md", "CLAUDE.md", "README.md",
-                      "docs/GOAL.md", "docs/HANDOFF.md"):
-        p = repo / candidate
-        try:
-            text = p.read_text(encoding="utf-8-sig", errors="ignore")
-        except OSError:
-            continue
-        if doc_rel in text or "verify-notes" in text or ".agents/notes" in text:
-            doc_hit = candidate
-            break
-    if doc_hit:
-        print(f"agent doc pointer: OK ({doc_hit} mentions {doc_rel})")
-    else:
-        print(f"agent doc pointer: MISSING — no AGENTS.md/CLAUDE.md/README.md "
-              f"(or docs/GOAL.md, docs/HANDOFF.md) mentions `{doc_rel}`; agents "
-              f"will never know the notes exist. Add the standing rule plus the "
-              f"`--for-path` reverse lookup (see SKILL.md 'Installing into a "
-              f"repository'); pointers only, never copied decision content")
-
-    if wired and (hook_ok or ci_hits):
-        print(f"INSTALLED: {notes} is verified by "
-              f"{'the pre-commit hook' if hook_ok else 'CI'}")
+    wired, report = gate_wired(notes, repo)
+    for line in report:
+        print(line)
+    if wired:
+        print(f"INSTALLED: {notes} is verified by a pre-commit hook or CI")
         return 0
     print("NOT INSTALLED: wire the gate with a pre-commit hook or a CI job "
           "(see SKILL.md 'Installing into a repository'), then re-run "
@@ -1074,10 +1581,8 @@ def main(argv=None):
         action="append",
         default=[],
         metavar="PATH/",
-        help=(
-            "repo-relative prefix of deliberately deleted code (repeatable); "
-            "verification targets under it are kept as history, not required to exist"
-        ),
+        help="repo-relative prefix of deliberately deleted reference code "
+             "(repeatable); targets under it are kept as history, not required to exist",
     )
     ap.add_argument(
         "--no-name-heuristic",
@@ -1099,13 +1604,52 @@ def main(argv=None):
         metavar="PATH",
         nargs="+",
         help="print the notes citing PATH (a file under the cited path, or "
-             "the cited path itself) and exit without verifying",
+             "the cited path itself), newest first, and exit without verifying",
+    )
+    ap.add_argument(
+        "--limit",
+        type=int,
+        default=10,
+        metavar="N",
+        help="with --for-path: list at most N notes (default 10, 0 = all)",
+    )
+    ap.add_argument(
+        "--include-archived",
+        action="store_true",
+        help="with --for-path: also list archived notes (history, not current locks)",
     )
     ap.add_argument(
         "--dump-anchors",
         action="store_true",
         help="print every `path::anchor` bound in ## Verification, one per "
              "line, for a repo-side check against the real test list, and exit",
+    )
+    ap.add_argument(
+        "--metrics",
+        action="store_true",
+        help="advisory note-debt report (volume, hot files, duplicate "
+             "bindings, bug-fix notes without a test) and exit",
+    )
+    ap.add_argument(
+        "--bound-changes",
+        action="store_true",
+        help="advisory: list notes whose bound test changed versus --base but "
+             "that were not updated in the same diff, then exit",
+    )
+    ap.add_argument(
+        "--stale",
+        action="store_true",
+        help="friendly alias for --bound-changes; never fails the gate",
+    )
+    ap.add_argument(
+        "--suggest",
+        action="store_true",
+        help="non-blocking review of test gaps and notes bound to changed tests",
+    )
+    ap.add_argument(
+        "--staged",
+        action="store_true",
+        help="with --suggest, --stale, or --bound-changes: inspect only staged paths",
     )
     ap.add_argument(
         "--audit-commits",
@@ -1140,8 +1684,15 @@ def main(argv=None):
     ap.add_argument(
         "--base",
         default=None,
-        help="git ref for --changed-only (default: HEAD; ignored without "
-             "--changed-only)",
+        help="git ref for --changed-only or --bound-changes (default: HEAD)",
+    )
+    ap.add_argument(
+        "--max-bindings",
+        type=int,
+        default=0,
+        metavar="N",
+        help="optional error when more than N live notes bind the same test file "
+             "(default 0: advisory only). Use --metrics for the default report",
     )
     ap.add_argument(
         "--check-install",
@@ -1156,8 +1707,14 @@ def main(argv=None):
     if args.update_baseline and args.changed_only:
         ap.error("--update-baseline cannot be combined with --changed-only: "
                  "a baseline written from a partial tree would be incomplete")
-    if args.base is not None and not args.changed_only:
-        print("ignoring --base without --changed-only", file=sys.stderr)
+    if args.staged and not (args.suggest or args.stale or args.bound_changes):
+        ap.error("--staged requires --suggest, --stale, or --bound-changes")
+    if args.staged and args.base is not None:
+        ap.error("--base cannot be combined with --staged")
+    if args.base is not None and not (
+            args.changed_only or args.bound_changes or args.stale or args.suggest):
+        print("ignoring --base without --changed-only, --bound-changes, --stale, "
+              "or --suggest", file=sys.stderr)
     base = args.base or "HEAD"
 
     notes = Path(args.notes_dir)
@@ -1181,10 +1738,20 @@ def main(argv=None):
         return find_notes(notes, args.find)
 
     if args.for_path:
-        return covered_notes(notes, args.for_path)
+        return covered_notes(notes, args.for_path, limit=args.limit,
+                             include_archived=args.include_archived)
 
     if args.dump_anchors:
         return dump_anchors(notes)
+
+    if args.metrics:
+        return metrics(notes)
+
+    if args.bound_changes or args.stale:
+        return bound_changes(notes, repo, base, staged=args.staged)
+
+    if args.suggest:
+        return suggest(notes, repo, base, staged=args.staged)
 
     if args.audit_commits is not None:
         return audit_commits(notes, repo, args.audit_commits)
@@ -1274,6 +1841,7 @@ def main(argv=None):
             )
 
     errors.extend(check_supersede_graph(collected, edges))
+    errors.extend(hot_bindings(notes, args.max_bindings))
 
     manifest = load_manifest(notes)
     if manifest is None:
@@ -1290,7 +1858,7 @@ def main(argv=None):
                 if rel not in manifest:
                     manifest[rel] = digest
                     sealed.append(("sealed", rel))
-                elif args.reseal and manifest[rel] != digest:
+                elif args.reseal and not is_retired(manifest[rel]) and manifest[rel] != digest:
                     manifest[rel] = digest
                     sealed.append(("resealed", rel))
             if sealed:
@@ -1300,10 +1868,15 @@ def main(argv=None):
                     print(f"{action} {rel}")
         live = {rel for _, rel in archived}
         for rel in sorted(set(manifest) - live):
-            errors.append(f"{notes}/{rel}: sealed archived note is missing")
+            if not is_retired(manifest[rel]):
+                errors.append(f"{notes}/{rel}: sealed archived note is missing "
+                              f"(retire it deliberately with `new-note.py --retire`)")
         for md, rel in archived:
             if rel not in manifest:
                 errors.append(f"{notes}/{rel}: archived note is not sealed (run with --seal)")
+            elif is_retired(manifest[rel]):
+                errors.append(f"{notes}/{rel}: note was retired on "
+                              f"{manifest[rel]['retired']} and has reappeared")
             elif manifest[rel] != note_digest(md):
                 errors.append(f"{notes}/{rel}: archived note was modified after sealing")
 

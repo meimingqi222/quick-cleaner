@@ -50,19 +50,13 @@ if [ -z "$PY" ]; then
     exit 0
 fi
 
-# 反查提醒（不阻断）：暂存文件若有 note 锁定，打印出来提醒先读。
-VN=tools/regression-notes/verify-notes.py
+# regression-notes：本地只做基于暂存 diff 的非阻塞发现；硬校验由 CI 对提交内容执行。
+# 直接在工作树上跑硬校验会被未暂存内容污染，可能误红或误绿。
+VN=tools/regression-notes/scripts/verify-notes.py
 staged=$(git diff --cached --name-only --diff-filter=ACMR | tr '\n' ' ')
-if [ -f "$VN" ] && [ -n "$staged" ]; then
-    out=$(run_py "$VN" --notes-dir docs/agent-notes --for-path $staged 2>/dev/null)
-    case "$out" in
-        *"note(s) cite"*) ;;
-        *) out="" ;;
-    esac
-    if [ -n "$out" ] && ! echo "$out" | grep -q "^0 note(s)"; then
-        echo "== 以下暂存文件被回归 note 锁定，提交前确认已读 ==" >&2
-        echo "$out" | grep -v "note(s) cite" | grep . >&2
-    fi
+if [ -f "$VN" ]; then
+    run_py "$VN" --notes-dir docs/agent-notes --suggest --staged 2>/dev/null || true
+    run_py "$VN" --notes-dir docs/agent-notes --stale --staged 2>/dev/null || true
 fi
 # PITFALLS 路由（不阻断）：只打印 Paths 覆盖了暂存文件的条目，提交前逐条核对。
 if [ -n "$staged" ]; then
