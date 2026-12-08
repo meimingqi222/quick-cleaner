@@ -17,36 +17,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # 非阻断的建议步骤要拿 base SHA 做 diff，浅克隆里那个对象不存在。
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-      # 非阻断：只报告「改了代码没改测试」与「绑定的测试变了、note 没动」，
-      # 不因为一次提交没带 note 就拦 CI。查询类命令永远不进入门禁。
-      - name: Suggest regression coverage (advisory)
+      - name: Suggest regression coverage
         continue-on-error: true
         run: |
-          base="${{ github.event.pull_request.base.sha || github.event.before }}"
-          case "$base" in
-            ""|0000000000000000000000000000000000000000)
-              base="$(git rev-parse --verify -q HEAD^ || git rev-parse HEAD)" ;;
-          esac
-          python -X utf8 tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --suggest --base "$base"
-      - name: Review stale notes (advisory)
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE="HEAD^"; fi
+          python -X utf8 tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --suggest --base "$BASE"
+      - name: Review stale notes
         continue-on-error: true
         run: |
-          base="${{ github.event.pull_request.base.sha || github.event.before }}"
-          case "$base" in
-            ""|0000000000000000000000000000000000000000)
-              base="$(git rev-parse --verify -q HEAD^ || git rev-parse HEAD)" ;;
-          esac
-          python -X utf8 tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --stale --base "$base"
-      - run: python -X utf8 tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --strict-anchors $RETIRED
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE="HEAD^"; fi
+          python -X utf8 tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --stale --base "$BASE"
+      - run: python -X utf8 tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --strict-anchors $RETIRED
       # A renamed test can survive as a substring in a comment; anchors must
       # name a real `func`/`def` declaration in the cited file.
       - run: |
-          python -X utf8 tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --dump-anchors > anchors.txt
+          python -X utf8 tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --dump-anchors > anchors.txt
           python -X utf8 scripts/check-anchors-vs-tests.py anchors.txt $RETIRED
       # 这个工具本身也是门禁：它的回归测试随仓库走，别让它带着已知缺陷继续放行 note。
       - run: python -X utf8 -m unittest discover -s tools/regression-notes/tests

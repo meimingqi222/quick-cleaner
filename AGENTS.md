@@ -40,32 +40,44 @@ Windows 的 Git Bash 里，PATH 上的 `python`/`python3` 若解析到 `WindowsA
 3. 路由只按路径命中。改动间接触及解析命令行、拉起卸载器、残留名字匹配、路径保护时，再用 `rg` 按关键词搜一遍 PITFALLS。
 4. 核对结果写进自己的检查，不要默认「这次无关」。
 
-新增条目的门槛比 note 高：用户已经踩过、跨模块、根因不直观、**而且**以后很容易被「看起来更合理」的改法改回去，才补进 PITFALLS。普通 bug 修复只写 note + 回归测试（见下一节）。能写成测试或 lint 的约束，优先写成测试。新条目要短：一句规则、`Note:` 指针、`Paths:`（守卫所在的源文件、目录或 glob，不列测试文件）、禁止回退的写法；症状与根因留在 note 里。
+新增条目的门槛比 note 高：用户已经踩过、跨模块、根因不直观、**而且**以后很容易被「看起来更合理」的改法改回去，才补进 PITFALLS。普通 bug 修复只写回归测试与明确 commit message；达到下一节门槛的决策才写 note。能写成测试或 lint 的约束，优先写成测试。新条目要短：一句规则、`Note:` 指针、`Paths:`（守卫所在的源文件、目录或 glob，不列测试文件）、禁止回退的写法；症状与根因留在 note 里。
 
 `scripts/check-pitfall-notes.py`（CI 已接线）校验每条的 `Note:` 指向现存的 implemented note、`Paths:` 每项都匹配仓库里的文件；note 归档或改名、守卫文件改名时，必须同批更新指针。守卫代码已不存在的条目（`Paths: none`）移到归档文件。较早的条目以 Rust 实现写成，其中的 `.rs` 路径和测试名是历史记录，约束本身同样适用于 `Paths:` 指向的 Go 代码。
 
 ## 回归记录（agent-notes）
 
-非平凡 bug 修复必须「同一次提交里附带一份 note + 一个回归测试」：note 记决策与备选，测试锁行为，`## Verification` 的 `Proved:` 行记红跑证据。写 note 前先 `python tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --find "<关键词>"` 查重。
+测试是默认。只有后续实现者可能合理地做出相反选择，并且决策满足下列任一条件时，才写 note：原因不写出来会让代码显得冗余或武断；被拒绝方案涉及非局部取舍；决策跨文件或构成公共/持久契约；定义安全、所有权、恢复、并发或兼容性边界。一个机制只保留一颗 note，更新既有 owner，不按 incident 复制兄弟 note。
 
-**改文件之前**，对要动的路径跑反查，被引用的 note 先读再改：
+普通修复使用最小足够机制：代码和测试已经清楚时只要回归测试与明确 commit message；原因能在一行内说清时，把注释写在未来容易被误改的位置。`Proved:` 不是必写仪式，只在测试和 commit message 不足以解释红绿证据时补一句；确需保留证据时提交到 `docs/agent-notes-evidence/`。
+
+写 note 前用 `--find` 查 owner：
 
 ```bash
-python tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --for-path <staged 或待改文件>
+python tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --find "<关键词>"
 ```
 
-pre-commit 会对暂存文件自动打印命中提醒（不阻断）；CI 的 `agent-notes.yml` 跑格式校验 + PITFALLS 指针校验。本地全量校验与 CI 一致：
+确需新建时显式指定项目 notes 目录：
+
+```bash
+python tools/regression-notes/scripts/new-note.py --notes-dir docs/agent-notes <slug>
+```
+
+只在修改安全、授权、恢复、持久化、兼容性、所有权、并发或跨模块契约前，对相关路径按需反查并阅读确实影响当前选择的 note；routine local edits 不做这个仪式：
+
+```bash
+python tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --for-path <路径>
+```
+
+pre-commit 用 `--suggest` / `--stale` 做基于暂存 diff 的非阻塞发现；CI 对提交内容运行硬校验。本地全量校验与 CI 一致：
 
 ```bash
 RETIRED="--retired-prefix src/ --retired-prefix examples/ --retired-prefix scripts/test_ui_"
-python -X utf8 tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --strict-anchors $RETIRED
-python -X utf8 tools/regression-notes/verify-notes.py --notes-dir docs/agent-notes --dump-anchors > anchors.txt
+python -X utf8 tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --strict-anchors $RETIRED
+python -X utf8 tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --dump-anchors > anchors.txt
 python -X utf8 scripts/check-anchors-vs-tests.py anchors.txt $RETIRED
 ```
 
 `--retired-prefix` 只用于已删除的 Rust 参照树及其 UI 检查脚本：旧 note 引用的这些测试保留为历史，不要求存在。新 note 只能绑定现存的 Go 测试，锚点必须是引用文件里真实的 `func` 声明。
-
-红跑两种都算数，但都要留证据：修复前真实失败（TDD 先红）直接算数，`Proved:` 写明断言和证据位置；修复后才写的测试走制造型——只撤一处防护、只跑 focused、存 log、恢复后立即同 focused 确认绿。证据 log 提交到 `docs/agent-notes-evidence/`（`.gitignore` 已放行），不要 cite 临时目录里会被清理的路径。
 
 ## 改代码时
 

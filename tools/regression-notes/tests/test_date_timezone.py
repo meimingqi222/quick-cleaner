@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-TOOL = Path(__file__).resolve().parent.parent / "verify-notes.py"
+TOOL = Path(__file__).resolve().parent.parent / "scripts" / "verify-notes.py"
 SPEC = importlib.util.spec_from_file_location("note_date_verifier", TOOL)
 VERIFIER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFIER)

@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-go-port 迁移后，`docs/agent-notes` 里有 94 个锚点指向 `internal/**/*_test.go::TestXxx`。
+go-port 迁移后，`docs/agent-notes` 里有 94 个锚点指向 `internal/**/*_test.go` 中的 Go 测试。
 `scripts/check-anchors-vs-tests.py` 只把 `.py` 锚点当作「文件内函数声明」校验，其余锚点
 一律拿去和 `cargo test --list` 产物比对；`verify-anchors` 作业也只下载 Windows/macOS 的
 Rust 清单。于是这 94 个真实存在的 Go 测试全部判为缺失，CI 恒红

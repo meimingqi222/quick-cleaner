@@ -46,9 +46,10 @@ func (s AppsPage) residualReview(c *ui.Context, a AppsPageActions, t appsPageCop
 				ui.Text(c, t.residualEmpty).FontSize(14).TextColor(muted).Padding(20)
 			} else {
 				// The residual list can be long after an orphan scan; build only
-				// the rows in this fixed-height viewport.
+				// the rows in this viewport. It stays shrinkable so a tall
+				// occupancy warning cannot push the action bar out of the dialog.
 				height := float32(min(280, max(50, len(s.Residuals)*44)))
-				ui.List(c.Key("apps-residual-list"), nil, len(s.Residuals)).FillWidth().Height(height).Shrink(0).Padding(8).Gap(4).Radius(12).Border(1, outlineVariant.Alpha(.5)).
+				ui.List(c.Key("apps-residual-list"), nil, len(s.Residuals)).FillWidth().Height(height).Padding(8).Gap(4).Radius(12).Border(1, outlineVariant.Alpha(.5)).
 					Rows(func(row ui.ListRow) { s.residualRow(row.Context, a, t, s.Residuals[row.Index]) })
 			}
 			// 常驻说明不是警告：它每个面板都有、内容固定，用橙色 caution 画出来

@@ -452,6 +452,48 @@ func TestAppsPageOccupancyBannerStates(t *testing.T) {
 	}
 }
 
+func TestResidualReviewKeepsActionsInsideDialog(t *testing.T) {
+	s := appsPageFixture()
+	s.Language = Chinese
+	s.ResidualsOpen = true
+	s.ResidualAppName = "Visual Studio Code"
+	s.ResidualSize = "1.10 GB"
+	s.SelectedSize = "3.6 MB"
+	s.Occupancy = core.ResidualOccupancy{
+		Processes: []string{
+			"92678 /Applications/Visual Studio Code.app/Contents/MacOS/Code",
+			"92897 /Applications/Visual Studio Code.app/Contents/Frameworks/Electron Framework",
+		},
+		LaunchdLabels: []string{"com.microsoft.VSCode.ShipIt", "application.com.microsoft.VSCode.331227765.331227771"},
+	}
+	s.ResidualNotice = core.NewText("勾选的项目在删除前会再确认一次：应用确实已卸载、文件没有被替换、当前没被占用；任一项不通过就整批不删。", "")
+	for i := 0; i < 12; i++ {
+		s.Residuals = append(s.Residuals, AppsPageResidual{
+			ID: fmt.Sprint(i), Path: fmt.Sprintf("/Users/yuqiang/Library/HTTPStorages/com.microsoft.VSCode.helper-%d", i),
+			Size: "631 KB", Confidence: core.Certain, Source: core.ResidualCacheDir, Kind: core.ResidualDirectory, Selected: true,
+		})
+	}
+	tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, AppsPageActions{}) }, 1280, 800)
+	cleanLabel := fmt.Sprintf(appsPageStrings(Chinese).clean, 12, s.SelectedSize)
+	clean, ok := tt.Access(cleanLabel)
+	if !ok {
+		t.Fatalf("missing clean action %q", cleanLabel)
+	}
+	var dialog ui.Rect
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleDialog {
+			dialog = info.Bounds
+			break
+		}
+	}
+	if dialog == (ui.Rect{}) {
+		t.Fatal("missing residual dialog accessibility node")
+	}
+	if bottom := clean.Bounds.Y + clean.Bounds.H; bottom > dialog.Y+dialog.H {
+		t.Fatalf("clean action bottom %.0f escapes dialog bottom %.0f (action %+v dialog %+v)", bottom, dialog.Y+dialog.H, clean.Bounds, dialog)
+	}
+}
+
 func TestAppsPageShellSizedBody(t *testing.T) {
 	for _, l := range []Language{Chinese, English} {
 		s := appsPageFixture()

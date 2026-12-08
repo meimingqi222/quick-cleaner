@@ -770,7 +770,7 @@ Paths: `internal/platform/command.go`, `internal/platform/process_tree_windows.g
 ## P47 日期记录不能拿 CI 所在时区的今天判断未来
 
 Note: `2026-10-07-note-date-timezone.md`
-Paths: `tools/regression-notes/tests/test_date_timezone.py`, `tools/regression-notes/verify-notes.py`
+Paths: `tools/regression-notes/tests/test_date_timezone.py`, `tools/regression-notes/scripts/verify-notes.py`
 
 - **症状**：台北当天写的 note，本地验证通过，UTC runner 报 filename date cannot be in the future。
 - **根因**：文件名和 Archived 只有日期，没有时区；runner 的 date.today() 比作者落后一天。

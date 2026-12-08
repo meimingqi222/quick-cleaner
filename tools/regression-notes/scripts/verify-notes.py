@@ -45,13 +45,6 @@ orphan substring. Notes under `archived/` are skipped: they are sealed and
 frozen, so they cannot be edited to follow a renamed or retired test, and their
 history may legitimately name tests that were later removed.
 
---retired-prefix PATH/ (repeatable) marks deliberately deleted code (the Rust
-reference tree retired on 2026-11-01): a verification target or `path::anchor`
-binding under one of these repo-relative prefixes is kept as history instead of
-being reported missing. This is a repository extension -- upstream 0.9.0 has no
-such flag, so re-apply it on every sync; see
-`docs/agent-notes/implemented/process/2026-12-08-regression-notes-vendored-sync.md`.
-
 --metrics prints an advisory note-debt report and exits: note volume by
 lifecycle and class, test files cited by more than one note, bug-fix notes
 whose verification names no test, and how often the supersede path is used. A
@@ -86,6 +79,12 @@ language list. Two further checks are heuristic and therefore warnings, never
 errors: a backticked bare filename that resolves nowhere under the repo, and a
 backticked `snake_case`/`Pascal_Case` identifier that is absent from every test
 file the note cites (likely a renamed test).
+
+`--retired-prefix PATH/` is repeatable and names repo-relative prefixes of
+deliberately deleted reference code. Verification targets and `path::anchor`
+bindings under those prefixes remain readable history instead of missing-file
+errors; every other missing target still fails. Do not add live directories to
+this escape hatch.
 
 Noise controls (all generic, all optional, gate stays red on errors only):
 - `--baseline FILE` suppresses known warnings so a large tree can adopt the
@@ -538,23 +537,6 @@ def is_retired(entry):
     return isinstance(entry, dict) and "retired" in entry
 
 
-def retired_prefixes(opts):
-    """Repo-relative prefixes of deliberately deleted code (`--retired-prefix`).
-
-    Repository extension: upstream 0.9.0 has no such concept. Roughly a hundred
-    notes still cite the deleted Rust reference tree as the evidence they were
-    written against; that citation is history, not a missing file, so it must
-    neither error nor warn.
-    """
-    return tuple(getattr(opts, "retired_prefix", None) or ())
-
-
-def is_retired_path(rel, retired):
-    """True when `rel` names code under a `--retired-prefix` (never a decision
-    about whether `rel` exists)."""
-    return bool(retired) and rel.replace("\\", "/").startswith(retired)
-
-
 def load_manifest(notes):
     """The archived-freeze manifest, or None when the file is not a JSON object."""
     path = notes / "archived" / MANIFEST_NAME
@@ -565,6 +547,12 @@ def load_manifest(notes):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def is_retired_target(target, opts):
+    normalized = target.replace("\\", "/")
+    retired = tuple(getattr(opts, "retired_prefix", None) or ())
+    return normalized.startswith(retired)
 
 
 def check_bound_tokens(path, text, repo_root, strict, opts, disables,
@@ -578,14 +566,6 @@ def check_bound_tokens(path, text, repo_root, strict, opts, disables,
     Only the explicit `path::anchor` form is a binding; a bare backticked path
     in prose stays a reference. A test that died with its feature is demoted to
     prose in the same change, because a binding must name a test that exists.
-
-    Repository divergence: this function only ever inspects text *outside* a
-    bug-fix `## Verification` section, and there a missing target file is an
-    advisory warning, not a strict error. The vendored gate never blocked on
-    prose citations, and committed notes record what was true when they were
-    written; `## Verification` (check_verification) stays the blocking
-    contract, and an anchor that is missing from a file that does exist stays
-    an error under --strict-anchors.
     """
     errors, warnings = [], []
     if file_cache is None:
@@ -606,19 +586,17 @@ def check_bound_tokens(path, text, repo_root, strict, opts, disables,
         if (left, right) in seen:
             continue
         seen.add((left, right))
+        if is_retired_target(left, opts):
+            continue
         if not (repo_root / left).is_file():
-            if is_retired_path(left, retired_prefixes(opts)):
-                # Deliberately deleted code: the binding is history, so it is
-                # neither an error nor a warning (same rule as check_verification).
-                continue
             # Name the whole binding, not just the file: one note often bound
             # several tests of a deleted file, and identical per-file lines
             # hide which anchor went with which.
-            warnings.append(
-                f"WARNING: {path}: binding target not found: `{left}::{right}` "
-                f"(advisory outside `## Verification`; demote it to prose if the "
-                f"test is gone)"
-            )
+            msg = f"{path}: binding target not found: `{left}::{right}`"
+            if strict:
+                errors.append("ERROR: " + msg)
+            else:
+                warnings.append("WARNING: " + msg)
             continue
         if right not in cached_text(left):
             msg = f"{path}: anchor `{right}` not found in `{left}`"
@@ -643,11 +621,10 @@ def check_verification(path, ver, repo_root, strict, opts, bare_index,
             file_cache[rel] = read_text_safe(repo_root / rel)
         return file_cache[rel]
 
-    # Repository tightening: AGENTS.md requires the `Proved:` red-run line on
-    # every `## Verification`; upstream 0.9.0 demoted its absence to a warning.
     if not PROVED_RE.search(ver):
-        errors.append(
-            f"{path}: `## Verification` must contain a `Proved:` line recording the red-run proof"
+        warnings.append(
+            f"WARNING: {path}: no `Proved:` evidence recorded; add a short red/green "
+            "note only if the test and commit message do not already explain the fix"
         )
     if ("<what you re-broke>" in ver
             or "<optional short red/green evidence" in ver):
@@ -697,13 +674,9 @@ def check_verification(path, ver, repo_root, strict, opts, bare_index,
             f"failing assertion and fixed result inline, or retain a minimal "
             f"sanitized evidence excerpt (not the complete log)")
 
-    # A target under a --retired-prefix names code that was deliberately
-    # deleted (e.g. the retired Rust reference tree). The note keeps it as
-    # history; its absence is expected, so it is neither an error nor a warning.
-    retired = retired_prefixes(opts)
     missing = [t for t in targets
                if not (repo_root / t).exists() and t not in proved_tokens
-               and not is_retired_path(t, retired)]
+               and not is_retired_target(t, opts)]
     if missing:
         msg = f"{path}: verification target(s) not found: {', '.join(missing)}"
         if strict:
@@ -795,11 +768,6 @@ def check_file(path, lifecycle, cls, repo_root, strict, opts, bare_index,
     for sec in REQUIRED[lifecycle]:
         if sec not in h2s:
             errors.append(f"{path}: missing `## {sec}` for `{lifecycle}/`")
-
-    # Repository tightening: every note records the alternative it rejected;
-    # upstream 0.9.0 made `## Alternatives considered` optional.
-    if "Alternatives considered" not in h2s:
-        errors.append(f"{path}: missing mandatory `## Alternatives considered`")
 
     if lifecycle in ("implemented", "archived"):
         for h2 in h2s:
@@ -1045,28 +1013,30 @@ def covered_notes(notes, paths, limit=10, include_archived=False):
 
 
 def dump_anchors(notes):
-    """Print every `path::anchor` bound in a ## Verification section.
+    """Print every live `path::anchor` binding, whichever section holds it.
 
-    Archived notes are skipped: they are sealed (see the manifest) and therefore
-    cannot be edited to follow a renamed or retired test — the seal, not the live
-    test list, is what keeps them honest. Their anchors may legitimately name
-    tests that were later removed.
+    Verification uses the same whole-note binding rule, so the CI declaration
+    check must export the same implemented set. Proposed notes may cite tests
+    that do not exist yet; archived notes are sealed history. Neither is a live
+    declaration contract.
     """
     count = 0
     for top in sorted(p for p in notes.iterdir() if p.is_dir() and p.name in LIFECYCLES):
-        if top.name == "archived":
+        if top.name != "implemented":
             continue
         for second in sorted(p for p in top.iterdir() if p.is_dir() and p.name in CLASSES):
             for md in sorted(second.glob("*.md")):
                 text = "\n".join(strip_fences(read_text_safe(md)))
-                if "## Verification" not in text:
-                    continue
-                ver = text.split("## Verification", 1)[1]
-                for token in TEST_RE.findall(ver):
+                seen = set()
+                for token in TEST_RE.findall(text):
                     left, sep, right = token.strip().partition(ANCHOR_SEP)
                     if sep and right:
+                        binding = (left.strip(), right.strip())
+                        if binding in seen:
+                            continue
+                        seen.add(binding)
                         count += 1
-                        print(f"{left.strip()}::{right.strip()}")
+                        print(f"{binding[0]}::{binding[1]}")
     print(f"{count} anchor(s)", file=sys.stderr)
     return 0
 
@@ -1559,33 +1529,6 @@ def gate_wired(notes, repo):
     return wired and (hook_ok or ci_hits), report
 
 
-def agent_doc_pointer(notes, repo):
-    """Repository extension: does an agent-facing doc point at the notes tree?
-
-    The gate can be perfectly wired and still useless when no standing doc tells
-    agents the notes exist. Advisory only: a missing pointer is a
-    discoverability gap, not a broken gate, so it never changes the verdict.
-    """
-    try:
-        doc_rel = notes.resolve().relative_to(repo.resolve()).as_posix()
-    except (OSError, ValueError):
-        doc_rel = notes.as_posix()
-    for candidate in ("AGENTS.md", "CLAUDE.md", "README.md",
-                      "docs/GOAL.md", "docs/HANDOFF.md"):
-        try:
-            text = (repo / candidate).read_text(
-                encoding="utf-8-sig", errors="ignore")
-        except OSError:
-            continue
-        if doc_rel in text or "verify-notes" in text or ".agents/notes" in text:
-            return f"agent doc pointer: OK ({candidate} mentions {doc_rel})"
-    return (f"agent doc pointer: MISSING — no AGENTS.md/CLAUDE.md/README.md "
-            f"(or docs/GOAL.md, docs/HANDOFF.md) mentions `{doc_rel}`; agents "
-            f"will never know the notes exist. Add the standing rule plus the "
-            f"`--for-path` reverse lookup (see SKILL.md 'Installing into a "
-            f"repository'); pointers only, never copied decision content")
-
-
 def check_install(notes, repo):
     """Read-only wiring self-check: the tree exists and some runner invokes it.
 
@@ -1596,7 +1539,6 @@ def check_install(notes, repo):
     wired, report = gate_wired(notes, repo)
     for line in report:
         print(line)
-    print(agent_doc_pointer(notes, repo))
     if wired:
         print(f"INSTALLED: {notes} is verified by a pre-commit hook or CI")
         return 0
@@ -1639,10 +1581,8 @@ def main(argv=None):
         action="append",
         default=[],
         metavar="PATH/",
-        help=(
-            "repo-relative prefix of deliberately deleted code (repeatable); "
-            "verification targets under it are kept as history, not required to exist"
-        ),
+        help="repo-relative prefix of deliberately deleted reference code "
+             "(repeatable); targets under it are kept as history, not required to exist",
     )
     ap.add_argument(
         "--no-name-heuristic",
