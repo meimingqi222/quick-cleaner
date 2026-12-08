@@ -113,3 +113,9 @@ Pitfalls checked: 全表已读；P19 保留原有残留去重，P25/P28/P37 保�
 当可重建缓存证据，P49/P50 扩展同样的官方卸载/数据删除保护；P20/P46 保持
 命令失败无回退及进程树超时，P36 检查 TOML 表头；P58 文案走 i18n。
 其余 PITFALLS 未直接涉及；Windows 卸载执行路径未改。
+
+2026-12-08 修订：cask 的 `variations` 不再因“非空”一律拒绝。只有会改变
+`artifacts`/`uninstall`/`zap` 范围或包含未知字段的 variation 才拒绝；
+`url`/`sha256`/`version` 等下载元数据 variation 允许继续走 brew 卸载。
+Clash Verge Rev 这类用 variations 选择架构的 cask 因此不会被迫回退到废纸篓。
+决策与红绿证据见 `2026-12-08-macos-runtime-service-residual.md`。

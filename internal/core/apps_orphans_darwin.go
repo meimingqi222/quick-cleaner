@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -26,7 +27,11 @@ func macInstalledAndDump(ctx context.Context) (installed map[string]struct{}, re
 	for id := range registered {
 		installed[id] = struct{}{}
 	}
-	return lowerBundleIDs(installed), records, ctx.Err() == nil
+	installed = lowerBundleIDs(installed)
+	for id := range platform.MacRuntimeBundleIDs(ctx) {
+		installed[id] = struct{}{}
+	}
+	return installed, records, ctx.Err() == nil
 }
 
 func ScanOrphanResiduals(ctx context.Context) (*ResidualScanResult, bool) {
@@ -45,6 +50,28 @@ func ScanOrphanResiduals(ctx context.Context) (*ResidualScanResult, bool) {
 	result, err := scanOrphanResidualsIn(ctx, home, installed, snapshot)
 	if err != nil {
 		return nil, false
+	}
+	services, err := scanMacLaunchServicesIn(ctx, macLaunchServiceRoots{
+		daemons: "/Library/LaunchDaemons", helpers: "/Library/PrivilegedHelperTools",
+	}, installed, snapshot, readPlistJSON)
+	if err != nil {
+		return nil, false
+	}
+	if len(services) > 0 {
+		result.Items = append(result.Items, services...)
+		slices.SortStableFunc(result.Items, func(a, b ResidualItem) int {
+			if a.Size() > b.Size() {
+				return -1
+			}
+			if a.Size() < b.Size() {
+				return 1
+			}
+			return 0
+		})
+		result.TotalFileSize = 0
+		for _, item := range result.Items {
+			result.TotalFileSize += item.Size()
+		}
 	}
 	removed, known := platform.SupplementBundleOwners(ctx, records, residualOwners(result.Items), installed)
 	if !known {

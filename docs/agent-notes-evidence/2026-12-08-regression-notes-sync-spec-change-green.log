@@ -1,0 +1,5 @@
+Same focused test after restoring CLASSES (upstream 0.9.0 semantics).
+
+$ python3 -X utf8 tools/regression-notes/tests/test_upstream_sync.py TestSpecChangeClass.test_spec_change_class_is_accepted
+Ran 1 test in 0.071s
+OK

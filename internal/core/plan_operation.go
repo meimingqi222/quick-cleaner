@@ -109,6 +109,7 @@ const (
 	RegistryValue   NativeKind = "registry_value"
 	ScheduledTask   NativeKind = "scheduled_task"
 	SystemExtension NativeKind = "system_extension"
+	LaunchService   NativeKind = "launch_service"
 )
 
 type Operation struct {
@@ -200,7 +201,7 @@ func (o Operation) TargetKey(path string) string {
 	case OpBrew:
 		return "brew:cleanup"
 	case OpNative:
-		names := map[NativeKind]string{RegistryKey: "RegistryKey", RegistryValue: "RegistryValue", ScheduledTask: "ScheduledTask", SystemExtension: "SystemExtension"}
+		names := map[NativeKind]string{RegistryKey: "RegistryKey", RegistryValue: "RegistryValue", ScheduledTask: "ScheduledTask", SystemExtension: "SystemExtension", LaunchService: "LaunchService"}
 		return fmt.Sprintf("native:%s:%s", names[o.Native], o.Identifier)
 	}
 	return "path:" + Norm(path)
@@ -221,7 +222,7 @@ func (o Operation) ForScannedPath(path string) Operation {
 
 func (o Operation) ValidateTarget(path string, removeDirectory bool) bool {
 	if o.Kind == OpNative {
-		return member(string(o.Native), []string{string(RegistryKey), string(RegistryValue), string(ScheduledTask), string(SystemExtension)}) && o.Identifier != ""
+		return member(string(o.Native), []string{string(RegistryKey), string(RegistryValue), string(ScheduledTask), string(SystemExtension), string(LaunchService)}) && o.Identifier != ""
 	}
 	if o.IsNativeResource() {
 		if !IsVirtualPath(path) {

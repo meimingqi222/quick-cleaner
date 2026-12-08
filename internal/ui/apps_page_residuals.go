@@ -57,12 +57,38 @@ func (s AppsPage) residualReview(c *ui.Context, a AppsPageActions, t appsPageCop
 			if notice := s.ResidualNotice.Get(s.Language); notice != "" && len(s.Residuals) > 0 {
 				ui.Text(c, notice).FontSize(11).TextColor(outline)
 			}
+			s.renderSuppressed(c, a, t)
 			s.RenderActionBar(c, a)
 		})
 	})
 	if modal.Dismissed() && a.CloseResiduals != nil {
 		a.CloseResiduals()
 	}
+}
+
+func (s AppsPage) renderSuppressed(c *ui.Context, a AppsPageActions, t appsPageCopy) {
+	if len(s.SuppressedLeftovers) == 0 {
+		return
+	}
+	ui.Column(c.Key("apps-suppressed-leftovers")).FillWidth().Gap(4).Children(func() {
+		ui.Text(c, t.suppressedTitle).FontSize(12).TextColor(outline)
+		for i, entry := range s.SuppressedLeftovers {
+			e := entry
+			ui.Row(c.Key(fmt.Sprintf("apps-suppressed-%d", i))).FillWidth().Gap(8).Padding(6, 8).Radius(6).Background(surfaceLow).Children(func() {
+				status := t.suppressedSnoozed
+				if e.Ignored {
+					status = t.suppressedIgnored
+				}
+				ui.Text(c, e.Label).Grow(1).MinWidth(0).Shrink(1).FontSize(12).SingleLine().Tooltip(e.Label)
+				ui.Text(c, status).Shrink(0).FontSize(11).TextColor(outline)
+				appsPageButton(c, fmt.Sprintf("apps-suppressed-restore-%d", i), t.restore, a.RestoreSuppressedLeftover == nil, false, func() {
+					if a.RestoreSuppressedLeftover != nil {
+						a.RestoreSuppressedLeftover(e.ID)
+					}
+				})
+			})
+		}
+	})
 }
 
 func (s AppsPage) residualRow(c *ui.Context, a AppsPageActions, t appsPageCopy, item AppsPageResidual) {

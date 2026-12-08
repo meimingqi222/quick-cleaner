@@ -12,20 +12,30 @@ import (
 
 // JSON names and defaults are the Rust release's on-disk compatibility contract.
 type Settings struct {
-	Language             Language `json:"language"`
-	DeleteToRecycleBin   bool     `json:"delete_to_recycle_bin"`
-	MacOSFDADismissed    bool     `json:"macos_fda_dismissed"`
-	Whitelist            []string `json:"whitelist"`
-	BrewCleanupAt        *int64   `json:"brew_cleanup_at"`
-	AutoCheckUpdates     bool     `json:"auto_check_updates"`
-	SkippedUpdateVersion *string  `json:"skipped_update_version"`
-	LastUpdateCheckAt    *int64   `json:"last_update_check_at"`
+	Language             Language                     `json:"language"`
+	DeleteToRecycleBin   bool                         `json:"delete_to_recycle_bin"`
+	MacOSFDADismissed    bool                         `json:"macos_fda_dismissed"`
+	Whitelist            []string                     `json:"whitelist"`
+	BrewCleanupAt        *int64                       `json:"brew_cleanup_at"`
+	AutoCheckUpdates     bool                         `json:"auto_check_updates"`
+	SkippedUpdateVersion *string                      `json:"skipped_update_version"`
+	LastUpdateCheckAt    *int64                       `json:"last_update_check_at"`
+	OrphanSuppressed     map[string]OrphanSuppression `json:"orphan_suppressed"`
+}
+
+// OrphanSuppression remembers a user's decision for one owner+path batch. A
+// snooze expires; an ignore stands until the user restores it in the Apps page.
+type OrphanSuppression struct {
+	Label        string `json:"label"`
+	SnoozedUntil int64  `json:"snoozed_until"`
+	Ignored      bool   `json:"ignored"`
 }
 
 func DefaultSettings() Settings {
 	return Settings{
 		Language:  LanguageFromLocaleTag(platform.SystemLanguageTag()),
 		Whitelist: []string{}, AutoCheckUpdates: true,
+		OrphanSuppressed: map[string]OrphanSuppression{},
 	}
 }
 
@@ -68,6 +78,8 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 			field, optional = &next.SkippedUpdateVersion, true
 		case "last_update_check_at":
 			field, optional = &next.LastUpdateCheckAt, true
+		case "orphan_suppressed":
+			field, optional = &next.OrphanSuppressed, true
 		default:
 			continue
 		}
@@ -80,6 +92,9 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 		}
 		if err := json.Unmarshal(raw, field); err != nil {
 			return err
+		}
+		if key == "orphan_suppressed" && next.OrphanSuppressed == nil {
+			next.OrphanSuppressed = map[string]OrphanSuppression{}
 		}
 		if key == "whitelist" {
 			next.Whitelist = make([]string, len(paths))

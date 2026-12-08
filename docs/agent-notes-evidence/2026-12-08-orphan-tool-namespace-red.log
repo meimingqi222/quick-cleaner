@@ -1,0 +1,7 @@
+--- FAIL: TestOrphanScanExcludesDeclaredToolNamespacesInEveryRoot (0.01s)
+    apps_orphans_namespace_test.go:49: names=["com.google.Chrome" "com.jetbrains.intellij" "com.jetbrains.jbr.java" "dev.biomejs.biome.savedState" "dev.other.tool" "net.java.openjdk.java" "net.java.openjdk.java" "net.java.openjdk.java.plist"] want=["com.google.Chrome" "com.jetbrains.intellij" "dev.other.tool"]
+--- FAIL: TestOrphanLaunchServiceSkipsToolNamespaceOwner (0.00s)
+    apps_orphans_namespace_test.go:70: tool namespace owner produced a service residual: [{Rule:0x7960c6012820 Kind:{Type:6 Path:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestOrphanLaunchServiceSkipsToolNamespaceOwner2133581956/001/LaunchDaemons/dev.biomejs.biome.service.plist Bytes:4096 Root:0 Name: TeamID: BundleID:dev.biomejs.biome ServiceLabel:dev.biomejs.biome.service ServiceHelper:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestOrphanLaunchServiceSkipsToolNamespaceOwner2133581956/001/Helpers/dev.biomejs.biome.service.bundle windowsEnvValueHash:[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]} Confidence:1 RequiresConfirmation:true Source:LaunchDaemon Identity:0x7960c5e71880 HelperIdentity:0x7960c5e718c0 OwnerBundleID:0x7960c60172e0}] err=<nil>
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.373s
+FAIL

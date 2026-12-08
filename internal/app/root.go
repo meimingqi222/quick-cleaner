@@ -104,6 +104,7 @@ type Root struct {
 	devGeneration         uint64
 	scanAppResiduals      func(context.Context, core.InstalledApp) (core.ResidualScanResult, error)
 	orphanScan            func(context.Context) (*core.ResidualScanResult, error)
+	surfaceAlert          func()
 	bundleStillInstalled  func(context.Context, string) (bool, bool)
 	appsLoaded, devLoaded bool
 	tree                  *core.SizeTree
@@ -162,6 +163,7 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Root{ctx: ctx, cancel: cancel, post: post, invalidate: invalidate, settings: settings,
 		save: func(s core.Settings) { s.Save() }, record: core.RecordHistory, diskSelected: core.NewDiskSelectionState(), declutterAuthority: map[string]core.ArbitraryTarget{}}
+	r.surfaceAlert = r.surfaceLeftoverAlert
 	r.appIcons = map[string]*ui.Bitmap{}
 	r.searchTrees = map[string]*core.SizeTree{}
 	r.searchTreeStale = map[string]bool{}

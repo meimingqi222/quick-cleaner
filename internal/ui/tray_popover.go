@@ -51,6 +51,7 @@ func (s TrayPopover) Render(c *ui.Context, a TrayPopoverActions) {
 		// goes above the quick actions, not between the two sections.
 		ui.Scroll(c.Key("tray-content-viewport")).Shrink(1).FillWidth().MinHeight(0).Padding(12, 12, 8, 12).Gap(8).Children(func() {
 			s.renderTrayLeftovers(c, a, t)
+			s.renderSuppressedLeftovers(c, a, t)
 			s.renderTrayDisks(c, a, t)
 		})
 		ui.Column(c.Key("tray-hardware")).FillWidth().Shrink(0).Padding(6, 12).Gap(4).Children(func() {
@@ -77,17 +78,68 @@ func (s TrayPopover) renderTrayLeftovers(c *ui.Context, a TrayPopoverActions, t 
 		trayPopoverHeading(c, t.leftovers)
 		for i, l := range s.Snapshot.Leftovers {
 			entry := l
-			b := ui.ButtonBase(c.Key(fmt.Sprintf("tray-leftover-%d", i))).FillWidth().Padding(8).Radius(6).Background(card).Border(1, outlineVariant.Alpha(.35)).Row().Gap(8).Cursor(ui.CursorPointer).Disabled(a.Emit == nil)
-			interactive(b, card, surfaceLow, surfaceHigh, a.Emit != nil)
-			b.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, entry.Name).MinWidth(0).Shrink(1).FontSize(12).FixedLineHeight(16).Bold().SingleLine().Tooltip(entry.Name)
-					ui.Text(c, fmt.Sprintf("%d · %s", entry.Items, entry.Size)).FontSize(11).FixedLineHeight(14).TextColor(muted).SingleLine()
+			ui.Column(c.Key(fmt.Sprintf("tray-leftover-card-%d", i))).FillWidth().Gap(2).Children(func() {
+				b := ui.ButtonBase(c.Key(fmt.Sprintf("tray-leftover-%d", i))).FillWidth().Padding(8).Radius(6).Background(card).Border(1, outlineVariant.Alpha(.35)).Row().Gap(8).Cursor(ui.CursorPointer).Disabled(a.Emit == nil)
+				interactive(b, card, surfaceLow, surfaceHigh, a.Emit != nil)
+				b.Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, entry.Name).MinWidth(0).Shrink(1).FontSize(12).FixedLineHeight(16).Bold().SingleLine().Tooltip(entry.Name)
+						detail := fmt.Sprintf("%d · %s", entry.Items, entry.Size)
+						if entry.EmptyDirs > 0 {
+							detail += fmt.Sprintf(" · %s %d", t.emptyDirs, entry.EmptyDirs)
+						}
+						ui.Text(c, detail).FontSize(11).FixedLineHeight(14).TextColor(muted).SingleLine()
+					})
+					ui.Text(c, t.review+" ›").Shrink(0).FontSize(12).FixedLineHeight(16).FontWeight(500).TextColor(primary)
 				})
-				ui.Text(c, t.review+" ›").Shrink(0).FontSize(12).FixedLineHeight(16).FontWeight(500).TextColor(primary)
+				if b.Clicked() {
+					a.emit(OverviewAction{Kind: OverviewReviewLeftovers, Path: entry.ID})
+				}
+				// Only candidate batches from a background sweep carry a stable
+				// fingerprint, so only they get postponement/ignore actions.
+				if entry.Orphan && a.Emit != nil {
+					ui.Row(c.Key(fmt.Sprintf("tray-leftover-actions-%d", i))).FillWidth().Justify(ui.End).Gap(10).Children(func() {
+						smallTrayAction(c, fmt.Sprintf("tray-snooze-%d", i), t.snooze, func() { a.emit(OverviewAction{Kind: OverviewSnoozeLeftovers, Path: entry.ID, View: 24}) })
+						smallTrayAction(c, fmt.Sprintf("tray-snooze7d-%d", i), t.snooze7d, func() { a.emit(OverviewAction{Kind: OverviewSnoozeLeftovers, Path: entry.ID, View: 24 * 7}) })
+						smallTrayAction(c, fmt.Sprintf("tray-ignore-%d", i), t.ignore, func() { a.emit(OverviewAction{Kind: OverviewIgnoreLeftovers, Path: entry.ID}) })
+					})
+				}
+			})
+		}
+	})
+}
+
+func smallTrayAction(c *ui.Context, key, label string, onClick func()) {
+	b := ui.ButtonBase(c.Key(key)).Padding(2, 4).Radius(4).Cursor(ui.CursorPointer)
+	interactive(b, ui.Transparent, surfaceLow, surfaceHigh, true)
+	b.Children(func() { ui.Text(c, label).FontSize(11).TextColor(primary) })
+	if b.Clicked() {
+		onClick()
+	}
+}
+
+// renderSuppressedLeftovers gives postponed and ignored candidate batches a
+// reversible home. The status always carries the Restore action next to it.
+func (s TrayPopover) renderSuppressedLeftovers(c *ui.Context, a TrayPopoverActions, t trayPopoverCopy) {
+	if len(s.Snapshot.Suppressed) == 0 || a.Emit == nil {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		trayPopoverHeading(c, t.suppressed)
+		for i, entry := range s.Snapshot.Suppressed {
+			b := ui.ButtonBase(c.Key(fmt.Sprintf("tray-suppressed-%d", i))).FillWidth().Padding(8).Radius(6).Background(card).Border(1, outlineVariant.Alpha(.35)).Row().Gap(8).Cursor(ui.CursorPointer)
+			interactive(b, card, surfaceLow, surfaceHigh, true)
+			b.Children(func() {
+				status := t.snoozed
+				if entry.Ignored {
+					status = t.ignored
+				}
+				ui.Text(c, entry.Label).Grow(1).MinWidth(0).Shrink(1).FontSize(12).FixedLineHeight(16).Bold().SingleLine().Tooltip(entry.Label)
+				ui.Text(c, status).Shrink(0).FontSize(11).TextColor(muted)
+				ui.Text(c, t.restore).Shrink(0).FontSize(12).FontWeight(500).TextColor(primary)
 			})
 			if b.Clicked() {
-				a.emit(OverviewAction{Kind: OverviewReviewLeftovers, Path: entry.ID})
+				a.emit(OverviewAction{Kind: OverviewRestoreLeftovers, Path: entry.ID})
 			}
 		}
 	})

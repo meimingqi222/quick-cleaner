@@ -24,6 +24,8 @@ func TestOrphanResidualScanKeepsLiveFamiliesAndRejectsFilenameNoise(t *testing.T
 		"Caches/systemgroup.com.apple.notes/data", "Preferences/com.alive.Vendor.plist",
 		"HTTPStorages/com.alive.Vendor.helper/data", "LaunchAgents/com.docker.vmnetd.plist",
 		"Caches/com.google/data", "Caches/cn.trae.app.helper.gpu/data",
+		"Caches/net.java.openjdk.java/data", "HTTPStorages/net.java.openjdk.java/data",
+		"Caches/dev.biomejs.biome/data",
 		"Containers/com.gone.private/database", "Group Containers/com.gone.private/database",
 	} {
 		sourceFixtureFile(t, filepath.Join(home, "Library", filepath.FromSlash(relative)), "fixture")

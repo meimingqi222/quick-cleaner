@@ -55,14 +55,19 @@ VN=tools/regression-notes/verify-notes.py
 staged=$(git diff --cached --name-only --diff-filter=ACMR | tr '\n' ' ')
 if [ -f "$VN" ] && [ -n "$staged" ]; then
     out=$(run_py "$VN" --notes-dir docs/agent-notes --for-path $staged 2>/dev/null)
-    case "$out" in
-        *"note(s) cite"*) ;;
-        *) out="" ;;
-    esac
-    if [ -n "$out" ] && ! echo "$out" | grep -q "^0 note(s)"; then
+    # --for-path 的输出（vendored 0.9.0 起）：每个命中一行 `[locks] 路径: 标题`，
+    # 下一行是缩进的决策首句，末行是 `N note(s) cite M queried path(s)` 汇总。
+    # 只打印命中的条目行，避免把汇总、归档提示当成提醒。
+    hits=$(echo "$out" | grep -E '^\[[a-z]+\] |^    ')
+    if [ -n "$hits" ]; then
         echo "== 以下暂存文件被回归 note 锁定，提交前确认已读 ==" >&2
-        echo "$out" | grep -v "note(s) cite" | grep . >&2
+        echo "$hits" >&2
     fi
+    # 建议/过期报告（不阻断）：与 CI 的非阻断步骤同源，只看暂存内容。
+    run_py "$VN" --notes-dir docs/agent-notes --suggest --staged 2>/dev/null \
+        | grep -E '^(SUGGEST|INFO|REVIEW):' | sed 's/^/regression-notes: /' >&2
+    run_py "$VN" --notes-dir docs/agent-notes --stale --staged 2>/dev/null \
+        | grep -E '^WARNING:' >&2
 fi
 # PITFALLS 路由（不阻断）：只打印 Paths 覆盖了暂存文件的条目，提交前逐条核对。
 if [ -n "$staged" ]; then

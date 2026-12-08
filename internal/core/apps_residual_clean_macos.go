@@ -9,6 +9,7 @@ type macResidualCleaner struct {
 	needsPrivilege func(string) bool
 	elevated       func(context.Context, []string, func(string) bool) map[string]bool
 	bootout        func(context.Context, string)
+	removeService  func(context.Context, ResidualItem) CleanResult
 	deactivate     func(context.Context, ResidualKind) CleanResult
 	dispose        func(string, Disposal, *CleanProgress) CleanResult
 	disposeRelaxed func(string, Disposal, *CleanProgress) CleanResult
@@ -86,6 +87,13 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 			report.Record(path, dispose(path, RecycleBin, progress))
 		case ResidualSystemExtension:
 			report.RecordTarget(CleanFailure{ID: item.Kind.BundleID}, native.deactivate(ctx, item.Kind))
+		case ResidualLaunchService:
+			progress.Note(item.Kind.ServiceLabel)
+			if native.removeService == nil {
+				report.RecordTarget(CleanFailure{ID: item.Kind.ServiceLabel}, CleanManualAction)
+				continue
+			}
+			report.RecordTarget(CleanFailure{ID: item.Kind.ServiceLabel}, native.removeService(ctx, item))
 		}
 	}
 	if len(elevated) > 0 && ctx.Err() == nil && !progress.Cancelled() {
@@ -113,7 +121,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 // component boundary: exact label or a strict sub-label, never a substring —
 // com.vendor.app2 must not boot com.vendor.app22's jobs.
 func residualLabelOwnedBy(label, id string) bool {
-	label = asciiLower(label)
+	label, id = asciiLower(label), asciiLower(id)
 	return label == id || strings.HasPrefix(label, id+".")
 }
 

@@ -75,10 +75,7 @@ func ParseInstalledCaskScope(receipt, definition, config map[string]any, home, b
 	}
 	flight, ok := receipt["uninstall_flight_blocks"].(bool)
 	scope.AppOnly = ok && !flight
-	if variations, exists := definition["variations"]; exists {
-		m, ok := variations.(map[string]any)
-		scope.AppOnly = scope.AppOnly && ok && len(m) == 0
-	}
+	scope.AppOnly = scope.AppOnly && caskVariationsKeepArtifacts(definition["variations"])
 	for _, artifact := range artifacts {
 		row, ok := artifact.(map[string]any)
 		if !ok {
@@ -158,6 +155,41 @@ func ParseInstalledCaskScope(receipt, definition, config map[string]any, home, b
 	}
 	scope.AppOnly = scope.AppOnly && len(scope.Apps) == 1
 	return scope, nil
+}
+
+// caskVariationsKeepArtifacts permits architecture/OS variations that only
+// change download metadata. A variation that can replace artifacts, uninstall
+// actions or zap scope invalidates the persisted app-only contract.
+func caskVariationsKeepArtifacts(value any) bool {
+	if value == nil {
+		return true
+	}
+	variations, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	safe := map[string]bool{
+		"url": true, "sha256": true, "version": true, "verified": true, "url_specs": true,
+		"depends_on": true, "conflicts_with": true, "container": true, "rename": true,
+		"caveats": true, "caveats_rosetta": true, "auto_updates": true, "livecheck": true,
+		"languages": true, "supported_platforms": true, "autobump": true, "skip_livecheck": true,
+		"no_autobump_message": true, "deprecate_args": true, "disable_args": true,
+		"deprecation_date": true, "deprecation_reason": true, "deprecation_replacement_formula": true,
+		"deprecation_replacement_cask": true, "disable_date": true, "disable_reason": true,
+		"disable_replacement_formula": true, "disable_replacement_cask": true,
+	}
+	for _, raw := range variations {
+		variation, ok := raw.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key := range variation {
+			if !safe[key] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s InstalledCaskScope) Authorizes(selected string) bool {

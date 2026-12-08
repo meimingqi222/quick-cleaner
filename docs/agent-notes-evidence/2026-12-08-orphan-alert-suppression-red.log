@@ -1,0 +1,14 @@
+# github.com/meimingqi222/quick-cleaner/internal/app [github.com/meimingqi222/quick-cleaner/internal/app.test]
+internal/app/leftover_suppression_test.go:32:18: undefined: orphanBatchFingerprint
+internal/app/leftover_suppression_test.go:35:18: undefined: orphanBatchFingerprint
+internal/app/leftover_suppression_test.go:39:5: undefined: orphanBatchFingerprint
+internal/app/leftover_suppression_test.go:52:23: undefined: splitOrphanCandidates
+internal/app/leftover_suppression_test.go:65:7: r.orphanBatchBlocked undefined (type *Root has no field or method orphanBatchBlocked)
+internal/app/leftover_suppression_test.go:68:4: r.setOrphanSnooze undefined (type *Root has no field or method setOrphanSnooze)
+internal/app/leftover_suppression_test.go:69:8: r.orphanBatchBlocked undefined (type *Root has no field or method orphanBatchBlocked)
+internal/app/leftover_suppression_test.go:72:7: r.orphanBatchBlocked undefined (type *Root has no field or method orphanBatchBlocked)
+internal/app/leftover_suppression_test.go:75:11: saved.OrphanSuppressed undefined (type core.Settings has no field or method OrphanSuppressed)
+internal/app/leftover_suppression_test.go:76:47: saved.OrphanSuppressed undefined (type core.Settings has no field or method OrphanSuppressed)
+internal/app/leftover_suppression_test.go:76:47: too many errors
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app [build failed]
+FAIL

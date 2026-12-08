@@ -80,6 +80,9 @@ type AppsPage struct {
 	// The controller supplies bilingual payloads; an empty notice is not a success.
 	// Occupancy is explanatory scan evidence, not a deletion gate.
 	ResidualTitle, ResidualDescription, Notice core.Text
+	// SuppressedLeftovers is the reversible snooze/ignore list. It is shown
+	// with a Restore action, never as an actionable candidate.
+	SuppressedLeftovers []SuppressedLeftover
 	// ResidualNotice explains what the review guarantees. It belongs to the panel:
 	// rendering it on the page body left it behind as a stray banner after closing.
 	ResidualNotice core.Text
@@ -98,6 +101,7 @@ type AppsPageActions struct {
 	SetResidualSelected                                                 func(id string, selected bool)
 	SelectRecommended, SelectAllResiduals, ClearResidualSelection       func()
 	CloseResiduals, CleanSelectedResiduals, OpenSystemExtensionSettings func()
+	RestoreSuppressedLeftover                                           func(id string)
 }
 
 // uninstallProgress mirrors the Rust uninstall page: the apps view is replaced by

@@ -1,0 +1,6 @@
+2026/12/08 10:17:07 孤儿残留巡检：1 项候选、0 项空目录
+--- FAIL: TestOrphanSweepNeverSurfacesFloatingAlert (0.00s)
+    leftover_suppression_test.go:108: orphan sweep opened the floating alert 1 times
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/app	0.945s
+FAIL

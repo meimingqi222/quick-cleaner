@@ -15,7 +15,13 @@ func NeedsResidualElevation(path string) bool {
 	if os.Geteuid() == 0 || path == "" || path == "/" {
 		return false
 	}
-	return unix.Access(filepath.Dir(path), unix.W_OK) != nil
+	if unix.Access(filepath.Dir(path), unix.W_OK) != nil {
+		return true
+	}
+	// A root-owned directory can sit under a user-writable parent. Removing its
+	// children still needs privilege even though the parent itself is writable.
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir() && unix.Access(path, unix.W_OK) != nil
 }
 
 // RemovePrivilegedResiduals removes only paths approved by core's safety/identity

@@ -12,6 +12,7 @@ type appsPageCopy struct {
 	phases, stages                                                                                  [3]string
 	keepOpen, manual, dataWarning                                                                   string
 	orphanTitle, orphanSub, residualEmpty, extensionTitle, extensionAdvice, extensionOpen           string
+	suppressedTitle, suppressedSnoozed, suppressedIgnored, restore                                  string
 	occupiedTitle, occupiedAdvice, registeredTitle, registeredAdvice, launchdGroup                  string
 	occupancyMore, listSep                                                                          string
 }
@@ -29,6 +30,7 @@ func appsPageStrings(l Language) appsPageCopy {
 			manual:      "Remove \"%s\" using the vendor's uninstaller, in-app action or required Finder procedure, not just main-app deletion. Back up data, finish service/extension removal and any required restart, then refresh the list. For input methods, remove system input sources first, use the official uninstall action, and remove companion settings apps as instructed to prevent reinstallation.",
 			dataWarning: "The official uninstall action deletes user data. Back up anything you need to retain, such as dictionaries, learning records and settings, including data in custom directories; leftover selection cannot prevent this deletion.",
 			orphanTitle: "Found %d leftover candidates", orphanSub: "Checked installed apps and system registrations. Certain items have app identity evidence; Possible items match names only. Select items manually. Potential space: %s", residualEmpty: "No residual files or registry traces found",
+			suppressedTitle: "Hidden candidate batches", suppressedSnoozed: "Snoozed", suppressedIgnored: "Ignored", restore: "Restore",
 			extensionTitle: "Contains a system extension — turn it off in System Settings", extensionAdvice: "Third-party apps can't deactivate another team's extension — turn it off in System Settings → General → Login Items & Extensions → Driver Extensions ⓘ, reboot, then rescan", extensionOpen: "Open Login Items & Extensions",
 			occupiedTitle: "Background processes are still running — database residue will fail to delete", occupiedAdvice: "Quit the app completely (menu bar and background agents included), then clean again",
 			registeredTitle: "Launch-at-login items are still registered (not currently running) — residue may return at next login", registeredAdvice: "Quitting the app won't remove a login item — remove it in System Settings → General → Login Items, then clean again",
@@ -46,6 +48,7 @@ func appsPageStrings(l Language) appsPageCopy {
 		manual:      "「%s」需要按官方文档使用卸载工具、软件内入口或指定的 Finder 流程；不能仅删除主应用。请先备份数据，完成服务/扩展移除及必要重启后刷新列表。输入法请先移除系统输入源，再使用官方卸载入口，并按官方说明移除配套设置应用，避免再次安装。",
 		dataWarning: "注意：此软件的官方卸载逻辑会直接删除用户数据。请先备份需要保留的数据（如词库、学习记录和设置，包括自定义目录中的数据）；后续残留勾选不能阻止这一步。",
 		orphanTitle: "发现 %d 项待核对残留", orphanSub: "已核对应用清单与系统登记。“确定”有应用身份佐证；“可能”仅匹配目录名称。均需手动勾选，预计释放 %s", residualEmpty: "该软件未发现关联的文件或注册表残留",
+		suppressedTitle: "已隐藏的候选批次", suppressedSnoozed: "已延后", suppressedIgnored: "已忽略", restore: "恢复显示",
 		extensionTitle: "含系统扩展，需在系统设置中手动关闭", extensionAdvice: "第三方程序无权注销他人的系统扩展：到「系统设置 → 通用 → 登录项与扩展 → 驱动程序扩展 ⓘ」里关掉，重启后再回来重新扫描", extensionOpen: "打开登录项与扩展",
 		occupiedTitle: "该应用的后台仍在运行，数据库类残留会删除失败", occupiedAdvice: "请先彻底退出该应用（含菜单栏常驻与后台代理），再重新清理",
 		registeredTitle: "该应用仍登记着开机自启项（当前未在运行），残留清理后可能随登录回归", registeredAdvice: "退出应用不会移除开机自启项：到「系统设置 → 通用 → 登录项」里把它移除，再重新清理",

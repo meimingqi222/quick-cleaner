@@ -169,6 +169,7 @@ func TestResidualLabelOwnedByComponentBoundary(t *testing.T) {
 		"com.macpaw.cleanmymac5":               "com.macpaw.cleanmymac5",
 		"com.macpaw.cleanmymac5.healthmonitor": "com.macpaw.cleanmymac5",
 		"Com.Macpaw.CleanMyMac5.Menu":          "com.macpaw.cleanmymac5",
+		"com.macpaw.cleanmymac5.menu":          "Com.Macpaw.CleanMyMac5",
 	} {
 		if !residualLabelOwnedBy(label, id) {
 			t.Fatalf("%q should belong to %q", label, id)

@@ -19,7 +19,7 @@ func TestLeftoverAlertStrings(t *testing.T) {
 	if zh.certain == "清除" {
 		t.Fatalf("certain category should not be named with bare action verb '清除'")
 	}
-	if zh.unverified != "待核对归属" || zh.appData != "应用数据与容器" || zh.pickBadge != "手动勾选" {
+	if zh.unverified != "待核对归属" || zh.appData != "应用数据、容器与服务" || zh.pickBadge != "手动勾选" {
 		t.Fatalf("unexpected zh group labels: %q, %q, %q", zh.unverified, zh.appData, zh.pickBadge)
 	}
 	if zh.authTip != "清理标记“需系统授权”的项目时会触发一次 Touch ID / 密码确认" {
@@ -33,7 +33,7 @@ func TestLeftoverAlertStrings(t *testing.T) {
 	if en.selectAll != "Select all" || en.selectSafe != "Safe only" {
 		t.Fatalf("unexpected en selection labels: %q, %q", en.selectAll, en.selectSafe)
 	}
-	if en.unverified != "Ownership Unverified" || en.appData != "App Data & Containers" || en.pickBadge != "Select manually" {
+	if en.unverified != "Ownership Unverified" || en.appData != "App Data, Containers & Services" || en.pickBadge != "Select manually" {
 		t.Fatalf("unexpected en group labels: %q, %q, %q", en.unverified, en.appData, en.pickBadge)
 	}
 }

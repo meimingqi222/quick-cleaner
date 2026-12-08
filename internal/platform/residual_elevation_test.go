@@ -105,6 +105,21 @@ func TestResidualElevationRootUsesSameAuthorizationAndBootoutOrder(t *testing.T)
 	}
 }
 
+func TestNeedsResidualElevationIncludesReadOnlyDirectoryUnderWritableParent(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write every fixture")
+	}
+	parent := t.TempDir()
+	target := filepath.Join(parent, "root-owned")
+	if err := os.Mkdir(target, 0555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(target, 0700)
+	if !NeedsResidualElevation(target) {
+		t.Fatal("read-only directory under a writable parent did not request elevation")
+	}
+}
+
 func TestResidualElevationCompletionRequiresLstatNotFound(t *testing.T) {
 	dir := t.TempDir()
 	existing := filepath.Join(dir, "existing")

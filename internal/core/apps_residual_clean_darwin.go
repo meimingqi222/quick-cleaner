@@ -33,6 +33,15 @@ func CleanAppResiduals(ctx context.Context, items []ResidualItem, progress *Clea
 		bootout: func(ctx context.Context, path string) {
 			platform.RunCommandTreeContext(ctx, exec.Command("/bin/launchctl", "bootout", fmt.Sprintf("gui/%d", os.Getuid()), path), 3*time.Second)
 		},
+		removeService: func(ctx context.Context, item ResidualItem) CleanResult {
+			if !launchServiceCurrent(item, "/Library/PrivilegedHelperTools", readPlistJSON) {
+				return CleanFailed
+			}
+			if !platform.RemovePrivilegedLaunchService(ctx, item.Kind.ServiceLabel, item.Kind.BundleID, item.Kind.Path, item.Kind.ServiceHelper) {
+				return CleanFailed
+			}
+			return CleanOK
+		},
 		deactivate: deactivateMacSystemExtension,
 		dispose:    Dispose,
 	}, booted)

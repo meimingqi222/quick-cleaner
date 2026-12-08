@@ -66,6 +66,51 @@ func TestTrayPopoverPublicActions(t *testing.T) {
 	}
 }
 
+// Candidate batches offer real postponement/ignore actions with distinct
+// durations; a suppressed batch always offers Restore. These carry state,
+// unlike the old floating-card "Skip" that only closed the window.
+func TestTrayPopoverSuppressionActions(t *testing.T) {
+	for _, l := range []appui.Language{appui.Chinese, appui.English} {
+		s := trayPopoverFixture(l, 0)
+		s.Snapshot.Leftovers = []appui.TrayLeftover{{
+			ID: "orphans", Name: "Leftover candidates", Items: 2, Size: "1.1 MB", Orphan: true,
+		}}
+		s.Snapshot.Suppressed = []appui.SuppressedLeftover{{
+			ID: "fp", Label: "Leftover candidates", Ignored: true,
+		}}
+		var events []appui.OverviewAction
+		tt := trayPopoverTester(&s, appui.TrayPopoverActions{Emit: func(a appui.OverviewAction) { events = append(events, a) }})
+		snooze, snooze7d, ignore, restore := "稍后 24 小时", "稍后 7 天", "不再提示", "恢复显示"
+		ignored := "已忽略"
+		if l == appui.English {
+			snooze, snooze7d, ignore, restore = "Snooze 24h", "Snooze 7d", "Ignore", "Restore"
+			ignored = "Ignored"
+		}
+		for _, label := range []string{snooze, snooze7d, ignore, restore, ignored} {
+			if !tt.HasText(label) {
+				t.Fatalf("%v: missing %q: %v", l, label, tt.Texts())
+			}
+		}
+		for _, label := range []string{snooze, snooze7d, ignore} {
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tt.Click(restore); err != nil {
+			t.Fatal(err)
+		}
+		want := []appui.OverviewAction{
+			{Kind: appui.OverviewSnoozeLeftovers, Path: "orphans", View: 24},
+			{Kind: appui.OverviewSnoozeLeftovers, Path: "orphans", View: 168},
+			{Kind: appui.OverviewIgnoreLeftovers, Path: "orphans"},
+			{Kind: appui.OverviewRestoreLeftovers, Path: "fp"},
+		}
+		if !reflect.DeepEqual(events, want) {
+			t.Fatalf("%v: events=%+v want=%+v", l, events, want)
+		}
+	}
+}
+
 func TestTrayPopoverBilingualSnapshotsAndFeedback(t *testing.T) {
 	for _, tc := range []struct {
 		l                                                           appui.Language

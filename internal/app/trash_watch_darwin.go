@@ -188,21 +188,32 @@ func (r *Root) orphanSweep() {
 	if err != nil || r.ctx.Err() != nil {
 		return
 	}
+	var actionable []core.ResidualItem
+	var empty int
+	var fp string
 	if result != nil {
-		log.Printf("孤儿残留巡检：%d 项候选", len(result.Items))
+		actionable, empty = splitOrphanCandidates(result.Items)
+		fp = orphanBatchFingerprint(actionable)
+		log.Printf("孤儿残留巡检：%d 项候选、%d 项空目录", len(actionable), empty)
 	}
+	blocked := fp != "" && r.orphanBatchBlocked(fp, time.Now())
 	r.publish(func() {
 		if r.closed {
 			return
 		}
-		const orphanID = "orphans"
+		// A background sweep is a candidate list, never an observed uninstall.
+		// It refreshes the tray and Apps review but never opens the floating
+		// panel; only a confirmed trash/app-dir detection may interrupt.
+		var previousSelected map[int]bool
+		var previousFingerprint string
 		for i, l := range r.trashLeftovers {
-			if l.id == orphanID {
+			if l.id == orphanRowID {
+				previousSelected, previousFingerprint = l.selected, l.fingerprint
 				r.trashLeftovers = append(r.trashLeftovers[:i], r.trashLeftovers[i+1:]...)
 				break
 			}
 		}
-		if result != nil && len(result.Items) > 0 {
+		if len(actionable) > 0 && !blocked {
 			// Owners that already have their own row keep it; the sweep must
 			// not list the same leftovers twice. Reported IDs that produced no
 			// leftovers are still fair game for the orphan row.
@@ -210,10 +221,8 @@ func (r *Root) orphanSweep() {
 			for _, l := range r.trashLeftovers {
 				reported[l.id] = true
 			}
-			filtered := *result
-			filtered.Items = nil
-			filtered.TotalFileSize = 0
-			for _, item := range result.Items {
+			filtered := core.ResidualScanResult{Scope: core.ResidualScopeOrphanLeftovers}
+			for _, item := range actionable {
 				if owner, ok := item.Owner(); ok && reported[strings.ToLower(owner)] {
 					continue
 				}
@@ -221,13 +230,20 @@ func (r *Root) orphanSweep() {
 				filtered.TotalFileSize += item.Size()
 			}
 			if len(filtered.Items) > 0 {
+				// Reuse the previous row's picks for the same owner+path batch:
+				// a rescan of unchanged candidates must not clear the user's work.
+				selected := map[int]bool{}
+				if fp == previousFingerprint {
+					selected = previousSelected
+				}
 				r.trashLeftovers = append(r.trashLeftovers, trayLeftover{
-					id:       orphanID,
-					app:      core.InstalledApp{Name: r.tr("待核对残留", "Leftover candidates")},
-					result:   filtered,
-					selected: map[int]bool{},
+					id:          orphanRowID,
+					fingerprint: fp,
+					emptyDirs:   empty,
+					app:         core.InstalledApp{Name: r.tr("待核对残留", "Leftover candidates")},
+					result:      filtered,
+					selected:    selected,
 				})
-				r.surfaceLeftoverAlert()
 			}
 		}
 		r.refreshTrayLeftovers()
@@ -264,7 +280,7 @@ func (r *Root) reportUninstalled(app platform.TrashedApp, inTrash bool) {
 		r.dropLeftoverRow(app.ID)
 		r.trashLeftovers = append(r.trashLeftovers, trayLeftover{id: app.ID, pending: true, inTrash: inTrash, icon: icon, app: inst})
 		r.refreshTrayLeftovers()
-		r.surfaceLeftoverAlert()
+		r.surfaceAlert()
 	})
 	// Spotlight and LaunchServices lag a real drag: only a confirmed live
 	// install elsewhere means the app is really still there. It is cheap

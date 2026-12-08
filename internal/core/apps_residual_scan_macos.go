@@ -124,6 +124,19 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 	}
 	s.family(roots.receipts, prefixes, ResidualPackageReceipt)
 	s.dotConfigs()
+	if services, _ := scanMacLaunchServicesForOwners(ctx, macLaunchServiceRoots{
+		daemons: filepath.Join(roots.systemLibrary, "LaunchDaemons"), helpers: filepath.Join(roots.systemLibrary, "PrivilegedHelperTools"),
+	}, ids, snapshot, readPlistJSON); len(services) > 0 {
+		s.items = slices.DeleteFunc(s.items, func(item ResidualItem) bool {
+			for _, service := range services {
+				if item.Kind.Path == service.Kind.Path || atOrUnder(Norm(item.Kind.Path), Norm(service.Kind.ServiceHelper)) {
+					return true
+				}
+			}
+			return false
+		})
+		s.items = append(s.items, services...)
+	}
 	for _, extension := range evidence.extensions {
 		exact := slices.ContainsFunc(ids, func(id string) bool { return asciiLower(id) == asciiLower(extension.BundleID) })
 		family := slices.ContainsFunc(prefixes, func(prefix string) bool { return macVendorFamily(extension.BundleID, prefix) })
@@ -562,6 +575,21 @@ func verifyMacResidualsWith(ctx context.Context, items []ResidualItem, extension
 				return asciiLower(extension.BundleID) == asciiLower(item.Kind.BundleID)
 			}) {
 				continue
+			}
+		case ResidualLaunchService:
+			_, plistErr := os.Lstat(item.Kind.Path)
+			_, helperErr := os.Lstat(item.Kind.ServiceHelper)
+			if os.IsNotExist(plistErr) && os.IsNotExist(helperErr) {
+				continue
+			}
+			item.Kind.Bytes = allocatedResidualSize(ctx, item.Kind.ServiceHelper)
+			item.Identity = nil
+			if identity, ok := CaptureIdentity(item.Kind.Path); ok {
+				item.Identity = &identity
+			}
+			item.HelperIdentity = nil
+			if identity, ok := CaptureIdentity(item.Kind.ServiceHelper); ok {
+				item.HelperIdentity = &identity
 			}
 		}
 		remaining = append(remaining, item)

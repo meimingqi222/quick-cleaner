@@ -163,6 +163,33 @@ func TestMacResidualScanEmbeddedHelperDirsStayCertain(t *testing.T) {
 	}
 }
 
+func TestMacAppResidualScanFindsOwnedLaunchServiceAsOneItem(t *testing.T) {
+	roots, snapshot := macResidualFixture(t)
+	owner := "io.github.clash-verge-rev.clash-verge-rev"
+	label := owner + ".service"
+	helper := filepath.Join(roots.systemLibrary, "PrivilegedHelperTools", label+".bundle")
+	executable := filepath.Join(helper, "Contents", "MacOS", "clash-verge-service")
+	sourceFixtureFile(t, executable, "service")
+	plist := filepath.Join(roots.systemLibrary, "LaunchDaemons", label+".plist")
+	sourceFixtureFile(t, plist, `{"Label":"`+label+`","ProgramArguments":["`+executable+`"],"AssociatedBundleIdentifiers":["`+owner+`"]}`)
+	app := InstalledApp{Name: "Clash Verge Rev", RegistrySubpath: owner}
+	result, err := scanMacAppResidualsIn(context.Background(), app, roots, macResidualEvidence{}, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 1 {
+		t.Fatalf("service scan produced loose items: %+v", result.Items)
+	}
+	item := result.Items[0]
+	if item.Kind.Type != ResidualLaunchService || item.Kind.ServiceLabel != label || item.Kind.ServiceHelper != helper ||
+		item.Confidence != Certain || !item.RequiresConfirmation || item.Source != ResidualLaunchDaemon {
+		t.Fatalf("service item=%+v", item)
+	}
+	if _, ok := item.Owner(); !ok || len(result.DefaultSelection()) != 0 {
+		t.Fatal("service ownership/default changed")
+	}
+}
+
 func TestMacResidualReviewedVersionsAndManifestOwnership(t *testing.T) {
 	roots, snapshot := macResidualFixture(t)
 	appPath := filepath.Join(roots.applications, "LyX.app")

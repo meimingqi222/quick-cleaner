@@ -53,10 +53,10 @@ func leftoverAlertStrings(l Language) leftoverAlertCopy {
 			candidates: "Needs review", removed: "Removed", candidateSummary: "%d leftover candidates · %s",
 			selected: "%d selected · %s", selectAll: "Select all", selectSafe: "Safe only",
 			clean: "Clean Selected (%s)", cleanAll: "Clean All %s", cleaning: "Cleaning…",
-			certain: "Configuration & Caches", unverified: "Ownership Unverified", appData: "App Data & Containers", manual: "System Extension",
+			certain: "Configuration & Caches", unverified: "Ownership Unverified", appData: "App Data, Containers & Services", manual: "System Extension",
 			safeBadge: "Safe to clean", pickBadge: "Select manually", authBadge: "Auth required",
 			authTip: "Items marked Auth required will prompt for Touch ID or your admin password",
-			skip:    "Skip", empty: "Nothing left to clean",
+			skip:    "Close this time", empty: "Nothing left to clean",
 		}
 	}
 	return leftoverAlertCopy{
@@ -66,10 +66,10 @@ func leftoverAlertStrings(l Language) leftoverAlertCopy {
 		candidates: "待核对", removed: "已移除", candidateSummary: "发现 %d 项待核对残留 · 共计 %s",
 		selected: "已选 %d 项 · %s", selectAll: "全选", selectSafe: "仅选常规",
 		clean: "清理已选项 (%s)", cleanAll: "一键彻底清理 %s", cleaning: "清理中…",
-		certain: "常规配置与缓存", unverified: "待核对归属", appData: "应用数据与容器", manual: "系统扩展组件",
+		certain: "常规配置与缓存", unverified: "待核对归属", appData: "应用数据、容器与服务", manual: "系统扩展组件",
 		safeBadge: "推荐清理", pickBadge: "手动勾选", authBadge: "需系统授权",
 		authTip: "清理标记“需系统授权”的项目时会触发一次 Touch ID / 密码确认",
-		skip:    "稍后 / 跳过", empty: "没有可清理的项目",
+		skip:    "仅关闭本次", empty: "没有可清理的项目",
 	}
 }
 

@@ -1,0 +1,5 @@
+--- FAIL: TestOrphanResidualScanKeepsLiveFamiliesAndRejectsFilenameNoise (0.02s)
+    apps_orphans_test.go:52: names=["cenmrev.V2RayX" "com.foo.Bar.5E9D1F0A-1B2C-3D4E-5F60-123456789ABC.plist" "com.gone.Widget" "com.gone.application.plist" "com.gone.product.enterprise" "dev.biomejs.biome" "net.java.openjdk.java" "net.java.openjdk.java" "org.cindori.Sensei.savedState"] want=["cenmrev.V2RayX" "com.foo.Bar.5E9D1F0A-1B2C-3D4E-5F60-123456789ABC.plist" "com.gone.Widget" "com.gone.application.plist" "com.gone.product.enterprise" "org.cindori.Sensei.savedState"]
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.809s
+FAIL

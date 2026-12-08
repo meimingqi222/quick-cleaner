@@ -11,3 +11,8 @@ func NeedsResidualElevation(string) bool { return false }
 func RemovePrivilegedResiduals(context.Context, []string, func(string) bool) map[string]bool {
 	return map[string]bool{}
 }
+
+// RemovePrivilegedLaunchService is macOS-specific and fails closed elsewhere.
+func RemovePrivilegedLaunchService(context.Context, string, string, string, string) bool {
+	return false
+}

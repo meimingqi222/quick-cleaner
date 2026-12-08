@@ -22,6 +22,9 @@ const (
 	// OverviewReviewLeftovers opens the main window's residual review for a
 	// trashed app. It carries the leftover's ID in Path.
 	OverviewReviewLeftovers
+	OverviewSnoozeLeftovers
+	OverviewIgnoreLeftovers
+	OverviewRestoreLeftovers
 )
 
 type OverviewAction struct {
@@ -65,19 +68,32 @@ type TrayLeftover struct {
 	ID, Name string
 	Items    int
 	Size     string
-	Scanning bool
-	Cleaning bool
-	Orphan   bool // Candidates from an orphan sweep, not an observed uninstall.
-	InTrash  bool // Observed by the Trash watcher, not inferred from absence.
-	Icon     *ui.Bitmap
-	Entries  []TrayLeftoverItem
+	// EmptyDirs counts zero-byte candidates folded out of the actionable list.
+	EmptyDirs int
+	Scanning  bool
+	Cleaning  bool
+	Orphan    bool // Candidates from an orphan sweep, not an observed uninstall.
+	InTrash   bool // Observed by the Trash watcher, not inferred from absence.
+	Icon      *ui.Bitmap
+	Entries   []TrayLeftoverItem
+	// Snoozed/Ignored rows appear only in the suppression management section,
+	// never as actionable leftover cards.
+	Snoozed, Ignored bool
+}
+
+// SuppressedLeftover is one owner+path batch the user postponed or hid.
+type SuppressedLeftover struct {
+	ID, Label string
+	Snoozed   bool
+	Ignored   bool
 }
 
 type TrayOverviewSnapshot struct {
 	core.TraySnapshot
-	Volumes   []TrayVolumeInfo
-	Accounts  []core.LocalAccount
-	Leftovers []TrayLeftover
+	Volumes    []TrayVolumeInfo
+	Accounts   []core.LocalAccount
+	Leftovers  []TrayLeftover
+	Suppressed []SuppressedLeftover
 }
 
 type trayOverviewSampler interface {
@@ -236,6 +252,15 @@ func (c *TrayOverviewController) SetLeftovers(leftovers []TrayLeftover) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.state.Leftovers = append([]TrayLeftover(nil), leftovers...)
+	c.notifyLocked()
+}
+
+// SetSuppressed replaces the managed snooze/ignore list independently of the
+// actionable leftovers so restoring a batch does not need a rescan.
+func (c *TrayOverviewController) SetSuppressed(entries []SuppressedLeftover) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.state.Suppressed = append([]SuppressedLeftover(nil), entries...)
 	c.notifyLocked()
 }
 

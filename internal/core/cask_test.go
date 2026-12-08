@@ -54,7 +54,24 @@ func TestInstalledCaskScopeRefusesUnknownAndIncidentalRemoval(t *testing.T) {
 			}
 		})
 	}
-	for _, definition := range []string{`{"variations":{"arm64_sonoma":{}}}`, `{"variations":null}`, `{"artifacts":[{"app":["Main.app",{"target":"Main.app","unknown":true}]}]}`} {
+	for _, definition := range []string{
+		`{"variations":{"arm64_sonoma":{}}}`, `{"variations":null}`,
+		`{"variations":{"arm64_sonoma":{"url":"https://example.invalid/app.dmg","sha256":"abc"}}}`,
+	} {
+		receipt := caskTestJSON(t, `{"uninstall_flight_blocks":false,"uninstall_artifacts":[{"app":["Main.app"]}]}`)
+		scope, err := ParseInstalledCaskScope(receipt, caskTestJSON(t, definition), config, "/test-home", "com.example.main")
+		if err != nil || !scope.Authorizes("/Applications/Main.app") {
+			t.Fatalf("%s: %+v %v", definition, scope, err)
+		}
+	}
+	for _, definition := range []string{
+		`{"variations":{"arm64_sonoma":{"artifacts":[{"app":["Other.app"]}]}}}`,
+		`{"variations":{"arm64_sonoma":{"uninstall":[{"delete":"~/Documents"}]}}}`,
+		`{"variations":{"arm64_sonoma":{"zap":[{"trash":"~/Documents"}]}}}`,
+		`{"variations":{"arm64_sonoma":{"unknown":true}}}`,
+		`{"variations":[]}`,
+		`{"artifacts":[{"app":["Main.app",{"target":"Main.app","unknown":true}]}]}`,
+	} {
 		receipt := caskTestJSON(t, `{"uninstall_flight_blocks":false,"uninstall_artifacts":[{"app":["Main.app"]}]}`)
 		scope, err := ParseInstalledCaskScope(receipt, caskTestJSON(t, definition), config, "/test-home", "com.example.main")
 		if err != nil || scope.Authorizes("/Applications/Main.app") {

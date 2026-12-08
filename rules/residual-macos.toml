@@ -1,5 +1,5 @@
 id = "residual-macos"
-version = 6
+version = 8
 platform = "macos"
 required = ["file", "registration"]
 
@@ -20,6 +20,13 @@ shared_vendor_prefixes = ["com.apple", "com.google", "com.microsoft", "com.adobe
 dot_config_parents = ["", ".config", ".cache", ".local/share", ".local/state"]
 protected_dot_dirs = ["config", "cache", "local", "ssh", "gnupg", "aws", "kube", "docker", "npm", "cargo", "rustup", "gradle", "nvm", "pyenv", "vim", "git", "trash"]
 id_file_suffixes = [".plist", ".binarycookies", ".savedstate", ".sfl2", ".sfl3", ".sfl4"]
+# 运行时/CLI 工具命名空间：反 DNS 形状，但属主是活着的工具而不是应用包。
+# 它们能出现在任意 orphan_root 下，所以按前缀声明、不做逐路径排除。
+# 不能拿 shared_vendor_prefixes 当排除表：com.google、com.jetbrains 名下
+# 也有真实产品，那会连它们的残留一起压掉。
+# https://bugs.openjdk.org/browse/JDK-8286122
+# https://biomejs.dev/guides/troubleshooting/
+tool_namespace_prefixes = ["com.jetbrains.jbr", "dev.biomejs", "net.java.openjdk"]
 
 # 完整卸载指南复核后补充的精确主 ID 别名；均需用户选择，不收共享父目录。
 [locations]

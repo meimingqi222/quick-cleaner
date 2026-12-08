@@ -53,7 +53,7 @@ func TestAppCaskUninstallerReceiptBoundContract(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Homebrew cask fixture; macOS product path")
 	}
-	for _, scenario := range []string{"no-owner", "other-copy", "multi-app", "unsupported-tap", "old-token", "ruby", "corrupt", "invalid-utf8", "missing", "mismatch-id", "changed-receipt", "nonzero", "timeout", "app-remains", "receipt-remains", "definition-remains", "success"} {
+	for _, scenario := range []string{"no-owner", "other-copy", "multi-app", "unsupported-tap", "old-token", "ruby", "corrupt", "invalid-utf8", "missing", "mismatch-id", "changed-receipt", "nonzero", "timeout", "app-remains", "receipt-remains", "definition-remains", "variation-safe", "variation-artifacts", "success"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newCaskFixture(t)
 			switch scenario {
@@ -86,6 +86,10 @@ func TestAppCaskUninstallerReceiptBoundContract(t *testing.T) {
 				if err := os.Remove(f.config); err != nil {
 					t.Fatal(err)
 				}
+			case "variation-safe":
+				caskWrite(t, f.definition, []byte(`{"variations":{"arm64_sonoma":{"url":"https://example.invalid/app.dmg","sha256":"abc"}}}`))
+			case "variation-artifacts":
+				caskWrite(t, f.definition, []byte(`{"variations":{"arm64_sonoma":{"artifacts":[{"app":["Other.app"]}]}}}`))
 			}
 			calls := 0
 			metadata := func(p string) (*string, *string) {
@@ -133,7 +137,7 @@ func TestAppCaskUninstallerReceiptBoundContract(t *testing.T) {
 				}
 				return
 			}
-			if scenario == "success" {
+			if scenario == "success" || scenario == "variation-safe" {
 				if !handled || err != nil || calls != 1 {
 					t.Fatalf("%v %v calls=%d", handled, err, calls)
 				}

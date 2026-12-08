@@ -1,0 +1,6 @@
+--- FAIL: TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidence (0.02s)
+    --- FAIL: TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidence/helper_outside_owner (0.01s)
+        apps_residual_services_test.go:84: loose service accepted: [{Rule:0x70d53b17b380 Kind:{Type:6 Path:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidencehelper_2849580571/001/LaunchDaemons/com.example.App.service.plist Bytes:4096 Root:0 Name: TeamID: BundleID:com.example.App ServiceLabel:com.example.App.service ServiceHelper:/var/folders/tl/74__pctd5f381mbyq6cc2pdh0000gn/T/TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidencehelper_2849580571/001/PrivilegedHelperTools/com.example.Other.bundle windowsEnvValueHash:[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]} Confidence:1 RequiresConfirmation:true Source:LaunchDaemon Identity:0x70d53b284dc0 HelperIdentity:0x70d53b284e00 OwnerBundleID:0x70d53b294dd0}] <nil>
+FAIL
+FAIL	github.com/meimingqi222/quick-cleaner/internal/core	0.425s
+FAIL

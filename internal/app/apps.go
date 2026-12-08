@@ -222,6 +222,11 @@ func (r *Root) appsActions() view.AppsPageActions {
 			// not wait for an unrelated scan to finish.
 			r.closeResiduals()
 		},
+		RestoreSuppressedLeftover: func(fp string) {
+			if r.restoreOrphanBatch(fp) {
+				r.refreshTrayLeftovers()
+			}
+		},
 		SelectRecommended: func() { r.selectResiduals(1) }, SelectAllResiduals: func() { r.selectResiduals(2) }, ClearResidualSelection: func() { r.selectResiduals(0) },
 		SetResidualSelected: func(id string, selected bool) {
 			if r.busy() {

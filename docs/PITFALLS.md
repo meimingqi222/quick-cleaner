@@ -2067,3 +2067,11 @@ Paths: `internal/core/safety.go`, `internal/core/apps_residual_windows_registry.
 
 - **规则**：`HKCU\Environment` 中的系统/共享变量（`Path`/`TEMP`/`PATHEXT` 等）及含外部段的分号列表变量绝不能整条删除；`SOFTWARE` 直接与模糊配置匹配均须过 `windowsResidualBlockedVendorNamespace`，删除层硬拒绝系统根键/共享锚点键与 `\Microsoft\Windows\` 任务；`safety.go` 保护 `Local\Programs`、`Local\Packages`、`Common Files`、`WindowsApps`、`Windows\Installer` 本身及系统内置 `Program Files` 目录；`ResidualUninstallerLeftover` 须确认父目录归属且尊重 `suiteFamilyInstalled`；`App Paths` 默认值非空指向外部目录时绝不凭 exe 名抢删。
 - **禁止回退**：不能用 EXE 同名认领环境变量中的外部段，或跳过删除前的注册表值复核。不能用 Run 参数认领自启动项。不能把 `IsProtectedWindowsRegistryKey` / `IsProtectedWindowsRegistryValue` / `IsProtectedWindowsTask` 从平台删除层撤掉。不能仅凭卸载器父目录的名称或 GUID 认领整个目录，或把选中文件的进程终止范围扩大到父目录。不能把 `App Paths` 改回无条件 `|| contains(c.exes)`。
+
+## P152 macOS 系统服务残留必须先证明精确归属，再 bootout 后删除
+
+Note: `2026-12-08-macos-runtime-service-residual.md`
+Paths: `internal/core/apps_residual_services_macos.go`, `internal/core/apps_residual_scan_macos.go`, `internal/core/apps_orphans.go`, `internal/core/apps_orphans_darwin.go`, `internal/core/apps_residual_clean_darwin.go`, `internal/platform/residual_launch_service_darwin.go`, `internal/core/cask.go`, `rules/residual-macos.toml`
+
+- **规则**：LaunchDaemon 只有在 `Label`、唯一 `AssociatedBundleIdentifiers`、`ProgramArguments` 和 `PrivilegedHelperTools/<component>.bundle` 都指向同一 owner 组件时才成为残留；清理先 `launchctl bootout system/<label>`，失败就停止，完成后 plist 与 helper 都必须不存在。JDK/CLI 的可执行签名身份进入已安装集合，工具/运行时命名空间按 `tool_namespace_prefixes` 声明排除（孤儿扫描与 daemon 扫描共用同一判定，覆盖所有 `orphan_root`）；cask 的 variations 只有不改变 artifacts/uninstall/zap 时才可继续 brew 卸载。
+- **禁止回退**：不能只凭 daemon 名称或厂商前缀认领服务，不能把服务拆成 plist/helper 两个普通项后单独删，不能跳过 bootout 或把 bootout 失败当成成功；不能把 cask 的任意 variations 直接放行，也不能恢复“有 variations 就一律拒绝”导致回退废纸篓；不能只按 `.app` 清单判断 JDK/CLI 是否仍在使用。不能把 `shared_vendor_prefixes` 当排除表（`com.google`、`com.jetbrains` 名下也是真实产品），也不能把工具命名空间改回逐条路径排除。

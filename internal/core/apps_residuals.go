@@ -3,6 +3,7 @@ package core
 import (
 	"crypto/sha256"
 	"os"
+	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"golang.org/x/text/cases"
@@ -34,6 +35,7 @@ const (
 	ResidualRegistryValue
 	ResidualScheduledTask
 	ResidualSystemExtension
+	ResidualLaunchService
 )
 
 // Path is a filesystem path, registry subpath or task name, depending on Type.
@@ -43,11 +45,13 @@ type ResidualKind struct {
 	Bytes                  uint64
 	Root                   AppRegRoot
 	Name, TeamID, BundleID string
+	ServiceLabel           string
+	ServiceHelper          string
 	windowsEnvValueHash    [sha256.Size]byte
 }
 
 func (k ResidualKind) Size() uint64 {
-	if k.Type == ResidualFile || k.Type == ResidualDirectory {
+	if k.Type == ResidualFile || k.Type == ResidualDirectory || k.Type == ResidualLaunchService {
 		return k.Bytes
 	}
 	return 0
@@ -66,12 +70,14 @@ func (k ResidualKind) Operation() Operation {
 		return Operation{Kind: OpNative, Native: ScheduledTask, Identifier: k.Path}
 	case ResidualSystemExtension:
 		return Operation{Kind: OpNative, Native: SystemExtension, Identifier: k.TeamID + "/" + k.BundleID}
+	case ResidualLaunchService:
+		return Operation{Kind: OpNative, Native: LaunchService, Identifier: k.ServiceLabel}
 	}
 	return Operation{}
 }
 func (k ResidualKind) KindLabel() string { return k.KindLabelLang(Chinese) }
 func (k ResidualKind) KindLabelLang(l Language) string {
-	return [...]Text{NewText("文件", "File"), NewText("目录", "Directory"), NewText("注册表项", "Registry Key"), NewText("注册表值", "Registry Value"), NewText("计划任务", "Scheduled task"), NewText("系统扩展", "System extension")}[k.Type].Get(l)
+	return [...]Text{NewText("文件", "File"), NewText("目录", "Directory"), NewText("注册表项", "Registry Key"), NewText("注册表值", "Registry Value"), NewText("计划任务", "Scheduled task"), NewText("系统扩展", "System extension"), NewText("系统服务", "System service")}[k.Type].Get(l)
 }
 func (k ResidualKind) DisplayLabel() string {
 	switch k.Type {
@@ -79,6 +85,11 @@ func (k ResidualKind) DisplayLabel() string {
 		return k.Operation().Identifier
 	case ResidualSystemExtension:
 		return k.BundleID
+	case ResidualLaunchService:
+		if k.ServiceLabel != "" {
+			return k.ServiceLabel
+		}
+		return k.Path
 	}
 	return k.Path
 }
@@ -141,6 +152,7 @@ type ResidualItem struct {
 	RequiresConfirmation bool
 	Source               ResidualSource
 	Identity             *TargetIdentity
+	HelperIdentity       *TargetIdentity
 	OwnerBundleID        *string
 }
 
@@ -172,6 +184,9 @@ func (i ResidualItem) Size() uint64 { return i.Kind.Size() }
 // cleanMacResidualsWith 分流到 native.elevated 的谓词保持一致：弹窗徽标与
 // 实际清理对「哪些项会弹授权」不能有分歧。
 func ResidualNeedsAuthorization(item ResidualItem) bool {
+	if item.Kind.Type == ResidualLaunchService {
+		return true
+	}
 	if item.Kind.Type != ResidualFile && item.Kind.Type != ResidualDirectory {
 		return false
 	}
@@ -197,6 +212,8 @@ func residualKey(k ResidualKind) string {
 		return "task:" + cases.Lower(language.Und).String(k.Path)
 	case ResidualSystemExtension:
 		return "ext:" + k.TeamID + ":" + k.BundleID
+	case ResidualLaunchService:
+		return "service:" + strings.ToLower(k.ServiceLabel)
 	}
 	return ""
 }

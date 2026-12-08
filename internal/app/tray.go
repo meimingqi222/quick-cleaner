@@ -21,14 +21,16 @@ import (
 // running — the alert reports it immediately instead of waiting for the walk.
 // selected tracks the in-card picklist; cleaning marks an in-flight cleanup.
 type trayLeftover struct {
-	id       string
-	pending  bool
-	cleaning bool
-	inTrash  bool
-	selected map[int]bool
-	icon     *ui.Bitmap
-	app      core.InstalledApp
-	result   core.ResidualScanResult
+	id          string
+	fingerprint string // stable owner+path identity for orphan batches
+	emptyDirs   int    // zero-byte candidates folded out of the actionable list
+	pending     bool
+	cleaning    bool
+	inTrash     bool
+	selected    map[int]bool
+	icon        *ui.Bitmap
+	app         core.InstalledApp
+	result      core.ResidualScanResult
 }
 
 func (r *Root) trayMenu() *mygo.Menu {
@@ -81,6 +83,7 @@ func (r *Root) togglePopover() {
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.trayController = controller
 	r.trayCancel = cancel
+	controller.SetSuppressed(r.suppressedTrayEntries())
 	controller.SetLeftovers(r.trayLeftoverInfos())
 	snapshot := view.TrayPopover{Language: r.settings.Language}
 	var window *mygo.Window
@@ -123,6 +126,17 @@ func (r *Root) togglePopover() {
 	controller.Start()
 }
 
+func (r *Root) suppressedTrayEntries() []view.SuppressedLeftover {
+	out := make([]view.SuppressedLeftover, 0)
+	for _, entry := range r.suppressedOrphanBatches() {
+		out = append(out, view.SuppressedLeftover{
+			ID: entry.Fingerprint, Label: entry.Label,
+			Snoozed: !entry.Ignored && entry.SnoozedUntil > 0, Ignored: entry.Ignored,
+		})
+	}
+	return out
+}
+
 func (r *Root) trayLeftoverInfos() []view.TrayLeftover {
 	out := make([]view.TrayLeftover, 0, len(r.trashLeftovers))
 	for _, l := range r.trashLeftovers {
@@ -149,7 +163,7 @@ func (r *Root) trayLeftoverInfos() []view.TrayLeftover {
 				Auth:     !manual && core.ResidualNeedsAuthorization(item),
 			})
 		}
-		out = append(out, view.TrayLeftover{ID: l.id, Name: l.app.Name, Items: len(l.result.Items), Size: core.FmtSize(bytes), Scanning: l.pending, Cleaning: l.cleaning, Orphan: l.result.Scope == core.ResidualScopeOrphanLeftovers, InTrash: l.inTrash, Icon: l.icon, Entries: entries})
+		out = append(out, view.TrayLeftover{ID: l.id, Name: l.app.Name, Items: len(l.result.Items), Size: core.FmtSize(bytes), EmptyDirs: l.emptyDirs, Scanning: l.pending, Cleaning: l.cleaning, Orphan: l.result.Scope == core.ResidualScopeOrphanLeftovers, InTrash: l.inTrash, Icon: l.icon, Entries: entries})
 	}
 	return out
 }
@@ -186,7 +200,9 @@ func (r *Root) dismissLeftoverAlert() {
 
 func (r *Root) refreshTrayLeftovers() {
 	infos := r.trayLeftoverInfos()
+	r.apps.SuppressedLeftovers = r.suppressedTrayEntries()
 	if r.trayController != nil {
+		r.trayController.SetSuppressed(r.suppressedTrayEntries())
 		r.trayController.SetLeftovers(infos)
 	}
 	if r.leftoverAlert != nil {
@@ -553,6 +569,17 @@ func (r *Root) routeOverview(a view.OverviewAction) {
 			break
 		}
 		r.changed()
+	case view.OverviewSnoozeLeftovers:
+		hours := int(a.View)
+		if hours <= 0 {
+			hours = 24
+		}
+		r.snoozeLeftover(a.Path, hours)
+	case view.OverviewIgnoreLeftovers:
+		r.ignoreLeftover(a.Path)
+	case view.OverviewRestoreLeftovers:
+		r.restoreOrphanBatch(a.Path)
+		r.refreshTrayLeftovers()
 	case view.OverviewTopMemory:
 		r.showMain()
 		r.status.Sort = view.StatusSort{Key: view.StatusSortMemory}

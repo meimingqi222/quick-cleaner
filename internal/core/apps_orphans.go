@@ -72,6 +72,25 @@ func appleOwnedBundleID(id string) bool {
 	return strings.HasPrefix(id, "com.apple.") || strings.Contains(id, ".apple.") || strings.HasSuffix(id, ".apple")
 }
 
+// toolNamespaceID reports whether id belongs to a declared runtime/CLI
+// namespace: a reverse-DNS name whose owner is a live tool, never an app
+// bundle. The declaration is a rule list on purpose — the same name can show up
+// under any orphan root, and a shared vendor prefix is not the same claim:
+// com.google and com.jetbrains also own real products.
+func toolNamespaceID(id string, definition *RuleDefinition) bool {
+	if definition == nil {
+		return false
+	}
+	id = asciiLower(id)
+	for _, prefix := range definition.Lists["tool_namespace_prefixes"] {
+		prefix = asciiLower(strings.TrimSpace(prefix))
+		if prefix != "" && (id == prefix || strings.HasPrefix(id, prefix+".")) {
+			return true
+		}
+	}
+	return false
+}
+
 func orphanID(id string, installed map[string]struct{}) bool {
 	if _, ok := installed[id]; ok {
 		return false
@@ -148,7 +167,7 @@ func scanOrphanResidualsIn(ctx context.Context, home string, installed map[strin
 	}
 	add := func(dir, name string, source ResidualSource) {
 		id, ok := orphanBundleID(name, suffixes)
-		if !ok || appleOwnedBundleID(id) || !orphanID(id, installed) {
+		if !ok || appleOwnedBundleID(id) || toolNamespaceID(id, definition) || !orphanID(id, installed) {
 			return
 		}
 		path := filepath.Join(dir, name)
