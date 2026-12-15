@@ -9,6 +9,16 @@ import (
 	"time"
 )
 
+func sourceFixtureFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func ageTree(t *testing.T, root string, ts time.Time) {
 	t.Helper()
 	var dirs []string

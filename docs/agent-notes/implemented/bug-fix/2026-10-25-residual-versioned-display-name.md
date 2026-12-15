@@ -37,8 +37,8 @@ Rust 的 `norm` 与 `name_matches` 是同一套逻辑（数字同样保留），
 
 ## Verification
 
-- `internal/core/apps_residual_windows_test.go::TestVersionedDisplayNameStillMatchesShortAppDataFolder`
-- `internal/core/apps_residual_windows_test.go::TestResidualShortNameDropsTrailingVersion`
+- `internal/residuals/apps_residual_windows_test.go::TestVersionedDisplayNameStillMatchesShortAppDataFolder`
+- `internal/residuals/apps_residual_windows_test.go::TestResidualShortNameDropsTrailingVersion`
 
 Proved: 修复前同一条断言红于 `short app data folder rejected: name="minimaxcode3074"`，见
 `docs/agent-notes-evidence/2026-10-25-residual-versioned-name-red.log`；修复后 focused 与

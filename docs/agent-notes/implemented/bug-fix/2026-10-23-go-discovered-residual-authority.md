@@ -12,13 +12,13 @@ installation's exact-path and live shared-owner protections (P14/P16/P37).
 ## Decision
 
 `ValidateDiscoveredResidualClean` keeps one public gate. Source-layout
-discoveries still go through `internal/core/discovered_residual.go`: frozen
+discoveries still go through `internal/residuals/discovered_residual.go`: frozen
 rule, snapshot generation and installation scope, live adapter reinspection,
 and every selected installation path exactly owned by both the scan and live
 adapter. Process inventory must be known and idle.
 
 No-rule, no-plan discoveries are not a blanket refusal. They dispatch to
-`validatePortableResidualClean` in `internal/core/discovered_residual_portable.go`.
+`validatePortableResidualClean` in `internal/residuals/discovered_residual_portable.go`.
 Portable authority is only the captured executable and captured `.lnk` files
 whose targets still resolve to that executable, under
 `discovered:<normalized executable>`, one exact executable `ProgramPath`,
@@ -28,7 +28,7 @@ executable not running. Parents, descendants, name-matched data, registry
 resources, and mixed evidence refuse. This matches P14: a shortcut proves
 launch, not ownership of the parent directory.
 
-`internal/core/discovered_residual_windows.go` supplies the dispatch and native
+`internal/residuals/discovered_residual_windows.go` supplies the dispatch and native
 observations. `internal/app/native_windows.go` invokes the public gate with
 exactly the selected items frozen by `internal/app/residuals.go` after explicit
 confirmation.
@@ -54,9 +54,9 @@ were modified during verification.
 
 ## Verification
 
-- `internal/core/discovered_residual_test.go::TestDiscoveredResidualAuthority`
-- `internal/core/discovered_residual_test.go::TestDiscoveredResidualUnknownAndCancelled`
-- `internal/core/discovered_residual_portable_test.go::TestPortableResidualAuthority`
+- `internal/residuals/discovered_residual_test.go::TestDiscoveredResidualAuthority`
+- `internal/residuals/discovered_residual_test.go::TestDiscoveredResidualUnknownAndCancelled`
+- `internal/residuals/discovered_residual_portable_test.go::TestPortableResidualAuthority`
 - `internal/app/integration_test.go::TestResidualCleanProbesOnlyAfterTheUserStartsIt`
 
 Proved: manufactured red — removing only the live ProgramPaths membership check

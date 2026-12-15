@@ -23,14 +23,14 @@ macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存、带特�
 ## Decision
 
 - **运行时身份进入已安装集合。** `platform.MacRuntimeBundleIDs` 从标准 JDK 根读取 `bin/java` 的 `codesign -d` Identifier，加入孤儿扫描的已安装 ID。只接受真实可执行文件和合法 Bundle ID；失败不影响扫描，也不把未知身份当成删除证据。
-- **工具/运行时命名空间按前缀声明，覆盖所有根目录。** `rules/residual-macos.toml` 的 `tool_namespace_prefixes`（`net.java.openjdk`、`com.jetbrains.jbr`、`dev.biomejs`）由 `internal/core/apps_orphans.go` 的 `toolNamespaceID` 判定，孤儿扫描与 `internal/core/apps_residual_services_macos.go` 的系统服务扫描共用：这些 ID 在 Caches/Logs/WebKit/Preferences 等任意 `orphan_root` 下都不再成为「已卸载应用」候选。不拿 `shared_vendor_prefixes` 当排除表——`com.google`、`com.jetbrains` 名下还有真实产品，那会把它们的残留一起压掉。
+- **工具/运行时命名空间按前缀声明，覆盖所有根目录。** `rules/residual-macos.toml` 的 `tool_namespace_prefixes`（`net.java.openjdk`、`com.jetbrains.jbr`、`dev.biomejs`）由 `internal/residuals/apps_orphans.go` 的 `toolNamespaceID` 判定，孤儿扫描与 `internal/residuals/apps_residual_services_macos.go` 的系统服务扫描共用：这些 ID 在 Caches/Logs/WebKit/Preferences 等任意 `orphan_root` 下都不再成为「已卸载应用」候选。不拿 `shared_vendor_prefixes` 当排除表——`com.google`、`com.jetbrains` 名下还有真实产品，那会把它们的残留一起压掉。
 - **系统服务成为独立残留类型。** 新增 `ResidualLaunchService`，读取 LaunchDaemon plist 的 `Label`、`ProgramArguments`/`Program` 和唯一 `AssociatedBundleIdentifiers`。只有 label 是 owner 的组件、helper 位于 `/Library/PrivilegedHelperTools/<component>.bundle` 且 component 也属于同一 owner 时才收。一个服务只产生一个条目，代替原来松散的 plist + helper 两个普通文件项。
 - **服务清理先停服务再删文件。** `RemovePrivilegedLaunchService` 在提权脚本中先检查 `system/<label>` 是否加载，加载时执行 `launchctl bootout system/<label>`；bootout 失败就停止，不删 plist/helper。完成后必须同时确认 plist 与 helper 都消失。扫描时冻结 plist 和 helper 的 dev/ino 身份，清理前重新读取 plist 并复核 label、owner、helper 路径。
 - **应用扫描也产出服务项。** 按应用扫描用该应用的 Bundle ID 集合匹配服务，而不是依赖厂商前缀；孤儿扫描只在 owner 已不存在时收服务。
 - **提权判定覆盖只读目录。** `NeedsResidualElevation` 在父目录可写后继续检查目标目录自身是否可写；root 拥有的目录因此会正确显示“需系统授权”。
 - **Cask variations 只允许下载元数据变化。** `caskVariationsKeepArtifacts` 允许 `url`/`sha256`/`version` 等不改变 artifacts 的字段；任何 `artifacts`、`uninstall`、`zap` 或未知字段仍使 `AppOnly` 为 false，继续拒绝自动卸载。
 - **label 归属比较大小写无关。** `residualLabelOwnedBy` 同时规范化 label 和 id，保留组件边界，不做子串匹配。
-- **用户级 `LaunchAgents` 必须解析 plist 证明可执行目标已消失。** `internal/core/apps_orphans.go` 的 `orphanLaunchAgentOwner` 在准入 `~/Library/LaunchAgents/*.plist` 前读取 plist（`Program`/`ProgramArguments[0]`、`BundleProgram`、`Label`、兼容单字符串与数组格式的 `AssociatedBundleIdentifiers`）：任一关联身份存活，或绝对路径可执行文件在废纸篓之外真实存在时，一律不判孤儿；无法读取/解析、相对路径、空桩 plist 或指向未挂载 `/Volumes/<vol>` 时 fail-closed。清理前门禁 `OrphanOwnersAllGone` 通过 `orphanOwnersGoneWith` 复核 `LaunchAgent` 的可执行文件仍不存在。
+- **用户级 `LaunchAgents` 必须解析 plist 证明可执行目标已消失。** `internal/residuals/apps_orphans.go` 的 `orphanLaunchAgentOwner` 在准入 `~/Library/LaunchAgents/*.plist` 前读取 plist（`Program`/`ProgramArguments[0]`、`BundleProgram`、`Label`、兼容单字符串与数组格式的 `AssociatedBundleIdentifiers`）：任一关联身份存活，或绝对路径可执行文件在废纸篓之外真实存在时，一律不判孤儿；无法读取/解析、相对路径、空桩 plist 或指向未挂载 `/Volumes/<vol>` 时 fail-closed。清理前门禁 `OrphanOwnersAllGone` 通过 `orphanOwnersGoneWith` 复核 `LaunchAgent` 的可执行文件仍不存在。
 - **异名数据目录由候选驱动的已安装应用嵌入式归属验证排除。** `internal/platform/apps_orphans_embedded.go` 的 `SupplementEmbeddedBundleOwners` 仅在扫描收拢到少量候选孤儿 ID 后执行：先以非通用产品词做零 I/O 预筛，仅对命中产品词的真实已安装 `.app`（经 `macInstalledLocation` 排除废纸篓、缓存备份与挂载 DMG）流式检索元数据（`Info.plist`、嵌套 helper `Info.plist`、`package.json`）与主可执行文件；只有找到完整反 DNS 标识字面量才将该 ID 记入已安装集合，且扫描与 `OrphanOwnersAllGone` 复核共用此步骤。
 
 ## Alternatives considered
@@ -54,22 +54,22 @@ macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存、带特�
 
 ## Verification
 
-- `internal/core/apps_residual_services_test.go::TestMacLaunchServiceScanUsesExactAssociatedBundle`
-- `internal/core/apps_residual_services_test.go::TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidence`
-- `internal/core/apps_residual_services_test.go::TestMacLaunchServiceCleanupRechecksFrozenEvidence`
-- `internal/core/apps_residual_scan_test.go::TestMacAppResidualScanFindsOwnedLaunchServiceAsOneItem`
-- `internal/core/apps_residual_clean_test.go::TestResidualLabelOwnedByComponentBoundary`
+- `internal/residuals/apps_residual_services_test.go::TestMacLaunchServiceScanUsesExactAssociatedBundle`
+- `internal/residuals/apps_residual_services_test.go::TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidence`
+- `internal/residuals/apps_residual_services_test.go::TestMacLaunchServiceCleanupRechecksFrozenEvidence`
+- `internal/residuals/apps_residual_scan_test.go::TestMacAppResidualScanFindsOwnedLaunchServiceAsOneItem`
+- `internal/residuals/apps_residual_clean_test.go::TestResidualLabelOwnedByComponentBoundary`
 - `internal/platform/residual_launch_service_test.go::TestResidualLaunchServiceRemovalUsesLabelAndVerifiesBothPaths`
 - `internal/platform/residual_launch_service_test.go::TestResidualLaunchServiceRemovalRejectsUnreviewedPaths`
 - `internal/platform/apps_runtime_darwin_test.go::TestMacRuntimeBundleIDsUsesExecutableIdentity`
 - `internal/platform/apps_runtime_darwin_test.go::TestParseCodesignIdentifier`
 - `internal/platform/residual_elevation_test.go::TestNeedsResidualElevationIncludesReadOnlyDirectoryUnderWritableParent`
-- `internal/core/cask_test.go::TestInstalledCaskScopeRefusesUnknownAndIncidentalRemoval`
-- `internal/core/apps_cask_uninstall_test.go::TestAppCaskUninstallerReceiptBoundContract`
-- `internal/core/apps_orphans_test.go::TestOrphanResidualScanKeepsLiveFamiliesAndRejectsFilenameNoise`
-- `internal/core/apps_orphans_namespace_test.go::TestOrphanScanExcludesDeclaredToolNamespacesInEveryRoot`
-- `internal/core/apps_orphans_namespace_test.go::TestOrphanLaunchServiceSkipsToolNamespaceOwner`
-- `internal/core/apps_orphans_launch_agent_test.go::TestOrphanLaunchAgentRequiresMissingExecutable`
+- `internal/residuals/cask_test.go::TestInstalledCaskScopeRefusesUnknownAndIncidentalRemoval`
+- `internal/residuals/apps_cask_uninstall_test.go::TestAppCaskUninstallerReceiptBoundContract`
+- `internal/residuals/apps_orphans_test.go::TestOrphanResidualScanKeepsLiveFamiliesAndRejectsFilenameNoise`
+- `internal/residuals/apps_orphans_namespace_test.go::TestOrphanScanExcludesDeclaredToolNamespacesInEveryRoot`
+- `internal/residuals/apps_orphans_namespace_test.go::TestOrphanLaunchServiceSkipsToolNamespaceOwner`
+- `internal/residuals/apps_orphans_launch_agent_test.go::TestOrphanLaunchAgentRequiresMissingExecutable`
 - `internal/platform/apps_orphans_embedded_test.go::TestMacSupplementEmbeddedOwnersFindsMismatchedBundleID`
 - `internal/platform/apps_orphans_embedded_test.go::TestMacCollectInstalledBundlesExcludesTrashCachesAndDiskImages`
 

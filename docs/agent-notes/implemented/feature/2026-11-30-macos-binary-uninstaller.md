@@ -29,14 +29,14 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/apps_binary_uninstall_test.go::TestReviewedUninstallTrashesOnlyOriginalBundle`
+- `internal/residuals/apps_binary_uninstall_test.go::TestReviewedUninstallTrashesOnlyOriginalBundle`
 
 Proved: 两个临时目录模拟原包和同名替换包。修复前清理回调收到替换目录并返回成功。 见 `docs/agent-notes-evidence/2026-12-02-uninstall-and-prune-review-red.log`。
 
-- `internal/core/apps_binary_uninstall_test.go::TestDockerBinaryUninstallerPolicyAndDataWarning`
-- `internal/core/apps_binary_uninstall_test.go::TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess`
-- `internal/core/apps_binary_uninstall_test.go::TestReviewedBinaryUninstallerPreflightMatchesRealApplicationsBundle`
-- `internal/core/apps_binary_uninstall_test.go::TestRuleValidationRejectsBadBinaryUninstaller`
+- `internal/residuals/apps_binary_uninstall_test.go::TestDockerBinaryUninstallerPolicyAndDataWarning`
+- `internal/residuals/apps_binary_uninstall_test.go::TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess`
+- `internal/residuals/apps_binary_uninstall_test.go::TestReviewedBinaryUninstallerPreflightMatchesRealApplicationsBundle`
+- `internal/residuals/apps_binary_uninstall_test.go::TestRuleValidationRejectsBadBinaryUninstaller`
 - `internal/core/scan_providers_macos_test.go::TestExternalVolumeTrashTargetsFollowVolumesRoot`
 - `internal/ui/apps_page_test.go::TestAppsPageManualUninstallShowsGuideButton`
 

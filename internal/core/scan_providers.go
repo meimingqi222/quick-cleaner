@@ -267,15 +267,18 @@ func brokenLoginItemTargets(s *RuleSnapshot, home string) []ScanTarget {
 // whose command is relative, returns false: absence of evidence is not a
 // grant to delete.
 // launchAgentReader is the plist source. Tests replace it; production calls plutil.
-var launchAgentReader = readPlistJSON
+var launchAgentReader = ReadPlistJSON
 
-func readPlistJSON(path string) ([]byte, error) {
+// ReadPlistJSON decodes a macOS property list file into JSON via plutil.
+func ReadPlistJSON(path string) ([]byte, error) {
 	res, ok := platform.RunCommandTree(exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", path), 2*time.Second)
 	if !ok || !res.OK {
 		return nil, errors.New("plutil failed")
 	}
 	return res.Stdout, nil
 }
+
+func readPlistJSON(path string) ([]byte, error) { return ReadPlistJSON(path) }
 
 func launchAgentExecutableMissing(path string, read func(string) ([]byte, error)) bool {
 	output, err := read(path)

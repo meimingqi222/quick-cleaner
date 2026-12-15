@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -447,8 +448,8 @@ func TestMonitoringHistoriesFollowSelectionAndNativeReadings(t *testing.T) {
 // 额外一层确认只是拖慢这个已经明确的动作。
 func TestResidualCleanStartsWithoutConfirmation(t *testing.T) {
 	r, _ := testRoot(t)
-	r.residual = core.ResidualScanResult{Items: []core.ResidualItem{
-		core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: filepath.Join(t.TempDir(), "leftover"), Bytes: 4}, core.ResidualOther),
+	r.residual = residuals.ResidualScanResult{Items: []residuals.ResidualItem{
+		residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: filepath.Join(t.TempDir(), "leftover"), Bytes: 4}, residuals.ResidualOther),
 	}}
 	r.apps.Residuals = []view.AppsPageResidual{{Selected: true}}
 	r.requestResidualClean()
@@ -465,13 +466,13 @@ func TestResidualCleanStartsWithoutConfirmation(t *testing.T) {
 func TestResidualCleanDoesNotReopenTheReviewPanel(t *testing.T) {
 	r, q := testRoot(t)
 	gone := filepath.Join(t.TempDir(), "already-gone")
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: gone, Bytes: 1024}, core.ResidualCacheDir)
-	app := core.InstalledApp{ID: "example", Name: "Example"}
-	r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: []core.ResidualItem{item}}, &app)
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: gone, Bytes: 1024}, residuals.ResidualCacheDir)
+	app := residuals.InstalledApp{ID: "example", Name: "Example"}
+	r.showResiduals(residuals.ResidualScanResult{AppName: app.Name, Items: []residuals.ResidualItem{item}}, &app)
 	if !r.apps.ResidualsOpen {
 		t.Fatal("fixture did not open the residual panel")
 	}
-	r.residualAuthority = func(context.Context, core.InstalledApp, []core.ResidualItem) bool { return true }
+	r.residualAuthority = func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool { return true }
 	r.requestResidualClean()
 	if r.apps.ResidualsOpen {
 		t.Fatal("review panel remained open while cleaning was in progress")
@@ -489,10 +490,10 @@ func TestResidualCleanDoesNotReopenTheReviewPanel(t *testing.T) {
 func TestResidualCleanRestoresReviewOnRefusal(t *testing.T) {
 	r, q := testRoot(t)
 	gone := filepath.Join(t.TempDir(), "already-gone")
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: gone, Bytes: 2048}, core.ResidualCacheDir)
-	app := core.InstalledApp{ID: "example", Name: "Example"}
-	r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: []core.ResidualItem{item}}, &app)
-	r.residualAuthority = func(context.Context, core.InstalledApp, []core.ResidualItem) bool { return false }
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: gone, Bytes: 2048}, residuals.ResidualCacheDir)
+	app := residuals.InstalledApp{ID: "example", Name: "Example"}
+	r.showResiduals(residuals.ResidualScanResult{AppName: app.Name, Items: []residuals.ResidualItem{item}}, &app)
+	r.residualAuthority = func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool { return false }
 	r.requestResidualClean()
 	if r.apps.ResidualsOpen {
 		t.Fatal("review panel should close immediately on start")
@@ -513,9 +514,9 @@ func TestResidualCleanRestoresReviewOnRefusal(t *testing.T) {
 // Notice 字段，这正是文案泄漏到页面正文的根因。
 func TestClosingResidualReviewDropsOnlyItsOwnExplanation(t *testing.T) {
 	r, _ := testRoot(t)
-	app := core.InstalledApp{ID: "example", Name: "Example"}
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: "p"}, core.ResidualCacheDir)
-	r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: []core.ResidualItem{item}}, &app)
+	app := residuals.InstalledApp{ID: "example", Name: "Example"}
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: "p"}, residuals.ResidualCacheDir)
+	r.showResiduals(residuals.ResidualScanResult{AppName: app.Name, Items: []residuals.ResidualItem{item}}, &app)
 	if r.apps.ResidualNotice.Get(core.Chinese) == "" {
 		t.Fatal("panel has no explanation")
 	}
@@ -546,12 +547,12 @@ func TestShowResidualsLogsItemDetailsAndCapsLongLists(t *testing.T) {
 	})
 
 	r, _ := testRoot(t)
-	app := core.InstalledApp{ID: "example", Name: "Example"}
-	items := []core.ResidualItem{
-		core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: `D:\Apps\Example`, Bytes: 4096}, core.ResidualInstallDir),
-		core.PossibleResidual(core.ResidualKind{Type: core.ResidualRegistryValue, Root: core.AppHKLM, Path: `SYSTEM\FirewallRules`, Name: "{GUID-1}"}, core.ResidualFirewallRule),
+	app := residuals.InstalledApp{ID: "example", Name: "Example"}
+	items := []residuals.ResidualItem{
+		residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: `D:\Apps\Example`, Bytes: 4096}, residuals.ResidualInstallDir),
+		residuals.PossibleResidual(residuals.ResidualKind{Type: residuals.ResidualRegistryValue, Root: residuals.AppHKLM, Path: `SYSTEM\FirewallRules`, Name: "{GUID-1}"}, residuals.ResidualFirewallRule),
 	}
-	r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: items}, &app)
+	r.showResiduals(residuals.ResidualScanResult{AppName: app.Name, Items: items}, &app)
 	logged := buf.String()
 	for _, want := range []string{
 		"残留扫描：范围=卸载残留 应用=「Example」 共=2 项 默认勾选=1 项",
@@ -565,11 +566,11 @@ func TestShowResidualsLogsItemDetailsAndCapsLongLists(t *testing.T) {
 		}
 	}
 
-	many := make([]core.ResidualItem, maxResidualLogItems+5)
+	many := make([]residuals.ResidualItem, maxResidualLogItems+5)
 	for i := range many {
-		many[i] = core.PossibleResidual(core.ResidualKind{Type: core.ResidualFile, Path: fmt.Sprintf("f-%d", i)}, core.ResidualOther)
+		many[i] = residuals.PossibleResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: fmt.Sprintf("f-%d", i)}, residuals.ResidualOther)
 	}
-	lines := formatResidualScanLog(core.ResidualScanResult{AppName: "Orphans", Scope: core.ResidualScopeOrphanLeftovers, Items: many}, nil)
+	lines := formatResidualScanLog(residuals.ResidualScanResult{AppName: "Orphans", Scope: residuals.ResidualScopeOrphanLeftovers, Items: many}, nil)
 	if len(lines) != maxResidualLogItems+2 {
 		t.Fatalf("capped log lines = %d, want %d", len(lines), maxResidualLogItems+2)
 	}

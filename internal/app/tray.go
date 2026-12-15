@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/assets"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -29,8 +30,8 @@ type trayLeftover struct {
 	inTrash     bool
 	selected    map[int]bool
 	icon        *ui.Bitmap
-	app         core.InstalledApp
-	result      core.ResidualScanResult
+	app         residuals.InstalledApp
+	result      residuals.ResidualScanResult
 }
 
 func (r *Root) trayMenu() *mygo.Menu {
@@ -144,7 +145,7 @@ func (r *Root) trayLeftoverInfos() []view.TrayLeftover {
 		entries := make([]view.TrayLeftoverItem, 0, len(l.result.Items))
 		for i, item := range l.result.Items {
 			bytes += item.Size()
-			manual := item.Kind.Type == core.ResidualSystemExtension
+			manual := item.Kind.Type == residuals.ResidualSystemExtension
 			name := filepath.Base(item.Kind.Path)
 			label := item.DisplayLabelLang(r.settings.Language)
 			if item.Kind.Path == "" || manual {
@@ -158,12 +159,12 @@ func (r *Root) trayLeftoverInfos() []view.TrayLeftover {
 				Bytes:    item.Size(),
 				Selected: l.selected[i] && !manual,
 				Manual:   manual,
-				Confirm:  item.Confidence == core.Possible || item.RequiresConfirmation,
-				Review:   item.Confidence == core.Possible,
-				Auth:     !manual && core.ResidualNeedsAuthorization(item),
+				Confirm:  item.Confidence == residuals.Possible || item.RequiresConfirmation,
+				Review:   item.Confidence == residuals.Possible,
+				Auth:     !manual && residuals.ResidualNeedsAuthorization(item),
 			})
 		}
-		out = append(out, view.TrayLeftover{ID: l.id, Name: l.app.Name, Items: len(l.result.Items), Size: core.FmtSize(bytes), EmptyDirs: l.emptyDirs, Scanning: l.pending, Cleaning: l.cleaning, Orphan: l.result.Scope == core.ResidualScopeOrphanLeftovers, InTrash: l.inTrash, Icon: l.icon, Entries: entries})
+		out = append(out, view.TrayLeftover{ID: l.id, Name: l.app.Name, Items: len(l.result.Items), Size: core.FmtSize(bytes), EmptyDirs: l.emptyDirs, Scanning: l.pending, Cleaning: l.cleaning, Orphan: l.result.Scope == residuals.ResidualScopeOrphanLeftovers, InTrash: l.inTrash, Icon: l.icon, Entries: entries})
 	}
 	return out
 }
@@ -350,7 +351,7 @@ func (r *Root) toggleLeftoverItem(id string, index int) {
 		if l.id != id || l.cleaning || index < 0 || index >= len(l.result.Items) {
 			continue
 		}
-		if l.result.Items[index].Kind.Type == core.ResidualSystemExtension {
+		if l.result.Items[index].Kind.Type == residuals.ResidualSystemExtension {
 			return
 		}
 		if l.selected == nil {
@@ -375,10 +376,10 @@ func (r *Root) selectLeftoverGroup(id string, confirm bool) {
 			l.selected = map[int]bool{}
 		}
 		for j, item := range l.result.Items {
-			if item.Kind.Type == core.ResidualSystemExtension {
+			if item.Kind.Type == residuals.ResidualSystemExtension {
 				continue
 			}
-			if (item.Confidence == core.Possible || item.RequiresConfirmation) == confirm {
+			if (item.Confidence == residuals.Possible || item.RequiresConfirmation) == confirm {
 				l.selected[j] = true
 			}
 		}
@@ -398,7 +399,7 @@ func (r *Root) selectAllLeftovers(id string) {
 			l.selected = map[int]bool{}
 		}
 		for j, item := range l.result.Items {
-			if item.Kind.Type == core.ResidualSystemExtension {
+			if item.Kind.Type == residuals.ResidualSystemExtension {
 				continue
 			}
 			l.selected[j] = true
@@ -419,10 +420,10 @@ func (r *Root) selectSafeLeftovers(id string) {
 			l.selected = map[int]bool{}
 		}
 		for j, item := range l.result.Items {
-			if item.Kind.Type == core.ResidualSystemExtension {
+			if item.Kind.Type == residuals.ResidualSystemExtension {
 				continue
 			}
-			confirm := item.Confidence == core.Possible || item.RequiresConfirmation
+			confirm := item.Confidence == residuals.Possible || item.RequiresConfirmation
 			l.selected[j] = !confirm
 		}
 		r.refreshTrayLeftovers()
@@ -449,11 +450,11 @@ func (r *Root) requestLeftoverClean(id string) {
 		return
 	}
 	leftover := &r.trashLeftovers[idx]
-	var items, unselected []core.ResidualItem
+	var items, unselected []residuals.ResidualItem
 	var labels []string
 	var totalBytes uint64
 	for i, item := range leftover.result.Items {
-		if item.Kind.Type == core.ResidualSystemExtension || !leftover.selected[i] {
+		if item.Kind.Type == residuals.ResidualSystemExtension || !leftover.selected[i] {
 			unselected = append(unselected, item)
 			continue
 		}
@@ -471,7 +472,7 @@ func (r *Root) requestLeftoverClean(id string) {
 	p := core.NewCleanProgress(uint64(len(items)), totalBytes)
 	r.start(true, p, func(ctx context.Context) func() {
 		allowed := false
-		if scope == core.ResidualScopeOrphanLeftovers {
+		if scope == residuals.ResidualScopeOrphanLeftovers {
 			allowed = orphanAbsent(ctx, items)
 		} else {
 			allowed = r.residualAuthority(ctx, app, items)

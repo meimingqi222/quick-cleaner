@@ -259,42 +259,42 @@ func (w WorktreeRegistration) completion() Evidence {
 }
 
 type worktreeExecutor struct {
-	filesystemExecutor
+	FilesystemExecutor
 	entry *WorktreeRegistration
 }
 
-func (e *worktreeExecutor) supports(t PlannedTarget) bool {
+func (e *worktreeExecutor) Supports(t PlannedTarget) bool {
 	return t.Operation.Kind == OpGitWorktree && t.Disposal == Permanent
 }
-func (e *worktreeExecutor) prepare(t PlannedTarget) (string, error) {
+func (e *worktreeExecutor) Prepare(t PlannedTarget) (string, error) {
 	entry, err := InspectWorktree(t.Path)
 	reason := FailWorktreeUnverified
 	if err == nil && Norm(entry.Admin) == Norm(t.Operation.Registration) {
 		reason = entry.CheckReady()
 	}
 	if reason != "" {
-		e.progress.SetReason(t.Path, reason)
+		e.Progress.SetReason(t.Path, reason)
 		return "", fmt.Errorf("Worktree preflight: %s", reason)
 	}
 	e.entry = &entry
 	return "", nil
 }
-func (e *worktreeExecutor) apply(t PlannedTarget) CleanReport {
+func (e *worktreeExecutor) Apply(t PlannedTarget) CleanReport {
 	current, err := InspectWorktree(t.Path)
 	if t.Identity == nil || !t.Identity.Recheck(t.Path) || IsProtected(t.Path) || err != nil || e.entry == nil || current != *e.entry {
 		var report CleanReport
-		report.Record(t.Path, e.progress.Fail(t.Path, FailWorktreeUnverified))
+		report.Record(t.Path, e.Progress.Fail(t.Path, FailWorktreeUnverified))
 		return report
 	}
-	return e.filesystemExecutor.apply(t)
+	return e.FilesystemExecutor.Apply(t)
 }
-func (e *worktreeExecutor) unregister(t PlannedTarget, registration string) error {
+func (e *worktreeExecutor) Unregister(t PlannedTarget, registration string) error {
 	if e.entry == nil || e.entry.Admin != registration {
 		return errors.New("Exact worktree registration was not prepared")
 	}
 	return e.entry.unregister()
 }
-func (e *worktreeExecutor) verify(c CompletionCondition) Evidence {
+func (e *worktreeExecutor) Verify(c CompletionCondition) Evidence {
 	if c.Kind == "path_absent" {
 		return FilesystemCompletion(c)
 	}
@@ -304,5 +304,5 @@ func (e *worktreeExecutor) verify(c CompletionCondition) Evidence {
 	return Unknown
 }
 func ExecuteWorktreePlan(plan *CleanupPlan, index int, p *CleanProgress, occupancy SpotCheck) CleanReport {
-	return executeCapability(plan, index, p, occupancy, &worktreeExecutor{filesystemExecutor: filesystemExecutor{progress: p}})
+	return ExecuteCapability(plan, index, p, occupancy, &worktreeExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}})
 }

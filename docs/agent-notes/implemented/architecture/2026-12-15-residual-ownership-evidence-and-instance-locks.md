@@ -12,11 +12,11 @@ Status: implemented
 
 ## Decision
 
-- **引入强类型 `OwnershipEvidence` 枚举（[apps_residuals.go](internal/core/apps_residuals.go)）**：
+- **引入强类型 `OwnershipEvidence` 枚举（[apps_residuals.go](internal/residuals/apps_residuals.go)）**：
   - 区分 `EvidenceOrphanHeuristic`、`EvidenceVendorFamily`、`EvidenceNameSlug`、`EvidenceDisplayName`、`EvidenceDeclaredRule`、`EvidenceAssociatedService`、`EvidenceExactBundleID`。
   - `DedupeResiduals` 按 `(Confidence, Evidence)` 强序保留更强证据并保留 `RequiresConfirmation`；`ForBundle` 仅在 `Confidence == Certain && Evidence == EvidenceUnknown` 时补充 `EvidenceExactBundleID`，显式弱证据不会被覆盖升级。
   - `residualDisposal` 仅对 `Confidence == Certain && Evidence == EvidenceExactBundleID` 且具备精确 `Owner()` 的纯缓存/日志/最近记录目录使用 `Permanent`；`residualRelaxDatabaseGuard` 同样要求 `EvidenceExactBundleID`。其余项与所有 Windows 文件残留均保留在 `RecycleBin`。
-- **计划与执行器严格一致（[apps_residual_clean_windows.go](internal/core/apps_residual_clean_windows.go)）**：`dispose` 适配器必须按传入 `Disposal` 分发，不再静默忽略。
+- **计划与执行器严格一致（[apps_residual_clean_windows.go](internal/residuals/apps_residual_clean_windows.go)）**：`dispose` 适配器必须按传入 `Disposal` 分发，不再静默忽略。
 - **跨进程实例锁与卷级索引文件锁（[single_instance_unix.go](internal/platform/single_instance_unix.go)、[disk_index_cache.go](internal/diskindex/disk_index_cache.go)）**：
   - 非 Windows GUI 启动除 MyGo 锁外同步获取 `<dataDir>/QuickCleaner/instance.lock` 排他锁（在 `OnQuit` / `Run` 返回时释放）；
   - `lockDiskIndexVolumeWrite` 在写路径（`persist` 与 spill 发布）先完成前置校验并确保缓存目录存在后，再附加 `base + ".lock"` 跨进程锁并在锁超时时 fail-closed 返回错误；只读 `Load` 仅持进程内 `lockDiskIndexVolume` 锁，绝不创建或写入任何文件（含 `.lock`）；`PruneOrphansKeeping` 随孤儿卷一并清理 `.lock`。
@@ -35,7 +35,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/apps_residual_clean_test.go::TestOwnershipEvidenceMatrixForDisposalRelaxationAndMacScan`
-- `internal/core/apps_residual_clean_windows_policy_test.go::TestWindowsResidualExecutorMatchesPlanDisposal`
+- `internal/residuals/apps_residual_clean_test.go::TestOwnershipEvidenceMatrixForDisposalRelaxationAndMacScan`
+- `internal/residuals/apps_residual_clean_windows_policy_test.go::TestWindowsResidualExecutorMatchesPlanDisposal`
 - `internal/diskindex/disk_index_cache_test.go::TestDiskIndexCacheReadOnlyLoadNoLockAndWriteLockContention`
 - `internal/platform/file_lock_unix_test.go::TestAcquireFileLockContentionAndUnixSingleInstance`

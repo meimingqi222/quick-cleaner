@@ -135,6 +135,39 @@ func (p *CleanupPlan) RuleID() string {
 	return p.rule.ID()
 }
 
+func (p *CleanupPlan) Rule() RuleRef {
+	if p == nil {
+		return RuleRef{}
+	}
+	return p.rule
+}
+
+func (p *CleanupPlan) Installation() *InstallationInstance {
+	if p == nil {
+		return nil
+	}
+	return p.installation
+}
+
+func (p *CleanupPlan) SetInstallation(inst *InstallationInstance) {
+	if p != nil {
+		p.installation = inst
+	}
+}
+
+func (p *CleanupPlan) Official() *OfficialOperation {
+	if p == nil {
+		return nil
+	}
+	return p.official
+}
+
+func (p *CleanupPlan) SetOfficial(op *OfficialOperation) {
+	if p != nil {
+		p.official = op
+	}
+}
+
 func (p *CleanupPlan) Blocked() []string {
 	if p == nil {
 		return nil

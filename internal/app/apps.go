@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -28,7 +29,7 @@ func (r *Root) scanApps() {
 	indexes, owner := volumeIndexes(r), r.diskOwner
 	r.start(false, nil, func(ctx context.Context) func() {
 		ctx = withCachedSizes(ctx, owner, indexes)
-		apps, err := core.ListInstalledAppsProgress(ctx, func(partial []core.InstalledApp) {
+		apps, err := residuals.ListInstalledAppsProgress(ctx, func(partial []residuals.InstalledApp) {
 			snapshot := partial
 			r.publish(func() {
 				if r.closed || r.job == nil {
@@ -66,7 +67,7 @@ func (r *Root) scanApps() {
 	})
 }
 
-func (r *Root) kickAppIcons(apps []core.InstalledApp) {
+func (r *Root) kickAppIcons(apps []residuals.InstalledApp) {
 	if r.appIconTried == nil {
 		r.appIconTried = map[string]bool{}
 	}
@@ -146,9 +147,9 @@ func (r *Root) rebuildApps() {
 	r.apps.Apps = nil
 	var total, filtered uint64
 	for _, a := range r.installed {
-		row := view.AppsPageApp{ID: a.ID, Name: a.Name, Version: a.Version, Publisher: a.Publisher, Size: core.FmtSize(a.EstimatedSize), Discovered: a.Discovery != nil, StoreApp: a.IsAppxPackage(), CanUninstall: a.CanUninstall(), HasLocation: a.InstallLocation != nil, ManualUninstall: core.RequiresManualUninstall(a), UninstallDeletesData: core.UninstallDeletesUserData(a)}
+		row := view.AppsPageApp{ID: a.ID, Name: a.Name, Version: a.Version, Publisher: a.Publisher, Size: core.FmtSize(a.EstimatedSize), Discovered: a.Discovery != nil, StoreApp: a.IsAppxPackage(), CanUninstall: a.CanUninstall(), HasLocation: a.InstallLocation != nil, ManualUninstall: residuals.RequiresManualUninstall(a), UninstallDeletesData: residuals.UninstallDeletesUserData(a)}
 		if a.Suite != nil {
-			row.DeadRegistrations = len(core.DeadSuiteProducts(context.Background(), a.Suite.ID))
+			row.DeadRegistrations = len(residuals.DeadSuiteProducts(context.Background(), a.Suite.ID))
 		}
 		row.Icon = r.appIcons[a.ID]
 		if a.LastUsedDate != nil {
@@ -160,10 +161,10 @@ func (r *Root) rebuildApps() {
 		r.apps.Apps = append(r.apps.Apps, row)
 		total += a.EstimatedSize
 	}
-	r.apps.View = core.FilterAndSortApps(r.installed, r.apps.Preset, r.apps.Search, r.apps.Sort)
+	r.apps.View = residuals.FilterAndSortApps(r.installed, r.apps.Preset, r.apps.Search, r.apps.Sort)
 	r.apps.StaleCount = 0
 	for _, a := range r.installed {
-		if core.IsRarelyUsed(a, core.NowUnixSecs()) {
+		if residuals.IsRarelyUsed(a, residuals.NowUnixSecs()) {
 			r.apps.StaleCount++
 		}
 	}
@@ -176,7 +177,7 @@ func (r *Root) rebuildApps() {
 // dropAppFromList removes a row whose program is verified gone and invalidates
 // the disk views that still count its files.
 func (r *Root) dropAppFromList(id string) {
-	r.installed = slices.DeleteFunc(r.installed, func(inst core.InstalledApp) bool { return inst.ID == id })
+	r.installed = slices.DeleteFunc(r.installed, func(inst residuals.InstalledApp) bool { return inst.ID == id })
 	r.dashboard.AppCount = len(r.installed)
 	r.rebuildApps()
 	r.tree = nil
@@ -188,13 +189,13 @@ func (r *Root) dropAppFromList(id string) {
 	r.syncSearchStale()
 }
 
-func (r *Root) findApp(id string) (core.InstalledApp, bool) {
+func (r *Root) findApp(id string) (residuals.InstalledApp, bool) {
 	for _, a := range r.installed {
 		if a.ID == id {
 			return a, true
 		}
 	}
-	return core.InstalledApp{}, false
+	return residuals.InstalledApp{}, false
 }
 
 func (r *Root) appsActions() view.AppsPageActions {
@@ -204,7 +205,7 @@ func (r *Root) appsActions() view.AppsPageActions {
 			if t == view.AppsPageDevEnvironments && !r.devLoaded {
 				r.scanDev()
 			}
-		}, SetPreset: func(p core.AppFilterPreset) { r.apps.Preset = p; r.rebuildApps() }, SetSearch: func(s string) { r.apps.Search = s; r.rebuildApps() }, SortBy: func(c core.AppSortColumn) { r.apps.Sort.Toggle(c); r.rebuildApps() },
+		}, SetPreset: func(p residuals.AppFilterPreset) { r.apps.Preset = p; r.rebuildApps() }, SetSearch: func(s string) { r.apps.Search = s; r.rebuildApps() }, SortBy: func(c residuals.AppSortColumn) { r.apps.Sort.Toggle(c); r.rebuildApps() },
 		RequestUninstall: r.requestUninstall, ScanResiduals: r.scanResiduals, StripDeadRegistrations: r.stripDeadRegistrations, OpenLocation: func(id string) {
 			if a, ok := r.findApp(id); ok && a.InstallLocation != nil {
 				r.open(*a.InstallLocation)
@@ -247,7 +248,7 @@ func (r *Root) requestUninstall(id string) {
 	if !ok || !a.CanUninstall() || r.busy() {
 		return
 	}
-	if core.RequiresManualUninstall(a) {
+	if residuals.RequiresManualUninstall(a) {
 		guide := view.AppsPageApp{Name: a.Name, ManualUninstall: true}
 		r.apps.Notice = core.NewText(guide.UninstallGuidance(view.Chinese), guide.UninstallGuidance(view.English))
 		return
@@ -266,7 +267,7 @@ func (r *Root) requestUninstall(id string) {
 	title := core.NewText(fmt.Sprintf("确认卸载「%s」？", a.Name), fmt.Sprintf("Uninstall \"%s\"?", a.Name))
 	var body core.Text
 	if runtime.GOOS == "darwin" {
-		if spec := core.ReviewedBinaryUninstaller(a.RegistrySubpath); spec != nil {
+		if spec := residuals.ReviewedBinaryUninstaller(a.RegistrySubpath); spec != nil {
 			if spec.Elevated {
 				body = core.NewText(
 					fmt.Sprintf("将调用经代码签名核验的官方卸载程序（需要管理员授权）移除「%s」%s，完成后由你确认清理残留。若官方卸载失败或取消，不会直接删除应用。", a.Name, sizeStr),
@@ -308,7 +309,7 @@ func (r *Root) requestUninstall(id string) {
 	if a.Discovery != nil {
 		detail = core.NewText("未注册 · 卸载并清理", "Unregistered · Uninstall and clean")
 	}
-	if core.UninstallDeletesUserData(a) {
+	if residuals.UninstallDeletesUserData(a) {
 		detail = core.NewText(
 			detail.Get(core.Chinese)+"\n官方卸载操作会删除用户数据。请备份需要保留的内容，例如词库、学习记录和配置，包括存放在自定义目录的数据；残留选择无法阻止该删除。",
 			detail.Get(core.English)+"\nThe official uninstall action deletes user data. Back up anything you need to retain, such as dictionaries, learning records and settings, including data in custom directories; leftover selection cannot prevent this deletion.",
@@ -341,7 +342,7 @@ func (r *Root) requestUninstall(id string) {
 					r.apps.UninstallPhase = view.AppsPageVerifying
 				}
 			})
-			var remaining []core.ResidualItem
+			var remaining []residuals.ResidualItem
 			if err == nil && scanErr == nil && ctx.Err() == nil {
 				remaining, scanErr = verifyResiduals(ctx, frozen.Items)
 			}
@@ -350,7 +351,7 @@ func (r *Root) requestUninstall(id string) {
 				r.apps.Uninstalling = false
 				if err != nil {
 					if a.Suite != nil {
-						core.RecordDeadMSIProduct(a.Suite.ID, err)
+						residuals.RecordDeadMSIProduct(a.Suite.ID, err)
 					}
 					r.apps.Notice = uninstallFailureNotice(err)
 					r.failure(err)
@@ -855,7 +856,7 @@ func (r *Root) stripDeadRegistrations(id string) {
 	if !ok || a.Suite == nil || r.busy() {
 		return
 	}
-	dead := core.DeadSuiteProducts(context.Background(), a.Suite.ID)
+	dead := residuals.DeadSuiteProducts(context.Background(), a.Suite.ID)
 	if len(dead) == 0 {
 		return
 	}
@@ -871,7 +872,7 @@ func (r *Root) stripDeadRegistrations(id string) {
 			failures := []string{}
 			stripped := 0
 			for _, product := range dead {
-				if err := core.StripDeadMSIProduct(ctx, product.ProductCode, a.Suite.ID); err != nil {
+				if err := residuals.StripDeadMSIProduct(ctx, product.ProductCode, a.Suite.ID); err != nil {
 					failures = append(failures, product.ProductName+": "+err.Error())
 					continue
 				}

@@ -5,23 +5,23 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 // 从废纸篓恢复安装后，残留的托盘行和打开的复核都要撤下：再提示清理一个
 // 仍装着的应用，会诱导用户删掉活跃应用的数据。
 func TestReinstalledAppWithdrawsLeftoverRowAndReview(t *testing.T) {
 	r, q := testRoot(t)
-	app := core.InstalledApp{ID: "com.coteditor.CotEditor", Name: "CotEditor"}
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: "p"}, core.ResidualCacheDir)
+	app := residuals.InstalledApp{ID: "com.coteditor.CotEditor", Name: "CotEditor"}
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: "p"}, residuals.ResidualCacheDir)
 	r.trashLeftovers = []trayLeftover{
-		{id: "com.coteditor.coteditor", app: app, result: core.ResidualScanResult{AppName: "CotEditor", Items: []core.ResidualItem{item}}},
-		{id: "orphans", app: core.InstalledApp{Name: "Uninstalled leftovers"}, result: core.ResidualScanResult{Items: []core.ResidualItem{item}}},
+		{id: "com.coteditor.coteditor", app: app, result: residuals.ResidualScanResult{AppName: "CotEditor", Items: []residuals.ResidualItem{item}}},
+		{id: "orphans", app: residuals.InstalledApp{Name: "Uninstalled leftovers"}, result: residuals.ResidualScanResult{Items: []residuals.ResidualItem{item}}},
 	}
 	r.trashSeen["com.coteditor.coteditor"] = true
 	r.trashSeen["orphans"] = true
-	r.showResiduals(core.ResidualScanResult{AppName: "CotEditor", Items: []core.ResidualItem{item}}, &app)
+	r.showResiduals(residuals.ResidualScanResult{AppName: "CotEditor", Items: []residuals.ResidualItem{item}}, &app)
 	cur := map[string]platform.TrashedApp{
 		"com.coteditor.coteditor": {ID: "com.coteditor.coteditor", Name: "CotEditor", Path: "/Applications/CotEditor.app"},
 	}
@@ -45,9 +45,9 @@ func TestReinstalledAppWithdrawsLeftoverRowAndReview(t *testing.T) {
 // 等文件遍历，用户几乎立刻看到反馈。
 func TestUninstallReportSurfacesPendingRowThenFillsIt(t *testing.T) {
 	r, q := testRoot(t)
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: "p"}, core.ResidualCacheDir)
-	r.scanAppResiduals = func(context.Context, core.InstalledApp) (core.ResidualScanResult, error) {
-		return core.ResidualScanResult{AppName: "CotEditor", Items: []core.ResidualItem{item}}, nil
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: "p"}, residuals.ResidualCacheDir)
+	r.scanAppResiduals = func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error) {
+		return residuals.ResidualScanResult{AppName: "CotEditor", Items: []residuals.ResidualItem{item}}, nil
 	}
 	r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
 	r.reportUninstalled(platform.TrashedApp{ID: "com.coteditor.coteditor", Name: "CotEditor", Path: "/.Trash/CotEditor.app"}, true)
@@ -64,8 +64,8 @@ func TestUninstallReportSurfacesPendingRowThenFillsIt(t *testing.T) {
 // 扫不到残留的 pending 行要撤掉，不留空壳。
 func TestUninstallReportDropsPendingRowWithoutLeftovers(t *testing.T) {
 	r, q := testRoot(t)
-	r.scanAppResiduals = func(context.Context, core.InstalledApp) (core.ResidualScanResult, error) {
-		return core.ResidualScanResult{}, nil
+	r.scanAppResiduals = func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error) {
+		return residuals.ResidualScanResult{}, nil
 	}
 	r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
 	r.reportUninstalled(platform.TrashedApp{ID: "com.example.gone", Name: "Gone", Path: "/.Trash/Gone.app"}, true)
@@ -82,10 +82,10 @@ func TestUninstallReportDropsPendingRowWithoutLeftovers(t *testing.T) {
 // 全部不预选，清理按钮灰掉。
 func TestUninstallReportFeedsTrashedBundleLocationToScan(t *testing.T) {
 	r, q := testRoot(t)
-	var scanned core.InstalledApp
-	r.scanAppResiduals = func(_ context.Context, a core.InstalledApp) (core.ResidualScanResult, error) {
+	var scanned residuals.InstalledApp
+	r.scanAppResiduals = func(_ context.Context, a residuals.InstalledApp) (residuals.ResidualScanResult, error) {
 		scanned = a
-		return core.ResidualScanResult{}, nil
+		return residuals.ResidualScanResult{}, nil
 	}
 	r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
 	r.reportUninstalled(platform.TrashedApp{ID: "com.macpaw.cleanmymac5", Name: "CleanMyMac", Path: "/.Trash/CleanMyMac.app"}, true)
@@ -99,11 +99,11 @@ func TestUninstallReportFeedsTrashedBundleLocationToScan(t *testing.T) {
 // 另一个应用的复核不能跟着被误关。
 func TestReinstalledAppLeavesOtherReviewOpen(t *testing.T) {
 	r, q := testRoot(t)
-	other := core.InstalledApp{ID: "com.example.Other", Name: "Other"}
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: "p"}, core.ResidualCacheDir)
-	r.trashLeftovers = []trayLeftover{{id: "com.coteditor.coteditor", app: other, result: core.ResidualScanResult{Items: []core.ResidualItem{item}}}}
+	other := residuals.InstalledApp{ID: "com.example.Other", Name: "Other"}
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: "p"}, residuals.ResidualCacheDir)
+	r.trashLeftovers = []trayLeftover{{id: "com.coteditor.coteditor", app: other, result: residuals.ResidualScanResult{Items: []residuals.ResidualItem{item}}}}
 	r.trashSeen["com.coteditor.coteditor"] = true
-	r.showResiduals(core.ResidualScanResult{AppName: "Other", Items: []core.ResidualItem{item}}, &other)
+	r.showResiduals(residuals.ResidualScanResult{AppName: "Other", Items: []residuals.ResidualItem{item}}, &other)
 	cur := map[string]platform.TrashedApp{
 		"com.coteditor.coteditor": {ID: "com.coteditor.coteditor", Name: "CotEditor", Path: "/Applications/CotEditor.app"},
 	}
@@ -121,9 +121,9 @@ func TestUninstallReportPreservesTrashObservation(t *testing.T) {
 	for _, inTrash := range []bool{false, true} {
 		t.Run(fmt.Sprint(inTrash), func(t *testing.T) {
 			r, q := testRoot(t)
-			item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: "p"}, core.ResidualCacheDir)
-			r.scanAppResiduals = func(context.Context, core.InstalledApp) (core.ResidualScanResult, error) {
-				return core.ResidualScanResult{Items: []core.ResidualItem{item}}, nil
+			item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: "p"}, residuals.ResidualCacheDir)
+			r.scanAppResiduals = func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error) {
+				return residuals.ResidualScanResult{Items: []residuals.ResidualItem{item}}, nil
 			}
 			r.bundleStillInstalled = func(context.Context, string) (bool, bool) { return false, true }
 			r.reportUninstalled(platform.TrashedApp{ID: "com.example.App", Name: "Example"}, inTrash)

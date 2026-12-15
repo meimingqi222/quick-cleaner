@@ -32,12 +32,15 @@ type RuleRef struct {
 	observation  RuleObservation
 }
 
-func clonePlanValue[T any](v T) T {
+// ClonePlanValue deep-copies a JSON-serializable plan value.
+func ClonePlanValue[T any](v T) T {
 	var out T
 	b, _ := json.Marshal(v)
 	_ = json.Unmarshal(b, &out)
 	return out
 }
+
+func clonePlanValue[T any](v T) T { return ClonePlanValue(v) }
 
 type ruleSnapshotCapture struct {
 	origin, frozen *RuleSnapshot
@@ -110,6 +113,10 @@ func (r RuleRef) BlockedReason() string {
 }
 
 func (r RuleRef) ID() string                   { return r.id }
+func (r RuleRef) Origin() *RuleSnapshot        { return r.origin }
+func (r RuleRef) Snapshot() *RuleSnapshot      { return r.snapshot }
+func (r RuleRef) Scope() string                { return r.scope }
+func (r RuleRef) ContributorsCount() int       { return len(r.contributors) }
 func (r RuleRef) Observation() RuleObservation { return clonePlanValue(r.observation) }
 func (r RuleRef) Merge(other RuleRef) RuleRef {
 	if reflect.DeepEqual(r, other) {

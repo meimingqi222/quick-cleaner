@@ -59,10 +59,10 @@ Factory Desktop 0.208.0（Squirrel 安装）卸载后的残留复核把一批别
 
 ## Verification
 
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualSingleWordNameNeedsTokenBoundary`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualScanAndPostUninstallVerification`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualSingleWordNameNeedsTokenBoundary`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualExeEvidenceRequiresExactNonGenericBasename`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualFactoryDoesNotClaimFormatFactoryOrUpdaterTasks`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualScanAndPostUninstallVerification`
 
 Proved: 制造型红跑分别只撤一处防护。恢复通用 executable 弱证据后，
 `Rogue Update` 计划任务被误报，证据

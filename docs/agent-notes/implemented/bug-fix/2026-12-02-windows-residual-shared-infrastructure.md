@@ -37,12 +37,12 @@ Status: implemented
 ## Verification
 
 - `internal/cleaner/safety_test.go::TestWindowsSafetyPolicy`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards`
 - `internal/platform/apps_residual_clean_windows_policy_test.go::TestWindowsResidualCleanProtectsSystemRegistryEnvAndTasks`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualRejectsForeignEnvSegmentsAndRunArguments`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualUninstallerRequiresDirectoryOwnership`
-- `internal/core/apps_residual_clean_windows_policy_test.go::TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualRejectsForeignEnvSegmentsAndRunArguments`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualUninstallerRequiresDirectoryOwnership`
+- `internal/residuals/apps_residual_clean_windows_policy_test.go::TestWindowsResidualCleanFilesystemSafetyIdentityAndRecycle`
 - `internal/platform/apps_residual_clean_windows_test.go::TestWindowsResidualCleanRechecksEnvironmentValue`
 
 Proved: natural red (TDD) — running `go test -v ./internal/core -run "TestWindowsSafetyPolicy|TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps|TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards"` before the fix failed all three tests (`claimed user env vars = [OLLAMA_HOME OLLAMA_MULTI Path SHARED_TOOLS], want [OLLAMA_HOME OLLAMA_MULTI]`, `shared uninstaller parent directory claimed wholesale`, and 15 missing protected paths in `TestWindowsSafetyPolicy`), logged in `docs/agent-notes-evidence/2026-12-02-windows-residual-shared-infrastructure-red.log`. After applying the dual-layer scan, safety, rule, and clean guards, all focused core and platform tests passed cleanly, logged in `docs/agent-notes-evidence/2026-12-02-windows-residual-shared-infrastructure-green.log`.

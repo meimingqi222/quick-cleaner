@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 // wingetCodeMask matches the family of exit codes the winget CLI returns
@@ -17,7 +18,7 @@ const wingetCodeFamily = 0x8a150000
 // history record; the page speaks the UI language and carries the exit code so the
 // failure can still be reported to support.
 func uninstallFailureNotice(err error) core.Text {
-	var suiteStep *core.SuiteStepError
+	var suiteStep *residuals.SuiteStepError
 	if errors.As(err, &suiteStep) {
 		code := fmt.Sprintf("%#x", suiteStep.ExitCode)
 		return core.NewText(
@@ -25,28 +26,28 @@ func uninstallFailureNotice(err error) core.Text {
 			fmt.Sprintf("MSI recovery uninstall failed for component \"%s\" (%s); later components were stopped and no file-deletion fallback was used. Completed components are not rolled back. Close related programs and retry.", suiteStep.ProductName, code),
 		)
 	}
-	var suiteIncomplete *core.SuiteStepIncompleteError
+	var suiteIncomplete *residuals.SuiteStepIncompleteError
 	if errors.As(err, &suiteIncomplete) {
 		return core.NewText(
 			fmt.Sprintf("组件「%s」的卸载程序已退出，但 Windows Installer 仍显示它已安装；已停止后续组件，未使用删除文件兜底。", suiteIncomplete.ProductName),
 			fmt.Sprintf("The uninstaller for component \"%s\" exited, but Windows Installer still reports it as installed; later components were stopped and no file-deletion fallback was used.", suiteIncomplete.ProductName),
 		)
 	}
-	var suiteCache *core.SuiteCacheInvalidError
+	var suiteCache *residuals.SuiteCacheInvalidError
 	if errors.As(err, &suiteCache) {
 		return core.NewText(
 			fmt.Sprintf("组件「%s」的 Windows Installer 缓存缺失或已变化；已停止恢复卸载，未使用删除文件兜底。", suiteCache.ProductName),
 			fmt.Sprintf("The Windows Installer cache for component \"%s\" is missing or changed; recovery uninstall stopped and no file-deletion fallback was used.", suiteCache.ProductName),
 		)
 	}
-	var suiteReboot *core.SuiteRebootRequiredError
+	var suiteReboot *residuals.SuiteRebootRequiredError
 	if errors.As(err, &suiteReboot) {
 		return core.NewText(
 			fmt.Sprintf("组件「%s」卸载后需要重启；请重启系统，然后再运行恢复卸载。未使用删除文件兜底。", suiteReboot.ProductName),
 			fmt.Sprintf("Component \"%s\" requires a reboot. Restart Windows, then run recovery uninstall again. No file-deletion fallback was used.", suiteReboot.ProductName),
 		)
 	}
-	var appxErr *core.AppxUninstallError
+	var appxErr *residuals.AppxUninstallError
 	if errors.As(err, &appxErr) {
 		code := fmt.Sprintf("%#x", appxErr.Code)
 		return core.NewText(
@@ -54,7 +55,7 @@ func uninstallFailureNotice(err error) core.Text {
 			fmt.Sprintf("Windows Package Manager failed to uninstall the Store app (%s); nothing was deleted. Close the app and retry, or remove it from Settings → Apps.", code),
 		)
 	}
-	var exited *core.UninstallerExitError
+	var exited *residuals.UninstallerExitError
 	if errors.As(err, &exited) {
 		code := fmt.Sprintf("%#x", exited.Code)
 		if exited.Code&wingetCodeMask == wingetCodeFamily {
@@ -78,13 +79,13 @@ func uninstallFailureNotice(err error) core.Text {
 	}
 	// winget 指令不能指给「设置 → 应用」：它的 UninstallString 就是同一条
 	// `winget uninstall` 命令，指过去只会再撞一次同样的拒绝。
-	if errors.Is(err, core.ErrUninstallNotSettled) {
+	if errors.Is(err, residuals.ErrUninstallNotSettled) {
 		return core.NewText(
 			"卸载器已退出，但安装没有落定；文件可能仍被占用。请退出该应用后重试。",
 			"The uninstaller exited but the installation did not settle; files may still be in use. Quit the app and retry.",
 		)
 	}
-	var registered *core.StillRegisteredError
+	var registered *residuals.StillRegisteredError
 	if errors.As(err, &registered) {
 		return core.NewText(
 			fmt.Sprintf("卸载器已退出，但「%s」仍登记在应用列表里。请到「设置 → 应用」确认后再处理。", registered.Name),

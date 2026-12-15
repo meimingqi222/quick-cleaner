@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/apps_suite.go` 的套件聚合增加 `SuiteRecoveryUninstalled` 状态：当 profile 匹配的 MSI 产品全部消失、但 profile 的强安装证据（`InstallDirs`）仍在盘上时，仍然产出套件行。该行的语义与正常套件行严格区分：
+`internal/residuals/apps_suite.go` 的套件聚合增加 `SuiteRecoveryUninstalled` 状态：当 profile 匹配的 MSI 产品全部消失、但 profile 的强安装证据（`InstallDirs`）仍在盘上时，仍然产出套件行。该行的语义与正常套件行严格区分：
 
 - `State = SuiteRecoveryUninstalled`，`CanRecover()` 为 false，卸载按钮不可用，核心执行器同样拒绝（双重保险）；
 - `InstallLocations` 照常填充，行的大小测量、残留扫描输入与卸载前一致；
@@ -28,7 +28,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/apps_suite_test.go::TestSuiteRowSurvivesProductRemovalWhenInstallEvidenceRemains`
-- `internal/core/apps_suite_test.go::TestSuiteRowGoneWhenNoProductsAndNoEvidence`
+- `internal/residuals/apps_suite_test.go::TestSuiteRowSurvivesProductRemovalWhenInstallEvidenceRemains`
+- `internal/residuals/apps_suite_test.go::TestSuiteRowGoneWhenNoProductsAndNoEvidence`
 
 Proved: 制造型红跑。注入式重构后、行为实现前，测试红成 `suites=0, want 1 residual-pending row`，见 `docs/agent-notes-evidence/2026-11-30-suite-residual-row-red.log`；实现后两条同 focused 测试转绿，见 `docs/agent-notes-evidence/2026-11-30-suite-residual-row-green.log`。真机复验：VS2012 全部产品卸载后，套件行以 state=3（Uninstalled）、canUninstall=false、指向留存安装目录的形态重新出现在聚合结果中。

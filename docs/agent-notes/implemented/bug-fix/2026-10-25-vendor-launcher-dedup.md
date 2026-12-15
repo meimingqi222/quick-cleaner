@@ -14,7 +14,7 @@ launcher is outside the registered install directory, so the subtree check in
 
 ## Decision
 
-`internal/core/apps_discovery.go` skips a shortcut candidate when a registered
+`internal/residuals/apps_discovery.go` skips a shortcut candidate when a registered
 app with a known install location claims it. Both conditions must hold:
 
 - the shortcut name equals the registered display name without its trailing
@@ -42,7 +42,7 @@ stays listed.
 
 ## Verification
 
-- `internal/core/apps_discovery_test.go::TestAppDiscoveryVendorLauncherBelongsToRegisteredApp`
+- `internal/residuals/apps_discovery_test.go::TestAppDiscoveryVendorLauncherBelongsToRegisteredApp`
 
 Proved: before the fix, the test failed at `vendor launcher listed as a
 separate app`, listing both launchers; see

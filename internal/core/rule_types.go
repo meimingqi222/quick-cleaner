@@ -8,7 +8,6 @@ type SourceAction string
 type SourceCompletion string
 type RuleSafety string
 type RuleGroup string
-type ResidualSource string
 type Shell string
 
 type RuleBundle struct {

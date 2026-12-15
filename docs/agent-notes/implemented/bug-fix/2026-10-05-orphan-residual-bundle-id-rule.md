@@ -141,7 +141,7 @@ authority.
 
 Additional regression bindings (2026-11-09):
 
-- `internal/core/apps_orphans_test.go::TestOrphanScanAttributesSharedSDKParentsByChildOnly`
+- `internal/residuals/apps_orphans_test.go::TestOrphanScanAttributesSharedSDKParentsByChildOnly`
 - `internal/ui/leftover_alert_test.go::TestLeftoverGroupsSeparateOwnershipFromAuthorization`
 - `internal/app/tray_leftover_info_test.go::TestTrayLeftoverInfosSeparatesReviewFromAuthorization`
 - `internal/ui/leftover_alert_test.go::TestLeftoverAlertReportsObservedStatusAndAuthorization`
@@ -201,10 +201,10 @@ review_dirs 的精确应用子目录仍可人工选择，orphan_excluded_dirs �
 「所有非系统白名单路径一律拒绝提权」断言被纠正为允许已复核的普通安全目标，
 受保护根、被替换目标、新鲜数据库的反向断言仍必须拒绝。
 
-- `internal/core/apps_residual_scan_test.go::TestMacAppResidualScanExcludesSharedSDKParents`
-- `internal/core/apps_residual_clean_test.go::TestMacResidualElevationAcceptsPermissionOnlyTarget`
-- `internal/core/apps_residual_clean_test.go::TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards`
-- `internal/core/apps_residual_clean_test.go::TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation`
+- `internal/residuals/apps_residual_scan_test.go::TestMacAppResidualScanExcludesSharedSDKParents`
+- `internal/residuals/apps_residual_clean_test.go::TestMacResidualElevationAcceptsPermissionOnlyTarget`
+- `internal/residuals/apps_residual_clean_test.go::TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards`
+- `internal/residuals/apps_residual_clean_test.go::TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation`
 
 Proved: natural red — 按应用扫描认领了三个共享 SDK 父目录，普通权限不足目标已经
 进入 elevated 回调却仍被 allowed=false 拒绝。断言失败及同 focused 绿跑分别见

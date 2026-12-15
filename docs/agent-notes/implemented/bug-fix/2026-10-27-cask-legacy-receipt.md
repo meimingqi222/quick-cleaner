@@ -33,7 +33,7 @@ vs 别名根」的文本前缀比较直接判成 `evidence escapes root`。
 ## Decision
 
 **收据缺失是「更早的安装」，不是「记录损坏」。** 两条实现（Rust 参照树
-`src/platform/macos/cask_uninstall.rs` 与 Go 产品 `internal/core/apps_cask_uninstall.go`）
+`src/platform/macos/cask_uninstall.rs` 与 Go 产品 `internal/residuals/apps_cask_uninstall.go`）
 都改成：`INSTALL_RECEIPT.json` 不存在时按空收据继续读数，其余照旧。这条记录仍然入表，
 仍然凭清单里的 `app` artifact 认领归属（所以真正属于它的应用依然会被它挡住，不会被别的
 cask 误卸），但它拿不到 `source` 证据，`Supported` 恒为 false，**永不授权卸载**。
@@ -64,7 +64,7 @@ cask 误卸），但它拿不到 `source` 证据，`Supported` 恒为 false，**
 
 ## Verification
 
-- `internal/core/apps_cask_uninstall_test.go::TestAppCaskUninstallerIgnoresReceiptlessLegacyCasks`
+- `internal/residuals/apps_cask_uninstall_test.go::TestAppCaskUninstallerIgnoresReceiptlessLegacyCasks`
 - `src/platform/macos/cask_uninstall.rs::receiptless_legacy_cask_stays_listed_without_uninstall_authority`
 
 Proved: 修复前在 `TestAppCaskUninstallerIgnoresReceiptlessLegacyCasks` 上自然红跑，报的正是

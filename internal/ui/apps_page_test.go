@@ -9,17 +9,18 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 func appsPageFixture() AppsPage {
-	return AppsPage{Language: English, TotalSize: "2 GB", FilteredSize: "2 GB", StaleCount: 1, Sort: core.DefaultAppSortState(),
+	return AppsPage{Language: English, TotalSize: "2 GB", FilteredSize: "2 GB", StaleCount: 1, Sort: residuals.DefaultAppSortState(),
 		Apps: []AppsPageApp{{ID: "alpha", Name: "Alpha", Version: "1.2", Publisher: "Acme", LastUsed: "2026-10-20", InstalledDate: "2026-09-01", Size: "2 GB", CanUninstall: true, HasLocation: true}}, View: []int{0}}
 }
 
 func TestAppsPageControlsAndSnapshot(t *testing.T) {
 	s := appsPageFixture()
 	original := s.Apps[0]
-	uninstalls, residuals := 0, 0
+	uninstalls, residualScans := 0, 0
 	a := AppsPageActions{
 		RequestUninstall: func(id string) {
 			if id != "alpha" {
@@ -31,10 +32,10 @@ func TestAppsPageControlsAndSnapshot(t *testing.T) {
 			if id != "alpha" {
 				t.Fatal(id)
 			}
-			residuals++
+			residualScans++
 		},
-		SetPreset:             func(p core.AppFilterPreset) { s.Preset = p; s.View = nil },
-		SortBy:                func(col core.AppSortColumn) { s.Sort.Toggle(col) },
+		SetPreset:             func(p residuals.AppFilterPreset) { s.Preset = p; s.View = nil },
+		SortBy:                func(col residuals.AppSortColumn) { s.Sort.Toggle(col) },
 		SetSearch:             func(q string) { s.Search = q },
 		SetTab:                func(tab AppsPageTab) { s.Tab = tab },
 		RenderDevEnvironments: func(c *ui.Context) { ui.Text(c, "parent dev page") },
@@ -50,8 +51,8 @@ func TestAppsPageControlsAndSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if uninstalls != 1 || residuals != 1 || s.Sort.Column != core.AppSortPublisher {
-		t.Fatalf("callbacks: %d %d %+v", uninstalls, residuals, s.Sort)
+	if uninstalls != 1 || residualScans != 1 || s.Sort.Column != residuals.AppSortPublisher {
+		t.Fatalf("callbacks: %d %d %+v", uninstalls, residualScans, s.Sort)
 	}
 	if err := tt.Click("Search apps by name or publisher…"); err != nil {
 		t.Fatal(err)
@@ -73,7 +74,7 @@ func TestAppsPageControlsAndSnapshot(t *testing.T) {
 	if err := tt.Click("Large Apps (>500MB)"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Preset != core.AppFilterLarge || !tt.HasText("No matching applications found") || tt.HasText("Alpha") {
+	if s.Preset != residuals.AppFilterLarge || !tt.HasText("No matching applications found") || tt.HasText("Alpha") {
 		t.Fatal("parent filter view not reflected")
 	}
 	if err := tt.Click("Dev Environments"); err != nil {
@@ -186,7 +187,7 @@ func TestAppsPageResidualReviewAndActionBar(t *testing.T) {
 	s.ResidualAppName = "Alpha"
 	s.ResidualSize = "12 MB"
 	s.SelectedSize = "12 MB"
-	s.Residuals = []AppsPageResidual{{ID: "cache", Path: "/Users/test/Cache/Alpha", Size: "12 MB", Confidence: core.Certain, Source: core.ResidualCacheDir, Kind: core.ResidualDirectory, Selected: true}}
+	s.Residuals = []AppsPageResidual{{ID: "cache", Path: "/Users/test/Cache/Alpha", Size: "12 MB", Confidence: residuals.Certain, Source: residuals.ResidualCacheDir, Kind: residuals.ResidualDirectory, Selected: true}}
 	clean, closed, recommended, all, clear := 0, 0, 0, 0, 0
 	a := AppsPageActions{CleanSelectedResiduals: func() { clean++ }, CloseResiduals: func() { closed++ }, SelectRecommended: func() { recommended++ }, SelectAllResiduals: func() { all++ }, ClearResidualSelection: func() { clear++ }, SetResidualSelected: func(id string, on bool) {
 		if id != "cache" {
@@ -349,7 +350,7 @@ func TestAppsPageManualAndOrphanReview(t *testing.T) {
 		s.OrphanLeftovers = true
 		s.SelectedSize = "0 B"
 		s.Notice = core.NewText("需重启后由系统清除", "Requires restart; the system will remove it")
-		s.Residuals = []AppsPageResidual{{ID: "extension", Path: "com.example.extension", Kind: core.ResidualSystemExtension, Source: core.ResidualExtensionSource, Manual: true, Selected: true}}
+		s.Residuals = []AppsPageResidual{{ID: "extension", Path: "com.example.extension", Kind: residuals.ResidualSystemExtension, Source: residuals.ResidualExtensionSource, Manual: true, Selected: true}}
 		opened, cleaned := 0, 0
 		tt := ui.NewTester(func(c *ui.Context) {
 			s.RenderContent(c, AppsPageActions{OpenSystemExtensionSettings: func() { opened++ }, CleanSelectedResiduals: func() { cleaned++ }})
@@ -413,12 +414,12 @@ func TestAppsPageOccupancyBannerStates(t *testing.T) {
 	long := strings.Repeat("p", 90)
 	for _, tc := range []struct {
 		lang   Language
-		occ    core.ResidualOccupancy
+		occ    residuals.ResidualOccupancy
 		want   []string
 		absent []string
 	}{
-		{English, core.ResidualOccupancy{}, nil, []string{"Background processes are still running", "Launch-at-login items are still registered"}},
-		{English, core.ResidualOccupancy{Processes: []string{long, "beta", "gamma", "delta"}, LaunchdLabels: []string{"com.a", "com.b", "com.c", "com.d"}}, []string{
+		{English, residuals.ResidualOccupancy{}, nil, []string{"Background processes are still running", "Launch-at-login items are still registered"}},
+		{English, residuals.ResidualOccupancy{Processes: []string{long, "beta", "gamma", "delta"}, LaunchdLabels: []string{"com.a", "com.b", "com.c", "com.d"}}, []string{
 			"Background processes are still running — database residue will fail to delete",
 			"· " + strings.Repeat("p", 78),
 			"· beta",
@@ -427,7 +428,7 @@ func TestAppsPageOccupancyBannerStates(t *testing.T) {
 			"…and 2 more",
 			"Quit the app completely (menu bar and background agents included), then clean again",
 		}, []string{"Launch-at-login items are still registered", "· delta", "com.d"}},
-		{Chinese, core.ResidualOccupancy{LaunchdLabels: []string{"com.only"}}, []string{
+		{Chinese, residuals.ResidualOccupancy{LaunchdLabels: []string{"com.only"}}, []string{
 			"该应用仍登记着开机自启项（当前未在运行），残留清理后可能随登录回归",
 			"· launchd 仍有登记（可能开机自启）：com.only",
 			"退出应用不会移除开机自启项：到「系统设置 → 通用 → 登录项」里把它移除，再重新清理",
@@ -437,7 +438,7 @@ func TestAppsPageOccupancyBannerStates(t *testing.T) {
 		s.Language = tc.lang
 		s.ResidualsOpen = true
 		s.Occupancy = tc.occ
-		s.Residuals = []AppsPageResidual{{ID: "cache", Path: "/tmp/Alpha", Size: "1 B", Confidence: core.Certain, Source: core.ResidualCacheDir, Kind: core.ResidualDirectory}}
+		s.Residuals = []AppsPageResidual{{ID: "cache", Path: "/tmp/Alpha", Size: "1 B", Confidence: residuals.Certain, Source: residuals.ResidualCacheDir, Kind: residuals.ResidualDirectory}}
 		tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, AppsPageActions{}) }, 1280, 800)
 		for _, label := range tc.want {
 			if !tt.HasText(label) {
@@ -459,7 +460,7 @@ func TestResidualReviewKeepsActionsInsideDialog(t *testing.T) {
 	s.ResidualAppName = "Visual Studio Code"
 	s.ResidualSize = "1.10 GB"
 	s.SelectedSize = "3.6 MB"
-	s.Occupancy = core.ResidualOccupancy{
+	s.Occupancy = residuals.ResidualOccupancy{
 		Processes: []string{
 			"92678 /Applications/Visual Studio Code.app/Contents/MacOS/Code",
 			"92897 /Applications/Visual Studio Code.app/Contents/Frameworks/Electron Framework",
@@ -470,7 +471,7 @@ func TestResidualReviewKeepsActionsInsideDialog(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		s.Residuals = append(s.Residuals, AppsPageResidual{
 			ID: fmt.Sprint(i), Path: fmt.Sprintf("/Users/yuqiang/Library/HTTPStorages/com.microsoft.VSCode.helper-%d", i),
-			Size: "631 KB", Confidence: core.Certain, Source: core.ResidualCacheDir, Kind: core.ResidualDirectory, Selected: true,
+			Size: "631 KB", Confidence: residuals.Certain, Source: residuals.ResidualCacheDir, Kind: residuals.ResidualDirectory, Selected: true,
 		})
 	}
 	tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, AppsPageActions{}) }, 1280, 800)
@@ -543,7 +544,7 @@ func TestResidualNoticeStaysInThePanel(t *testing.T) {
 		t.Fatalf("panel explanation painted on the page body: %v", tt.Texts())
 	}
 	s.ResidualsOpen = true
-	s.Residuals = []AppsPageResidual{{ID: "cache", Path: "p", Size: "1 MB", Confidence: core.Certain, Source: core.ResidualCacheDir, Kind: core.ResidualDirectory, Selected: true}}
+	s.Residuals = []AppsPageResidual{{ID: "cache", Path: "p", Size: "1 MB", Confidence: residuals.Certain, Source: residuals.ResidualCacheDir, Kind: residuals.ResidualDirectory, Selected: true}}
 	tt.Frame()
 	if !tt.HasText(text) {
 		t.Fatalf("panel lost its explanation: %v", tt.Texts())
@@ -557,13 +558,13 @@ func TestResidualGuaranteeIsNotDrawnAsAWarning(t *testing.T) {
 	s := appsPageFixture()
 	s.ResidualsOpen = true
 	s.Residuals = []AppsPageResidual{
-		{ID: "a", Path: "/tmp/a", Size: "4 KB", Confidence: core.Certain, Source: core.ResidualCacheDir, Kind: core.ResidualFile, Selected: true},
-		{ID: "b", Path: "/tmp/b", Size: "1 MB", Confidence: core.Certain, Source: core.ResidualCacheDir, Kind: core.ResidualDirectory, Selected: true},
+		{ID: "a", Path: "/tmp/a", Size: "4 KB", Confidence: residuals.Certain, Source: residuals.ResidualCacheDir, Kind: residuals.ResidualFile, Selected: true},
+		{ID: "b", Path: "/tmp/b", Size: "1 MB", Confidence: residuals.Certain, Source: residuals.ResidualCacheDir, Kind: residuals.ResidualDirectory, Selected: true},
 	}
 	guarantee := "Before deleting, each selected item is checked again."
 	s.ResidualNotice = core.NewText("勾选的项目在删除前会再确认一次。", guarantee)
 	s.Notice = core.NewText("", "")
-	s.Occupancy = core.ResidualOccupancy{}
+	s.Occupancy = residuals.ResidualOccupancy{}
 	tt := ui.NewTester(func(c *ui.Context) { s.RenderContent(c, AppsPageActions{}) }, 1280, 800)
 	rect, found := tt.Find(guarantee)
 	if !found {

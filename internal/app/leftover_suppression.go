@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 // orphanRowID is the tray/review identity of the background orphan batch. It
@@ -20,7 +21,7 @@ const orphanRowID = "orphans"
 // orphanBatchFingerprint identifies one owner+path set. Byte counts and order
 // are excluded: a rescan that only writes more data into the same directories
 // must keep the user's selection and suppression state.
-func orphanBatchFingerprint(items []core.ResidualItem) string {
+func orphanBatchFingerprint(items []residuals.ResidualItem) string {
 	keys := make([]string, 0, len(items))
 	for _, item := range items {
 		id, ok := item.Owner()
@@ -37,8 +38,8 @@ func orphanBatchFingerprint(items []core.ResidualItem) string {
 // splitOrphanCandidates folds zero-byte entries out of the actionable list.
 // Empty directories reclaim nothing and are not worth an interrupt; the count
 // is kept so the review can still state how many were folded.
-func splitOrphanCandidates(items []core.ResidualItem) (actionable []core.ResidualItem, empty int) {
-	actionable = make([]core.ResidualItem, 0, len(items))
+func splitOrphanCandidates(items []residuals.ResidualItem) (actionable []residuals.ResidualItem, empty int) {
+	actionable = make([]residuals.ResidualItem, 0, len(items))
 	for _, item := range items {
 		if item.Size() == 0 {
 			empty++
@@ -116,7 +117,7 @@ func (r *Root) suppressedOrphanBatches() []suppressedOrphanEntry {
 // one-shot behaviour and are left alone.
 func (r *Root) snoozeLeftover(id string, hours int) {
 	l := r.findLeftover(id)
-	if l == nil || l.result.Scope != core.ResidualScopeOrphanLeftovers || l.fingerprint == "" {
+	if l == nil || l.result.Scope != residuals.ResidualScopeOrphanLeftovers || l.fingerprint == "" {
 		return
 	}
 	r.setOrphanSnooze(l.fingerprint, l.app.Name, time.Now().Add(time.Duration(hours)*time.Hour))
@@ -126,7 +127,7 @@ func (r *Root) snoozeLeftover(id string, hours int) {
 
 func (r *Root) ignoreLeftover(id string) {
 	l := r.findLeftover(id)
-	if l == nil || l.result.Scope != core.ResidualScopeOrphanLeftovers || l.fingerprint == "" {
+	if l == nil || l.result.Scope != residuals.ResidualScopeOrphanLeftovers || l.fingerprint == "" {
 		return
 	}
 	r.setOrphanIgnore(l.fingerprint, l.app.Name)

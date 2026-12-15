@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -69,10 +69,10 @@ func TestTrayTopMemoryOpensProcessesSortedByMemory(t *testing.T) {
 func TestTrayLeftoverOpensReviewOnce(t *testing.T) {
 	r, _ := testRoot(t)
 	loc := filepath.Join(t.TempDir(), "Example")
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: loc + "/cache"}, core.ResidualCacheDir)
-	app := core.InstalledApp{ID: "com.example.app", Name: "Example", RegistrySubpath: "com.example.app"}
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: loc + "/cache"}, residuals.ResidualCacheDir)
+	app := residuals.InstalledApp{ID: "com.example.app", Name: "Example", RegistrySubpath: "com.example.app"}
 	r.trashLeftovers = []trayLeftover{
-		{id: "com.example.app", app: app, result: core.ResidualScanResult{AppName: "Example", Items: []core.ResidualItem{item}}},
+		{id: "com.example.app", app: app, result: residuals.ResidualScanResult{AppName: "Example", Items: []residuals.ResidualItem{item}}},
 	}
 	r.routeOverview(view.OverviewAction{Kind: view.OverviewReviewLeftovers, Path: "com.example.app"})
 	if !r.apps.ResidualsOpen || r.apps.ResidualAppName != "Example" {
@@ -86,16 +86,16 @@ func TestTrayLeftoverOpensReviewOnce(t *testing.T) {
 func TestTrayLeftoverSelectAllAndSafeOnly(t *testing.T) {
 	r, _ := testRoot(t)
 	dir := t.TempDir()
-	safeItem := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: filepath.Join(dir, "pref.plist")}, core.ResidualPreferenceFile)
-	confirmItem := core.PossibleResidual(core.ResidualKind{Type: core.ResidualFile, Path: filepath.Join(dir, "daemon.plist")}, core.ResidualLaunchDaemon)
-	app := core.InstalledApp{ID: "test.app", Name: "TestApp"}
+	safeItem := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: filepath.Join(dir, "pref.plist")}, residuals.ResidualPreferenceFile)
+	confirmItem := residuals.PossibleResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: filepath.Join(dir, "daemon.plist")}, residuals.ResidualLaunchDaemon)
+	app := residuals.InstalledApp{ID: "test.app", Name: "TestApp"}
 	r.trashLeftovers = []trayLeftover{
 		{
 			id:  "test.app",
 			app: app,
-			result: core.ResidualScanResult{
+			result: residuals.ResidualScanResult{
 				AppName: "TestApp",
-				Items:   []core.ResidualItem{safeItem, confirmItem},
+				Items:   []residuals.ResidualItem{safeItem, confirmItem},
 			},
 		},
 	}
@@ -139,9 +139,9 @@ func TestInAppUninstallMarksTrashSeen(t *testing.T) {
 	r, _ := testRoot(t)
 	loc := "/Applications/Test.app"
 	uninstall := "example-uninstaller"
-	app := core.InstalledApp{ID: "com.test.app", Name: "Test", InstallLocation: &loc, UninstallString: &uninstall}
-	r.installed = []core.InstalledApp{app}
-	r.uninstallApp = func(core.InstalledApp) error { return nil }
+	app := residuals.InstalledApp{ID: "com.test.app", Name: "Test", InstallLocation: &loc, UninstallString: &uninstall}
+	r.installed = []residuals.InstalledApp{app}
+	r.uninstallApp = func(residuals.InstalledApp) error { return nil }
 
 	// Trigger requestUninstall and confirm it
 	r.requestUninstall("com.test.app")

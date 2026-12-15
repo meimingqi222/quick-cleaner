@@ -8,14 +8,15 @@ import (
 	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
-func (r *Root) showResiduals(result core.ResidualScanResult, app *core.InstalledApp) {
+func (r *Root) showResiduals(result residuals.ResidualScanResult, app *residuals.InstalledApp) {
 	r.dismissLeftoverAlert()
 	r.residual, r.residualApp = result, app
 	r.apps.ResidualsOpen = true
-	r.apps.OrphanLeftovers = result.Scope == core.ResidualScopeOrphanLeftovers
+	r.apps.OrphanLeftovers = result.Scope == residuals.ResidualScopeOrphanLeftovers
 	r.apps.ResidualAppName = result.AppName
 	r.apps.Residuals = nil
 	var total uint64
@@ -23,7 +24,7 @@ func (r *Root) showResiduals(result core.ResidualScanResult, app *core.Installed
 	for i, item := range result.Items {
 		_, picked := selected[i]
 		total += item.Size()
-		r.apps.Residuals = append(r.apps.Residuals, view.AppsPageResidual{ID: fmt.Sprint(i), Path: item.Kind.DisplayLabel(), Size: core.FmtSize(item.Size()), Confidence: item.Confidence, Source: item.Source, Kind: item.Kind.Type, Manual: item.Kind.Type == core.ResidualSystemExtension, Selected: picked})
+		r.apps.Residuals = append(r.apps.Residuals, view.AppsPageResidual{ID: fmt.Sprint(i), Path: item.Kind.DisplayLabel(), Size: core.FmtSize(item.Size()), Confidence: item.Confidence, Source: item.Source, Kind: item.Kind.Type, Manual: item.Kind.Type == residuals.ResidualSystemExtension, Selected: picked})
 	}
 	r.apps.ResidualSize = core.FmtSize(total)
 	r.residualSummary()
@@ -45,9 +46,9 @@ func (r *Root) showResiduals(result core.ResidualScanResult, app *core.Installed
 
 const maxResidualLogItems = 200
 
-func formatResidualScanLog(result core.ResidualScanResult, selected map[int]struct{}) []string {
+func formatResidualScanLog(result residuals.ResidualScanResult, selected map[int]struct{}) []string {
 	scope := "卸载残留"
-	if result.Scope == core.ResidualScopeOrphanLeftovers {
+	if result.Scope == residuals.ResidualScopeOrphanLeftovers {
 		scope = "孤儿残留"
 	}
 	var total uint64
@@ -80,7 +81,7 @@ func (r *Root) closeResiduals() {
 	r.apps.ResidualsOpen = false
 	r.apps.Residuals = nil
 	r.apps.ResidualSize, r.apps.SelectedSize = "0 B", "0 B"
-	r.apps.Occupancy = core.ResidualOccupancy{}
+	r.apps.Occupancy = residuals.ResidualOccupancy{}
 	r.apps.ResidualNotice = core.Text{}
 }
 
@@ -134,7 +135,7 @@ func (r *Root) requestResidualClean() {
 	if r.busy() {
 		return
 	}
-	var items []core.ResidualItem
+	var items []residuals.ResidualItem
 	var labels []string
 	var totalBytes uint64
 	picked := map[int]struct{}{}
@@ -166,7 +167,7 @@ func (r *Root) requestResidualClean() {
 	p := core.NewCleanProgress(uint64(len(items)), totalBytes)
 	r.start(true, p, func(ctx context.Context) func() {
 		allowed := false
-		if scope == core.ResidualScopeOrphanLeftovers {
+		if scope == residuals.ResidualScopeOrphanLeftovers {
 			allowed = orphanAbsent(ctx, items)
 		} else if app != nil {
 			allowed = r.residualAuthority(ctx, *app, items)
@@ -194,7 +195,7 @@ func (r *Root) requestResidualClean() {
 		report := r.cleanResiduals(ctx, slices.Clone(items), p, owners...)
 		// Verification is limited to reviewed candidates, never a fresh discovery.
 		remaining, err := r.verifyResiduals(ctx, items)
-		programsGone := app != nil && app.Discovery != nil && core.DiscoveredProgramFilesAbsent(*app.Discovery)
+		programsGone := app != nil && app.Discovery != nil && residuals.DiscoveredProgramFilesAbsent(*app.Discovery)
 		return func() {
 			r.apps.Cleaning = false
 			r.finishCleanup("clean_residuals", labels, report, p)
@@ -210,18 +211,18 @@ func (r *Root) requestResidualClean() {
 			// The counts are reported above and the scan entry can list leftovers again.
 			r.residual.Items = remaining
 			r.apps.Notice = core.Text{}
-			if scope != core.ResidualScopeApp || app == nil {
+			if scope != residuals.ResidualScopeApp || app == nil {
 				return
 			}
 			// "Remove" and force-uninstall reach completion only here. Discovered
 			// apps prove it by their captured program paths, never by residual
 			// source labels, which deduplication and rescans do not preserve.
-			follow := core.FollowUpResidualClean(restoreItems, picked, func(item core.ResidualItem) bool {
-				return slices.ContainsFunc(remaining, func(left core.ResidualItem) bool { return left.Kind == item.Kind })
+			follow := residuals.FollowUpResidualClean(restoreItems, picked, func(item residuals.ResidualItem) bool {
+				return slices.ContainsFunc(remaining, func(left residuals.ResidualItem) bool { return left.Kind == item.Kind })
 			})
 			gone := programsGone
 			if app.Discovery == nil {
-				gone = core.AppGoneAfterResidualClean(restoreItems, follow.LeftoverForApp)
+				gone = residuals.AppGoneAfterResidualClean(restoreItems, follow.LeftoverForApp)
 			}
 			if len(follow.RetryItems) == 0 && gone {
 				r.dropAppFromList(app.ID)

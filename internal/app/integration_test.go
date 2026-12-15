@@ -11,6 +11,7 @@ import (
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -92,13 +93,13 @@ func TestResidualCleanProbesOnlyAfterTheUserStartsIt(t *testing.T) {
 	if err := os.WriteFile(path, []byte("live app data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: path}, core.ResidualCacheDir)
-	app := core.InstalledApp{ID: "example", Name: "Example"}
-	unselected := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: path + "-unselected"}, core.ResidualCacheDir)
-	r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: []core.ResidualItem{item, unselected}}, &app)
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: path}, residuals.ResidualCacheDir)
+	app := residuals.InstalledApp{ID: "example", Name: "Example"}
+	unselected := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: path + "-unselected"}, residuals.ResidualCacheDir)
+	r.showResiduals(residuals.ResidualScanResult{AppName: app.Name, Items: []residuals.ResidualItem{item, unselected}}, &app)
 	r.appsActions().SetResidualSelected("1", false)
 	probes := 0
-	r.residualAuthority = func(_ context.Context, reviewed core.InstalledApp, items []core.ResidualItem) bool {
+	r.residualAuthority = func(_ context.Context, reviewed residuals.InstalledApp, items []residuals.ResidualItem) bool {
 		probes++
 		if reviewed.ID != app.ID || len(items) != 1 || items[0].Kind.Path != path {
 			t.Error("authority gate did not receive exactly the reviewed app and selected targets")
@@ -176,11 +177,11 @@ func TestCacheNormalAndForceRequireDistinctExplicitConfirmations(t *testing.T) {
 
 func TestResidualUserDataRequiresOptInNotPermanentDisabling(t *testing.T) {
 	r, _ := testRoot(t)
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: filepath.Join(t.TempDir(), "user-data")}, core.ResidualContainerDir)
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: filepath.Join(t.TempDir(), "user-data")}, residuals.ResidualContainerDir)
 	item.RequiresConfirmation = true
-	extension := core.CertainResidual(core.ResidualKind{Type: core.ResidualSystemExtension, BundleID: "com.example.driver"}, core.ResidualExtensionSource)
+	extension := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualSystemExtension, BundleID: "com.example.driver"}, residuals.ResidualExtensionSource)
 	extension.RequiresConfirmation = true
-	r.showResiduals(core.ResidualScanResult{Items: []core.ResidualItem{item, extension}}, nil)
+	r.showResiduals(residuals.ResidualScanResult{Items: []residuals.ResidualItem{item, extension}}, nil)
 	a := r.appsActions()
 	if r.apps.Residuals[0].Selected {
 		t.Fatal("user data preselected")

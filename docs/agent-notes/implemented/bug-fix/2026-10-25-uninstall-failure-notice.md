@@ -27,7 +27,7 @@ winget 认为便携包的实际文件哈希与 ARP 登记的对不上（`C:\User
 
 ## Decision
 
-`internal/core/apps_uninstall_registered.go` 把三种已知失败改成类型化错误
+`internal/residuals/apps_uninstall_registered.go` 把三种已知失败改成类型化错误
 （`UninstallerExitError`、`ErrUninstallNotSettled`、`StillRegisteredError`），`Error()` 文案
 保持不变，日志与历史记录照旧。
 
@@ -71,9 +71,9 @@ winget 认为便携包的实际文件哈希与 ARP 登记的对不上（`C:\User
 ## Verification
 
 - `internal/app/uninstall_notice_test.go::TestUninstallFailureNoticeExplainsAndKeepsTheCode`
-- `internal/core/apps_uninstall_registered_test.go::TestRegisteredUninstallRetriesWingetHashMismatchWithForce`
-- `internal/core/apps_uninstall_registered_test.go::TestRegisteredUninstallForceRetryMarksTheFailure`
-- `internal/core/apps_uninstall_registered_test.go::TestWingetForceCommandDoesNotDoubleTheFlag`
+- `internal/residuals/apps_uninstall_registered_test.go::TestRegisteredUninstallRetriesWingetHashMismatchWithForce`
+- `internal/residuals/apps_uninstall_registered_test.go::TestRegisteredUninstallForceRetryMarksTheFailure`
+- `internal/residuals/apps_uninstall_registered_test.go::TestWingetForceCommandDoesNotDoubleTheFlag`
 
 Proved: 只撤掉自动 `--force` 重试分支后，`TestRegisteredUninstallRetriesWingetHashMismatchWithForce`
 红于 `force retry did not recover: uninstaller exited abnormally: exit code: 0x8a150057`，

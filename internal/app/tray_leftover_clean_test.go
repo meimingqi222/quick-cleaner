@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 func TestLeftoverCleanKeepsUnselectedAndManualItems(t *testing.T) {
@@ -15,22 +15,22 @@ func TestLeftoverCleanKeepsUnselectedAndManualItems(t *testing.T) {
 		t.Skip("native residual verification is only available on macOS and Windows")
 	}
 	r, q := testRoot(t)
-	gone := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: filepath.Join(t.TempDir(), "gone")}, core.ResidualCacheDir)
+	gone := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: filepath.Join(t.TempDir(), "gone")}, residuals.ResidualCacheDir)
 	keepPath := filepath.Join(t.TempDir(), "keep")
 	if err := os.WriteFile(keepPath, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	keep := core.PossibleResidual(core.ResidualKind{Type: core.ResidualFile, Path: keepPath, Bytes: 4}, core.ResidualOther)
-	manual := core.CertainResidual(core.ResidualKind{Type: core.ResidualSystemExtension}, core.ResidualOther)
-	r.trashLeftovers = []trayLeftover{{id: "example", app: core.InstalledApp{ID: "example", Name: "Example"}, result: core.ResidualScanResult{Items: []core.ResidualItem{gone, keep, manual}}, selected: map[int]bool{0: true}}}
-	r.residualAuthority = func(context.Context, core.InstalledApp, []core.ResidualItem) bool { return true }
+	keep := residuals.PossibleResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: keepPath, Bytes: 4}, residuals.ResidualOther)
+	manual := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualSystemExtension}, residuals.ResidualOther)
+	r.trashLeftovers = []trayLeftover{{id: "example", app: residuals.InstalledApp{ID: "example", Name: "Example"}, result: residuals.ResidualScanResult{Items: []residuals.ResidualItem{gone, keep, manual}}, selected: map[int]bool{0: true}}}
+	r.residualAuthority = func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool { return true }
 	r.requestLeftoverClean("example")
 	dispatchNext(t, q)
 	if len(r.trashLeftovers) != 1 || len(r.trashLeftovers[0].result.Items) != 2 {
 		t.Fatalf("unselected/manual residuals disappeared: %+v", r.trashLeftovers)
 	}
 	row := r.trashLeftovers[0]
-	if row.cleaning || row.result.Items[0].Kind.Path != keepPath || row.result.Items[1].Kind.Type != core.ResidualSystemExtension {
+	if row.cleaning || row.result.Items[0].Kind.Path != keepPath || row.result.Items[1].Kind.Type != residuals.ResidualSystemExtension {
 		t.Fatalf("wrong remaining row: %+v", row)
 	}
 	if row.selected[0] || row.selected[1] {

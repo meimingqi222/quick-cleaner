@@ -9,7 +9,7 @@ VS2012 的初版套件恢复只靠「发布者 + 版本前缀 + 名称 token」�
 ## Decision
 
 - `internal/platform/apps_registry.go` 保留 Burn bundle 的 `BundleCachePath`/`BundleProviderKey` 事实；`internal/platform/burn_dependency_windows.go` 读取 WiX Burn 官方依赖登记 `HKLM/HKCU:\SOFTWARE\Classes\Installer\Dependencies\<provider>`、默认产品码和 `Dependents` 子键。登记仍只是归组证据，不直接授权删文件。
-- `internal/core/apps_suite.go` 先用 bundle 记录匹配已审计的 legacy VS profile。缓存 bootstrapper 存在时，bundle ARP 行继续走原始官方卸载命令，不制造重复恢复行；其独占链内 MSI 作为实现细节从列表覆盖隐藏。缓存 bootstrapper 缺失时，用 `Dependents == BundleProviderKey` 的精确产品码组套件，而不是靠名称猜。
+- `internal/residuals/apps_suite.go` 先用 bundle 记录匹配已审计的 legacy VS profile。缓存 bootstrapper 存在时，bundle ARP 行继续走原始官方卸载命令，不制造重复恢复行；其独占链内 MSI 作为实现细节从列表覆盖隐藏。缓存 bootstrapper 缺失时，用 `Dependents == BundleProviderKey` 的精确产品码组套件，而不是靠名称猜。
 - 精确证据仍保守：legacy VS 是 machine bundle，只接受 HKLM/per-machine provider；HKCU 用户可写登记不能扩权；同一产品的所有 provider alias 先合并 dependents 再判断所有权；只要任一 alias 被其他 bundle dependent 引用就标 `SuiteProductShared`。名称启发只保护独立共享运行时：`.NET`、SQL Server 本体/运行时、Portable Library/Multi-Targeting Pack、VC++ runtime；名称明确是 Visual Studio 宿主工具（例如 SQL Server Compact 的 VS 工具）不算共享运行时。shared 产品不进恢复卸载序列，也不因其仍登记而阻断后续残留清理。EXE/非 MSI 包不发明卸载方式。每个候选 MSI 仍走原有缓存 MSI ProductCode 校验；任一核心缓存无效则套件不可恢复。
 - profile 只作无 bundle/无依赖登记时的 fallback，并扩展为 VS2012/2013/2015 三代分离。产品名显式提到另一代年份时拒绝归入当前代；已被精确 Burn 证据认领的产品不再进入其他 profile fallback。
 - VS2017+ 明确没有 legacy profile。健康实例继续使用 ARP 中官方 `setup.exe uninstall --installPath ...`；如果现代 Installer 本身缺失，当前策略仍是 fail closed，不把共享 Setup MSI 当作 IDE 卸载链。Microsoft 的 `InstallCleanup.exe` 是 last-resort 且按主版本影响所有实例，不能在用户只选一个实例时静默替代。
@@ -29,19 +29,19 @@ VS2013 缓存 bootstrapper 缺失时，列表出现一个精确套件恢复行�
 ## Verification
 
 - `internal/platform/apps_registry_test.go::TestAppRegistrationFacts`（Burn bundle 字段）
-- `internal/core/apps_suite_test.go::TestVisualStudio2013And2015SuitesStayInSeparateGenerations`
-- `internal/core/apps_suite_test.go::TestModernVisualStudioDoesNotEnterLegacyMSISuiteRecovery`
-- `internal/core/apps_suite_test.go::TestVisualStudioGenerationRejectsForeignYearProducts`
-- `internal/core/apps_suite_test.go::TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing`
-- `internal/core/apps_suite_test.go::TestHealthyBurnBundleKeepsOfficialUninstallerInsteadOfSuite`
-- `internal/core/apps_suite_test.go::TestBurnDependencyCoverageHidesOnlyOwnedImplementationMSIs`
-- `internal/core/apps_suite_test.go::TestBurnDependencyEvidenceMergesAliasesBeforeOwnershipDecision`
-- `internal/core/apps_suite_test.go::TestBurnBundleIdentityRequiresMachineRegistration`
-- `internal/core/apps_suite_test.go::TestBurnHostSpecificSQLToolsAreNotSharedRuntime`
-- `internal/core/apps_suite_test.go::TestSuiteResidualCleanupIgnoresSharedProducts`
-- `internal/core/apps_suite_test.go::TestSuiteFallbackExcludesSharedRuntime`
-- `internal/core/apps_suite_test.go::TestBurnInventoryCoverageMergesProviderAliases`
-- `internal/core/apps_suite_test.go::TestSuiteCleanupRequiresCompleteMSIInventory`
+- `internal/residuals/apps_suite_test.go::TestVisualStudio2013And2015SuitesStayInSeparateGenerations`
+- `internal/residuals/apps_suite_test.go::TestModernVisualStudioDoesNotEnterLegacyMSISuiteRecovery`
+- `internal/residuals/apps_suite_test.go::TestVisualStudioGenerationRejectsForeignYearProducts`
+- `internal/residuals/apps_suite_test.go::TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing`
+- `internal/residuals/apps_suite_test.go::TestHealthyBurnBundleKeepsOfficialUninstallerInsteadOfSuite`
+- `internal/residuals/apps_suite_test.go::TestBurnDependencyCoverageHidesOnlyOwnedImplementationMSIs`
+- `internal/residuals/apps_suite_test.go::TestBurnDependencyEvidenceMergesAliasesBeforeOwnershipDecision`
+- `internal/residuals/apps_suite_test.go::TestBurnBundleIdentityRequiresMachineRegistration`
+- `internal/residuals/apps_suite_test.go::TestBurnHostSpecificSQLToolsAreNotSharedRuntime`
+- `internal/residuals/apps_suite_test.go::TestSuiteResidualCleanupIgnoresSharedProducts`
+- `internal/residuals/apps_suite_test.go::TestSuiteFallbackExcludesSharedRuntime`
+- `internal/residuals/apps_suite_test.go::TestBurnInventoryCoverageMergesProviderAliases`
+- `internal/residuals/apps_suite_test.go::TestSuiteCleanupRequiresCompleteMSIInventory`
 - `internal/platform/msi_windows_test.go::TestMSIPresenceRequiresConfirmedUnknownProduct`
 
 Proved: 制造型红跑撤掉精确 Burn 产品选择后，`TestBurnDependencyEvidenceBuildsExactSuiteWhenBundleCacheMissing` 红成 `suites=0, want exact burn suite`，见 `docs/agent-notes-evidence/2026-11-30-burn-exact-red.log`；恢复后同 focused 集绿，见 `docs/agent-notes-evidence/2026-11-30-burn-exact-green.log`。

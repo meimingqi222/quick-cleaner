@@ -94,7 +94,7 @@ cargo clippy --all-targets -- -D warnings 均通过；cargo test --lib 为 811 p
 `com.example.app.helper.editor` 不能借此被当成本应用的 Certain 残留。
 Go 与 Rust 共同遵守该边界；完整 ID、封闭 helper 与 UUID 匹配保持。
 
-- `internal/core/apps_residual_scan_test.go::TestMacAtomicTempSuffixDoesNotClaimSiblingProducts`
+- `internal/residuals/apps_residual_scan_test.go::TestMacAtomicTempSuffixDoesNotClaimSiblingProducts`
 - `src/platform/macos/residuals.rs::atomic_temp_suffix_does_not_claim_sibling_products`
 
 Proved: 修复前 Go 测试实际列出三个 sibling product claimed 错误，Rust 测试在

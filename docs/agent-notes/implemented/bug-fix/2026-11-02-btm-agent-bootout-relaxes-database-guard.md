@@ -59,9 +59,9 @@ SMAppService 注册的 helper 残留第一次可真正清掉；首次清理即�
 
 ## Verification
 
-- `internal/core/apps_residual_clean_test.go::TestMacResidualCleanupBootsOwnedLaunchdJobAndDropsFreshDatabase`
-- `internal/core/apps_residual_clean_test.go::TestResidualLabelOwnedByComponentBoundary`
-- `internal/core/macos_text_test.go::TestMacResidualCommandEvidence`
+- `internal/residuals/apps_residual_clean_test.go::TestMacResidualCleanupBootsOwnedLaunchdJobAndDropsFreshDatabase`
+- `internal/residuals/apps_residual_clean_test.go::TestResidualLabelOwnedByComponentBoundary`
+- `internal/residuals/macos_text_test.go::TestMacResidualCommandEvidence`
 
 Proved: 撤掉 booted 放宽逻辑后，booted owner 的新鲜 WAL 目录按原守卫
 拒绝，focused 测试报 `booted owner's fresh database must clean` 红；恢复
@@ -74,9 +74,9 @@ Proved: 撤掉 booted 放宽逻辑后，booted owner 的新鲜 WAL 目录按原�
 
 2026-11-09 收紧回归：
 
-- `internal/core/apps_residual_clean_test.go::TestMacResidualBootoutKeepsSiblingDatabaseGuard`
-- `internal/core/apps_residual_clean_test.go::TestMacResidualDatabaseRelaxationRequiresExactConfirmedWriter`
-- `internal/core/apps_residual_scan_test.go::TestMacResidualScanEmbeddedHelperDirsStayCertain`
+- `internal/residuals/apps_residual_clean_test.go::TestMacResidualBootoutKeepsSiblingDatabaseGuard`
+- `internal/residuals/apps_residual_clean_test.go::TestMacResidualDatabaseRelaxationRequiresExactConfirmedWriter`
+- `internal/residuals/apps_residual_scan_test.go::TestMacResidualScanEmbeddedHelperDirsStayCertain`
 
 Proved: natural red — Selected.Agent 的 bootout 错误放宽了仅按厂商匹配的兄弟应用
 Other 的数据库保护；见 `docs/agent-notes-evidence/2026-11-09-residual-review-red.log`。

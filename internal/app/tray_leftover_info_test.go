@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 // 浮窗把「归属仅靠名称匹配」（Possible → Review）与「清理需要系统授权」
@@ -15,15 +15,15 @@ func TestTrayLeftoverInfosSeparatesReviewFromAuthorization(t *testing.T) {
 	t.Run("flags", func(t *testing.T) {
 		r, _ := testRoot(t)
 		dir := t.TempDir()
-		certain := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: dir}, core.ResidualCacheDir)
-		possible := core.PossibleResidual(core.ResidualKind{Type: core.ResidualFile, Path: filepath.Join(dir, "gone.plist")}, core.ResidualOther).ForBundle("com.gone.App")
-		confirmed := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: filepath.Join(dir, "data")}, core.ResidualAppSupportDir)
+		certain := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: dir}, residuals.ResidualCacheDir)
+		possible := residuals.PossibleResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: filepath.Join(dir, "gone.plist")}, residuals.ResidualOther).ForBundle("com.gone.App")
+		confirmed := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: filepath.Join(dir, "data")}, residuals.ResidualAppSupportDir)
 		confirmed.RequiresConfirmation = true
-		manual := core.CertainResidual(core.ResidualKind{Type: core.ResidualSystemExtension, BundleID: "com.gone.ext"}, core.ResidualOther)
+		manual := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualSystemExtension, BundleID: "com.gone.ext"}, residuals.ResidualOther)
 		r.trashLeftovers = []trayLeftover{{
 			id:       "example",
-			app:      core.InstalledApp{ID: "example", Name: "Example"},
-			result:   core.ResidualScanResult{Items: []core.ResidualItem{certain, possible, confirmed, manual}},
+			app:      residuals.InstalledApp{ID: "example", Name: "Example"},
+			result:   residuals.ResidualScanResult{Items: []residuals.ResidualItem{certain, possible, confirmed, manual}},
 			selected: map[int]bool{0: true, 1: true, 2: true},
 		}}
 		infos := r.trayLeftoverInfos()
@@ -64,11 +64,11 @@ func TestTrayLeftoverInfosSeparatesReviewFromAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(protected, 0700) })
-		item := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: filepath.Join(protected, "data")}, core.ResidualCacheDir)
+		item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: filepath.Join(protected, "data")}, residuals.ResidualCacheDir)
 		r.trashLeftovers = []trayLeftover{{
 			id:     "example",
-			app:    core.InstalledApp{ID: "example", Name: "Example"},
-			result: core.ResidualScanResult{Items: []core.ResidualItem{item}},
+			app:    residuals.InstalledApp{ID: "example", Name: "Example"},
+			result: residuals.ResidualScanResult{Items: []residuals.ResidualItem{item}},
 		}}
 		infos := r.trayLeftoverInfos()
 		if len(infos) != 1 || len(infos[0].Entries) != 1 {
@@ -83,7 +83,7 @@ func TestTrayLeftoverInfosSeparatesReviewFromAuthorization(t *testing.T) {
 func TestTrayLeftoverInfosPreservesUninstallEvidence(t *testing.T) {
 	r, _ := testRoot(t)
 	r.trashLeftovers = []trayLeftover{
-		{id: "orphans", result: core.ResidualScanResult{Scope: core.ResidualScopeOrphanLeftovers}},
+		{id: "orphans", result: residuals.ResidualScanResult{Scope: residuals.ResidualScopeOrphanLeftovers}},
 		{id: "removed"},
 		{id: "trashed", inTrash: true},
 	}

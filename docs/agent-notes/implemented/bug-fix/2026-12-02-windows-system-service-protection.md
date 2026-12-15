@@ -7,7 +7,7 @@ Status: implemented
 在 Windows 上卸载第三方许可证管理器后的残留扫描中，Windows 内置核心系统服务 `HKLM\SYSTEM\CurrentControlSet\Services\LicenseManager` 被标为 `[疑似服务]`（`ResidualLikelyService`）。清理时 `RegDeleteTreeW` 递归删除该服务键：主键与 `State`/`TriggerInfo` 因系统 ACL 拒绝访问得以保留，但权限较松的 `Parameters` 子键（内含 `ServiceDll = %SystemRoot%\System32\LicenseManagerSvc.dll`）被直接删掉。此后 `svchost.exe -k LocalService -p` 每次启动 `LicenseManager` 均报 Event 7023（系统找不到指定的文件），导致 DCOM 激活超时，Microsoft Store 应用安装与更新在 `AcquiringLicense` 阶段失败并报 `0x80080005`（`CO_E_SERVER_EXEC_FAILURE`）。
 
 根因有两层：
-1. `internal/core/apps_residual_windows_registry.go` 扫描 `service_keys` 时，对 `ResidualLikelyService` 仅检查 `image != "" && c.matches(name)`（`LicenseManager` 的归一化名 `licensemanager` 满足 `acmelicensemanager` 的反向半长子串匹配），既未展开 `ImagePath`，也未排除 Windows 系统目录、`svchost.exe` 托管服务、`System32\drivers\` 内核驱动或系统 `Parameters\ServiceDll`。
+1. `internal/residuals/apps_residual_windows_registry.go` 扫描 `service_keys` 时，对 `ResidualLikelyService` 仅检查 `image != "" && c.matches(name)`（`LicenseManager` 的归一化名 `licensemanager` 满足 `acmelicensemanager` 的反向半长子串匹配），既未展开 `ImagePath`，也未排除 Windows 系统目录、`svchost.exe` 托管服务、`System32\drivers\` 内核驱动或系统 `Parameters\ServiceDll`。
 2. `internal/platform/apps_residual_clean_windows.go` 的 `DeleteRegistry` 与 `StopService` 在触碰 `HKLM\SYSTEM\CurrentControlSet\Services\<name>` 前缺少系统服务安全闸门；非原子的 `RegDeleteTreeW` 即使对父键返回 `ERROR_ACCESS_DENIED`，仍会先把可写子键删残。
 
 ## Decision
@@ -16,7 +16,7 @@ Status: implemented
    - `%SystemRoot%\`、`%windir%\`、`\SystemRoot\`、`System32\`、`SysWOW64\` 前缀；
    - 当前 `SystemRoot` 或任意 `<drive>:\Windows\` 目录下的可执行体与驱动（含 `DriverStore`、`servicing`、`Microsoft.NET`、`WinSxS`）；
    - 裸系统宿主名（`svchost.exe`、`lsass.exe`、`services.exe`、`dllhost.exe`、`trustedinstaller.exe` 等）。
-2. **扫描层拦截（`internal/core/apps_residual_windows_registry.go`）**：`service_keys` 分支展开 `ImagePath`，对 `ImagePath` 或 `Parameters\ServiceDll` 命中 `platform.IsProtectedWindowsServiceImage` 的服务一律跳过，既不标 `ResidualService` 也不标 `ResidualLikelyService`；同时保留对第三方目录（含 `Program Files\WindowsApps\`）与展开后路径的正常匹配。
+2. **扫描层拦截（`internal/residuals/apps_residual_windows_registry.go`）**：`service_keys` 分支展开 `ImagePath`，对 `ImagePath` 或 `Parameters\ServiceDll` 命中 `platform.IsProtectedWindowsServiceImage` 的服务一律跳过，既不标 `ResidualService` 也不标 `ResidualLikelyService`；同时保留对第三方目录（含 `Program Files\WindowsApps\`）与展开后路径的正常匹配。
 3. **清理层纵深守卫（`internal/platform/apps_residual_clean_windows.go`）**：在 `DeleteRegistry`（针对 `HKLM`/`HKLM32` 下 `SYSTEM\{CurrentControlSet,ControlSet*}\Services\<name>` 及其子键的键级删除，放行单条值删除如 `FirewallRules`）和 `StopService` 中，先只读核查该服务的 `ImagePath` 与 `Parameters\ServiceDll`；若命中受保护系统服务或无法读取确认安全（fail closed），直接拒绝，绝不调用 `RegDeleteTreeW` 或 `ControlService(STOP)`。
 
 复审修订：服务只有在展开后的可执行文件位于应用安装目录内时，才以路径证据标为「确定」。参数可能是其他应用的数据目录。系统镜像判定先折叠盘符绝对路径的 `.` 和 `..`，否则等价路径会得到不同结论。清理层用 `GetStringValue` 读取两个注册表值，仅对明确的不存在结果按缺失处理，其他读取或展开错误交给守卫拒绝。
@@ -35,8 +35,8 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualServiceRejectsSystemServices`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualServiceOwnershipUsesExecutablePath`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualServiceRejectsSystemServices`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualServiceOwnershipUsesExecutablePath`
 - `internal/platform/apps_residual_clean_windows_policy_test.go::TestWindowsResidualCleanProtectsSystemServices`
 - `internal/platform/apps_residual_clean_windows_test.go::TestWindowsResidualCleanInspectsHostSystemServiceReadOnly`
 - `internal/platform/apps_residual_clean_windows_test.go::TestWindowsResidualCleanServiceValueReadErrors`

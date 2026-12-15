@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 type AppsPageTab uint8
@@ -49,9 +50,9 @@ func (app AppsPageApp) UninstallGuidance(l Language) string {
 
 type AppsPageResidual struct {
 	ID, Path, Size   string
-	Confidence       core.Confidence
-	Source           core.ResidualSource
-	Kind             core.ResidualType
+	Confidence       residuals.Confidence
+	Source           residuals.ResidualSource
+	Kind             residuals.ResidualType
 	Selected, Manual bool
 }
 
@@ -67,8 +68,8 @@ type AppsPage struct {
 	UninstallAppName                                          string
 	Apps                                                      []AppsPageApp
 	View                                                      []int
-	Preset                                                    core.AppFilterPreset
-	Sort                                                      core.AppSortState
+	Preset                                                    residuals.AppFilterPreset
+	Sort                                                      residuals.AppSortState
 	Search, TotalSize, FilteredSize                           string
 	StaleCount                                                int
 	// ResidualsOpen presents the existing residual review, not a destructive fallback.
@@ -86,14 +87,14 @@ type AppsPage struct {
 	// ResidualNotice explains what the review guarantees. It belongs to the panel:
 	// rendering it on the page body left it behind as a stray banner after closing.
 	ResidualNotice core.Text
-	Occupancy      core.ResidualOccupancy
+	Occupancy      residuals.ResidualOccupancy
 }
 
 type AppsPageActions struct {
 	SetTab                                                              func(AppsPageTab)
-	SetPreset                                                           func(core.AppFilterPreset)
+	SetPreset                                                           func(residuals.AppFilterPreset)
 	SetSearch                                                           func(string)
-	SortBy                                                              func(core.AppSortColumn)
+	SortBy                                                              func(residuals.AppSortColumn)
 	ScanOrphanLeftovers                                                 func()
 	RequestUninstall, ScanResiduals, OpenLocation, CopyInstallPath      func(id string)
 	StripDeadRegistrations                                              func(id string)
@@ -280,7 +281,7 @@ func (s AppsPage) controls(c *ui.Context, a AppsPageActions, t appsPageCopy) {
 	searchWidth := appsSearchWidth(width)
 	ui.Row(c).FillWidth().Padding(12).Gap(8).Border(1, outlineVariant.Alpha(.5)).Radius(12).Children(func() {
 		ui.Text(c, t.presets).FontSize(12).TextColor(outline).Shrink(0).SingleLine()
-		for preset := core.AppFilterAll; preset <= core.AppFilterOrphan; preset++ {
+		for preset := residuals.AppFilterAll; preset <= residuals.AppFilterOrphan; preset++ {
 			appsPageButton(c, fmt.Sprintf("apps-preset-%d", preset), preset.LabelLang(s.Language), false, s.Preset == preset, func() {
 				if a.SetPreset != nil {
 					a.SetPreset(preset)
@@ -308,7 +309,7 @@ func (s AppsPage) controls(c *ui.Context, a AppsPageActions, t appsPageCopy) {
 	})
 }
 
-var appsPageColumns = []core.AppSortColumn{core.AppSortName, core.AppSortPublisher, core.AppSortLastUsed, core.AppSortInstallDate, core.AppSortSize}
+var appsPageColumns = []residuals.AppSortColumn{residuals.AppSortName, residuals.AppSortPublisher, residuals.AppSortLastUsed, residuals.AppSortInstallDate, residuals.AppSortSize}
 
 func appsColumnIndices(width float32) []int {
 	if width < 1100 {

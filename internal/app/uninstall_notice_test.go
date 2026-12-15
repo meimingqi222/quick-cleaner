@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 // 卸载失败要说出「发生了什么、有没有删东西、下一步去哪」，并把退出码带出来；
 // 官方卸载器的英文原文只留在日志与历史记录里。
 func TestUninstallFailureNoticeExplainsAndKeepsTheCode(t *testing.T) {
-	winget := uninstallFailureNotice(&core.UninstallerExitError{Code: 0x8a150057})
+	winget := uninstallFailureNotice(&residuals.UninstallerExitError{Code: 0x8a150057})
 	if !strings.Contains(winget.Get(core.Chinese), "winget") || !strings.Contains(winget.Get(core.Chinese), "0x8a150057") {
 		t.Fatalf("winget notice lost its code or hint: %q", winget.Get(core.Chinese))
 	}
@@ -39,7 +40,7 @@ func TestUninstallFailureNoticeExplainsAndKeepsTheCode(t *testing.T) {
 	}
 
 	// 已经自动 --force 重试过仍失败时，要如实说明「已重试」，不能再提示去加 --force。
-	forced := uninstallFailureNotice(&core.UninstallerExitError{Code: 0x8a150057, Forced: true})
+	forced := uninstallFailureNotice(&residuals.UninstallerExitError{Code: 0x8a150057, Forced: true})
 	if !strings.Contains(forced.Get(core.Chinese), "已自动加 --force 重试") {
 		t.Fatalf("forced notice does not admit the retry: %q", forced.Get(core.Chinese))
 	}
@@ -47,7 +48,7 @@ func TestUninstallFailureNoticeExplainsAndKeepsTheCode(t *testing.T) {
 		t.Fatalf("forced notice lost the code: %q", forced.Get(core.Chinese))
 	}
 
-	other := uninstallFailureNotice(&core.UninstallerExitError{Code: 0x2})
+	other := uninstallFailureNotice(&residuals.UninstallerExitError{Code: 0x2})
 	if strings.Contains(other.Get(core.Chinese), "winget") {
 		t.Fatalf("non-winget exit code claimed winget: %q", other.Get(core.Chinese))
 	}
@@ -55,17 +56,17 @@ func TestUninstallFailureNoticeExplainsAndKeepsTheCode(t *testing.T) {
 		t.Fatalf("generic exit notice = %q", other.Get(core.Chinese))
 	}
 
-	settled := uninstallFailureNotice(core.ErrUninstallNotSettled)
+	settled := uninstallFailureNotice(residuals.ErrUninstallNotSettled)
 	if !strings.Contains(settled.Get(core.Chinese), "占用") {
 		t.Fatalf("not-settled notice = %q", settled.Get(core.Chinese))
 	}
 
-	registered := uninstallFailureNotice(&core.StillRegisteredError{Name: "Copilot CLI"})
+	registered := uninstallFailureNotice(&residuals.StillRegisteredError{Name: "Copilot CLI"})
 	if !strings.Contains(registered.Get(core.Chinese), "Copilot CLI") {
 		t.Fatalf("registered notice lost the name: %q", registered.Get(core.Chinese))
 	}
 
-	appx := uninstallFailureNotice(&core.AppxUninstallError{Code: 0x80073cf3, Detail: "dependency conflict"})
+	appx := uninstallFailureNotice(&residuals.AppxUninstallError{Code: 0x80073cf3, Detail: "dependency conflict"})
 	if !strings.Contains(appx.Get(core.Chinese), "0x80073cf3") || !strings.Contains(appx.Get(core.Chinese), "未删除") {
 		t.Fatalf("appx notice = %q", appx.Get(core.Chinese))
 	}
@@ -84,7 +85,7 @@ func TestUninstallConfirmationDialogMatchesRustReference(t *testing.T) {
 	r, _ := testRoot(t)
 	loc := "/Applications/Example.app"
 	uninstall := "example-uninstaller"
-	r.installed = []core.InstalledApp{{
+	r.installed = []residuals.InstalledApp{{
 		ID:              "com.example.app",
 		Name:            "Example",
 		InstallLocation: &loc,
@@ -130,15 +131,15 @@ func TestUninstallSuccessDoesNotLeaveResidualWarningBanner(t *testing.T) {
 	if err := os.Mkdir(loc, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r.installed = []core.InstalledApp{{
+	r.installed = []residuals.InstalledApp{{
 		ID:              "com.example.app",
 		Name:            "Example",
 		InstallLocation: &loc,
 		UninstallString: &uninstall,
 	}}
-	r.uninstallApp = func(core.InstalledApp) error { return nil }
-	r.scanAppResiduals = func(context.Context, core.InstalledApp) (core.ResidualScanResult, error) {
-		return core.ResidualScanResult{AppName: "Example"}, nil
+	r.uninstallApp = func(residuals.InstalledApp) error { return nil }
+	r.scanAppResiduals = func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error) {
+		return residuals.ResidualScanResult{AppName: "Example"}, nil
 	}
 	r.requestUninstall("com.example.app")
 	if !r.confirming {
@@ -165,11 +166,11 @@ func TestResidualCleanClearsNotice(t *testing.T) {
 		t.Skip("native residual verification is only available on macOS and Windows")
 	}
 	r, q := testRoot(t)
-	app := core.InstalledApp{ID: "example", Name: "Example"}
+	app := residuals.InstalledApp{ID: "example", Name: "Example"}
 	gone := filepath.Join(t.TempDir(), "already-gone")
-	item := core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: gone}, core.ResidualCacheDir)
-	r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: []core.ResidualItem{item}}, &app)
-	r.residualAuthority = func(context.Context, core.InstalledApp, []core.ResidualItem) bool { return true }
+	item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: gone}, residuals.ResidualCacheDir)
+	r.showResiduals(residuals.ResidualScanResult{AppName: app.Name, Items: []residuals.ResidualItem{item}}, &app)
+	r.residualAuthority = func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool { return true }
 	r.apps.Notice = core.NewText("历史提示", "historical notice")
 	r.requestResidualClean()
 	dispatchNext(t, q)
@@ -190,14 +191,14 @@ func TestSuccessfulUninstallDropsTheRowWithoutRescan(t *testing.T) {
 	if err := os.MkdirAll(loc, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r.installed = []core.InstalledApp{
+	r.installed = []residuals.InstalledApp{
 		{ID: "com.example.app", Name: "Example", InstallLocation: &loc, UninstallString: &uninstall},
 		{ID: "dev.other.app", Name: "Other"},
 	}
 	r.rebuildApps()
-	r.uninstallApp = func(core.InstalledApp) error { return nil }
-	r.scanAppResiduals = func(context.Context, core.InstalledApp) (core.ResidualScanResult, error) {
-		return core.ResidualScanResult{}, nil
+	r.uninstallApp = func(residuals.InstalledApp) error { return nil }
+	r.scanAppResiduals = func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error) {
+		return residuals.ResidualScanResult{}, nil
 	}
 	r.requestUninstall("com.example.app")
 	if !r.confirming {
@@ -237,29 +238,29 @@ func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
 	dir := t.TempDir()
 	exe, companion := filepath.Join(dir, "Magpie.exe"), filepath.Join(dir, "Magpie.dll")
 	cache := filepath.Join(dir, "cache")
-	file := func(p string) core.ResidualItem {
-		return core.CertainResidual(core.ResidualKind{Type: core.ResidualFile, Path: p}, core.ResidualInstallDir)
+	file := func(p string) residuals.ResidualItem {
+		return residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualFile, Path: p}, residuals.ResidualInstallDir)
 	}
-	cacheItem := core.PossibleResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: cache}, core.ResidualAppDataDir)
-	installDir := core.CertainResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: filepath.Join(dir, "Example")}, core.ResidualInstallDir)
-	portable := core.InstalledApp{ID: "discovered:magpie", Name: "Magpie", RegistryRoot: core.AppUnregistered,
-		Discovery: &core.AppDiscovery{Executable: exe, ProgramPaths: []string{exe, companion}}}
-	registered := core.InstalledApp{ID: "registered:example", Name: "Example"}
+	cacheItem := residuals.PossibleResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: cache}, residuals.ResidualAppDataDir)
+	installDir := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: filepath.Join(dir, "Example")}, residuals.ResidualInstallDir)
+	portable := residuals.InstalledApp{ID: "discovered:magpie", Name: "Magpie", RegistryRoot: residuals.AppUnregistered,
+		Discovery: &residuals.AppDiscovery{Executable: exe, ProgramPaths: []string{exe, companion}}}
+	registered := residuals.InstalledApp{ID: "registered:example", Name: "Example"}
 	cases := []struct {
 		name     string
-		app      core.InstalledApp
-		items    []core.ResidualItem
+		app      residuals.InstalledApp
+		items    []residuals.ResidualItem
 		selected []int
 		survive  []string // paths the cleaner fails to remove
 		wantGone bool
 	}{
 		// The scan lists only the executable; the companion is gone too, and the
 		// row must still leave the list without any InstallDir/UninstallEntry label.
-		{"portable program files absent", portable, []core.ResidualItem{file(exe), cacheItem}, []int{0, 1}, nil, true},
-		{"portable companion still present", portable, []core.ResidualItem{file(exe)}, []int{0}, []string{companion}, false},
-		{"portable selected item failed", portable, []core.ResidualItem{file(exe), cacheItem}, []int{0, 1}, []string{cache}, false},
-		{"registered install dir cleaned", registered, []core.ResidualItem{installDir, cacheItem}, []int{0}, nil, true},
-		{"registered only cache cleaned", registered, []core.ResidualItem{installDir, cacheItem}, []int{1}, nil, false},
+		{"portable program files absent", portable, []residuals.ResidualItem{file(exe), cacheItem}, []int{0, 1}, nil, true},
+		{"portable companion still present", portable, []residuals.ResidualItem{file(exe)}, []int{0}, []string{companion}, false},
+		{"portable selected item failed", portable, []residuals.ResidualItem{file(exe), cacheItem}, []int{0, 1}, []string{cache}, false},
+		{"registered install dir cleaned", registered, []residuals.ResidualItem{installDir, cacheItem}, []int{0}, nil, true},
+		{"registered only cache cleaned", registered, []residuals.ResidualItem{installDir, cacheItem}, []int{1}, nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -270,11 +271,11 @@ func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
 				}
 			}
 			r, q := testRoot(t)
-			other := core.InstalledApp{ID: "dev.other.app", Name: "Other"}
-			r.installed = []core.InstalledApp{tc.app, other}
+			other := residuals.InstalledApp{ID: "dev.other.app", Name: "Other"}
+			r.installed = []residuals.InstalledApp{tc.app, other}
 			r.rebuildApps()
-			r.residualAuthority = func(context.Context, core.InstalledApp, []core.ResidualItem) bool { return true }
-			r.cleanResiduals = func(_ context.Context, items []core.ResidualItem, _ *core.CleanProgress, _ ...string) core.CleanReport {
+			r.residualAuthority = func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool { return true }
+			r.cleanResiduals = func(_ context.Context, items []residuals.ResidualItem, _ *core.CleanProgress, _ ...string) core.CleanReport {
 				keep := map[string]bool{}
 				for _, p := range tc.survive {
 					keep[p] = true
@@ -291,8 +292,8 @@ func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
 				}
 				return core.CleanReport{}
 			}
-			r.verifyResiduals = func(_ context.Context, items []core.ResidualItem) ([]core.ResidualItem, error) {
-				var remaining []core.ResidualItem
+			r.verifyResiduals = func(_ context.Context, items []residuals.ResidualItem) ([]residuals.ResidualItem, error) {
+				var remaining []residuals.ResidualItem
 				for _, it := range items {
 					if present[it.Kind.Path] {
 						remaining = append(remaining, it)
@@ -301,7 +302,7 @@ func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
 				return remaining, nil
 			}
 			app := tc.app
-			r.showResiduals(core.ResidualScanResult{AppName: app.Name, Items: tc.items}, &app)
+			r.showResiduals(residuals.ResidualScanResult{AppName: app.Name, Items: tc.items}, &app)
 			for i := range r.apps.Residuals {
 				r.apps.Residuals[i].Selected = slices.Contains(tc.selected, i)
 			}

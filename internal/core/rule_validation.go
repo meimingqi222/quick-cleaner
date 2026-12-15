@@ -35,7 +35,9 @@ func ruleLabel(s string, tokens []string) bool {
 	return strings.TrimSpace(s) != "" && len(s) <= 1024 && !strings.ContainsAny(rest, "{}\x00\n\r")
 }
 func ruleCategory(s string) bool { return member(s, ruleCategoryNames) }
-func validateRuleDeclarations(r *RuleDefinition) error {
+
+// ValidateRuleDeclarations validates rule schema constraints for custom declarations.
+func ValidateRuleDeclarations(r *RuleDefinition) error {
 	bad := func(s string) error { return errors.New("invalid " + s) }
 	if err := validateOwnerProcesses(r); err != nil {
 		return err

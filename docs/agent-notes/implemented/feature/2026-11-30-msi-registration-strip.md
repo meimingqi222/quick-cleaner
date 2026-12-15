@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-**登记剥离层**（`internal/core/apps_suite_strip.go`），三重门禁缺一不可：
+**登记剥离层**（`internal/residuals/apps_suite_strip.go`），三重门禁缺一不可：
 
 1. **类型化死亡证据**：`SuiteStepError`/`SuiteStepIncompleteError` 失败时由执行器/应用层写入 `dead-products.jsonl`；无证据的产品（包括手工想清的）一律拒绝。
 2. **存活 profile 认领复核**：剥离时用实时产品事实重新跑 `suiteProfileClaims`——防跨代误伤（测试用真机 VS2022 的 Entity Framework Tools 反例锁定）。
@@ -39,22 +39,22 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/apps_suite_strip_test.go::TestMSITransientExitAllowsRetry`
-- `internal/core/apps_suite_strip_test.go::TestStripDeadMSIRetryCompletesAllKeys`
-- `internal/core/apps_suite_strip_test.go::TestStripDeadMSIRequiresConfirmedAbsenceWithoutProductFacts`
-- `internal/core/apps_suite_strip_test.go::TestDeadMSIListingRequiresCurrentOwnership`
+- `internal/residuals/apps_suite_strip_test.go::TestMSITransientExitAllowsRetry`
+- `internal/residuals/apps_suite_strip_test.go::TestStripDeadMSIRetryCompletesAllKeys`
+- `internal/residuals/apps_suite_strip_test.go::TestStripDeadMSIRequiresConfirmedAbsenceWithoutProductFacts`
+- `internal/residuals/apps_suite_strip_test.go::TestDeadMSIListingRequiresCurrentOwnership`
 
 Proved: 修复前两种暂态退出都继续运行了核心组件，产生可剥离证据。模拟 ARP 删除失败后，第二次调用只删除了三个键中的一个就返回成功。 见 `docs/agent-notes-evidence/2026-12-02-uninstall-and-prune-review-red.log`。
 
 Proved: 2026-12-02 修复前，`deadSuiteProducts` 未按大小写去重、未复核实时套件归属并保留陈旧产品名，返回 3 行，见 `docs/agent-notes-evidence/2026-12-02-fortnight-ownership-red.log`；修复后仅返回 1 行实时归属产品。
 
-- `internal/core/apps_suite_strip_test.go::TestMSIPackedProductCodeMatchesInstallerGroundTruth`
-- `internal/core/apps_suite_strip_test.go::TestStripDeadMSIProductRefusesWithoutDeathEvidence`
-- `internal/core/apps_suite_strip_test.go::TestStripDeadMSIProductRemovesRegistrationAndVerifies`
-- `internal/core/apps_suite_strip_test.go::TestStripDeadMSIProductRevalidatesProfileClaim`
-- `internal/core/apps_suite_test.go::TestSuiteRecoverySatelliteFailureRecordsEvidenceAndContinues`
-- `internal/core/apps_suite_test.go::TestSuiteRecoverySkipsProductsWithDeathEvidence`
-- `internal/core/apps_suite_test.go::TestSuiteRecoveryCoreFailureStillStopsEverything`
+- `internal/residuals/apps_suite_strip_test.go::TestMSIPackedProductCodeMatchesInstallerGroundTruth`
+- `internal/residuals/apps_suite_strip_test.go::TestStripDeadMSIProductRefusesWithoutDeathEvidence`
+- `internal/residuals/apps_suite_strip_test.go::TestStripDeadMSIProductRemovesRegistrationAndVerifies`
+- `internal/residuals/apps_suite_strip_test.go::TestStripDeadMSIProductRevalidatesProfileClaim`
+- `internal/residuals/apps_suite_test.go::TestSuiteRecoverySatelliteFailureRecordsEvidenceAndContinues`
+- `internal/residuals/apps_suite_test.go::TestSuiteRecoverySkipsProductsWithDeathEvidence`
+- `internal/residuals/apps_suite_test.go::TestSuiteRecoveryCoreFailureStillStopsEverything`
 
 真机端到端（2026-11-30）：WCF 工具剥离后 `MsiEnumProducts` 遗忘（installed=false）；WCF 语言包剥离 err=nil（HKLM64 ARP 缺失被正确容忍——由此补了 notFound 容错 seam 与 `TestStripDeadMSIProductToleratesAlreadyAbsentKeys`/`RealDeletionErrorsAreFatal` 两条测试）；SQL Compact 工具经核验 MSI 路径正常卸除（证明健康卫星给定机会就能走官方通道）；终态套件 state=3、安装树置信度回升 Certain（所有权闸门正确放开）、1267 项残留待清。
 

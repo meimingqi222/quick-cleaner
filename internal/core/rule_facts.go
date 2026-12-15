@@ -201,7 +201,9 @@ func jsonEqual(a, b any) bool {
 	return e == nil && f == nil && reflect.DeepEqual(x, y)
 }
 func validPointer(p string) bool { return strings.HasPrefix(p, "/") && len(p) <= 1024 }
-func jsonPointer(v any, p string) (any, bool) {
+
+// JSONPointer resolves RFC 6901 pointer p against decoded JSON value v.
+func JSONPointer(v any, p string) (any, bool) {
 	if p == "" {
 		return v, true
 	}
@@ -229,6 +231,8 @@ func jsonPointer(v any, p string) (any, bool) {
 	}
 	return v, true
 }
+
+func jsonPointer(v any, p string) (any, bool) { return JSONPointer(v, p) }
 
 // ruleLstat is the default ancestor probe; tests count calls through it.
 var ruleLstat = os.Lstat
@@ -296,7 +300,9 @@ func confinedRulePath(root, target string, fileOnly bool, lstat func(string) (os
 	}
 	return false, nil
 }
-func readRuleEvidence(path string) ([]byte, error) {
+
+// ReadRuleEvidence reads a size-capped rule evidence file.
+func ReadRuleEvidence(path string) ([]byte, error) {
 	f, e := os.Open(path)
 	if e != nil {
 		return nil, e
@@ -308,6 +314,8 @@ func readRuleEvidence(path string) ([]byte, error) {
 	}
 	return b, e
 }
+
+func readRuleEvidence(path string) ([]byte, error) { return ReadRuleEvidence(path) }
 func (r *RuleDefinition) EvidenceAt(root string) (VariableValues, map[string]Evidence) {
 	v := EvaluateRuleVariables(r.Variables, root)
 	f := map[string]Evidence{}

@@ -13,7 +13,7 @@
 ## P1 未加引号的 UninstallString 不能把目录当成 exe
 
 Note: `2026-10-05-unquoted-uninstall-strings.md`
-Paths: `internal/core/apps.go`
+Paths: `internal/residuals/apps.go`
 
 - **症状**：点卸载，官方卸载窗口弹不出来。日志类似：
   ```text
@@ -204,7 +204,7 @@ Paths: `internal/cleaner/cleaner_files.go`, `internal/platform/fileops_windows.g
 ## P7 PendingFileRenameOperations 里的路径重启前谁都删不掉
 
 Note: `2026-10-05-pending-reboot-delete-paths.md`
-Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`
+Paths: `internal/residuals/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`
 
 - **症状**：卸载后残留目录（百度网盘
   `AppData\Roaming\baidu\BaiduNetdisk\YunShellExtV164.dll.<时间戳>`）反复
@@ -231,7 +231,7 @@ Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/platform
 ## P8 见过卸载进程再没了，15s fail-fast 会误杀慢 UAC
 
 Note: `2026-10-05-uninstall-orphan-wait-windows.md`
-Paths: `internal/core/apps_uninstall_registered.go`
+Paths: `internal/residuals/apps_uninstall_registered.go`
 
 - **症状**：Inno/NSIS 卸载，UAC 还在等用户点是，界面已经报卸载失败。用户读提示
   或离开座位超过十几秒必现。`--no-elevate` 或用户范围再提权时更容易碰到。
@@ -290,7 +290,7 @@ Paths: `internal/core/updater.go`, `internal/ui/update_controller.go`, `.github/
 ## P14 未登记应用：快捷方式证明能启动，不证明拥有父目录或能卸载
 
 Note: `2026-10-04-unregistered-windows-apps.md`
-Paths: `internal/core/apps_discovery.go`, `internal/core/discovered_residual_portable.go`, `internal/core/source_adapter.go`
+Paths: `internal/residuals/apps_discovery.go`, `internal/residuals/discovered_residual_portable.go`, `internal/residuals/source_adapter.go`
 
 - **症状**：Hermes 源码安装没有 ARP 卸载登记，应用列表找不到它。直接把快捷方式目标的父目录作为安装目录，会误删下载或共享工具目录。
 - **防护**：未登记应用保存精确 exe 与快捷方式证据；普通 portable 默认只移除这些文件。同名数据和注册表不默认勾选。官方卸载必须匹配内容与布局适配器，执行前复核，用程序树外运行时调用官方保留数据模式。
@@ -315,7 +315,7 @@ Paths: `internal/cleaner/database_guard.go`, `internal/platform/inuse_windows.go
 ## P16 Hermes 外置依赖与半卸载：最后才能删除安装记录
 
 Note: `2026-10-04-hermes-split-install-uninstall.md`
-Paths: `internal/core/source_install_flow.go`, `internal/core/source_install.go`, `rules/hermes.toml`
+Paths: `internal/residuals/source_install_flow.go`, `internal/residuals/source_install.go`, `rules/hermes.toml`
 
 - **症状**：官方 lite 卸载退出 0，启动器或源码已删，但外置 venv、工具与 Gateway 登记还在；应用又从列表消失，无法重试。
 - **根因**：依赖位于 `installs/<源码规范路径 SHA256 前16位>` 和 `tools`，不是源码子目录。官方模块可能吞掉错误，删除模块自身不证明卸载完成。
@@ -364,7 +364,7 @@ Paths: `internal/core/owner.go`, `internal/core/plan_flow.go`
 ## P21 外置运行环境与恢复记录不能作为同一步树删除
 
 Note: `2026-10-05-install-record-last.md`、`2026-10-05-capability-plan-lifecycles.md`
-Paths: `internal/core/source_install_flow.go`, `internal/core/plan_flow.go`
+Paths: `internal/residuals/source_install_flow.go`, `internal/core/plan_flow.go`
 
 稳定期不能把刻意留到最后的恢复记录要求为已消失。精确豁免与最终完整核验的决策及真实扫描库存红跑绑定见 Note: `2026-10-05-settle-window-inside-lifecycle.md`。
 
@@ -420,7 +420,7 @@ Paths: `internal/cleaner/safety.go`, `internal/core/worktrees.go`
 ## P25 安装产物同秒同长度替换能绕过 Windows 弱身份
 
 Note: `2026-10-05-installation-stable-object-identity.md`、`2026-10-05-frozen-official-uninstall-command.md`、`2026-10-05-frozen-scan-plan-references.md`
-Paths: `internal/core/plan_installation.go`, `internal/cleaner/identity_windows.go`, `internal/platform/object_identity_windows.go`, `internal/core/source_install_flow.go`
+Paths: `internal/core/plan_installation.go`, `internal/cleaner/identity_windows.go`, `internal/platform/object_identity_windows.go`, `internal/residuals/source_install_flow.go`
 
 - **根因**：通用 TargetIdentity 在 Windows 只比较秒级 mtime 与长度；旧文件改名后，同长度的新文件可在同一秒通过复核。执行时重建产物列表还可能扩大扫描授权。
 - **防护**：安装实例冻结产物范围及确认缺失状态；现状只能收缩范围，不能增加新目标。Windows 安装产物额外核验卷序列号与文件 ID，读取失败或链接/reparse 祖先不能确认身份。Unix 保持 dev/ino。通用 TargetIdentity 其他 Windows 调用点仍须后续迁移，不能称全部身份防护已完成。
@@ -548,7 +548,7 @@ Paths: `rules/fixtures/manifest-layout-extra.toml`
 ## P37 残留清理删每个条目前必须复核扫描期身份
 
 Note: `2026-10-05-windows-residual-identity-gate.md`
-Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/core/apps_residual_clean_macos.go`, `internal/core/plan.go`
+Paths: `internal/residuals/apps_residual_clean_windows_policy.go`, `internal/residuals/apps_residual_clean_macos.go`, `internal/core/plan.go`
 
 - **症状**：残留清理里，扫描后被换掉的目标（同名不同物）被当成原残留删掉。用户看到的是「清理完成」，实际把窗口期内活应用重建的配置/登录态送进了回收站。
 - **根因**：macOS `clean_residuals` 在 `dispose` 前有 `item.identity.recheck(path)` 闸门，Windows `clean_residuals` 从 pending-reboot 检查直接走到 `dispose`。两边都「看起来完整」，编译和测试都过，不对称因此长期没暴露。批次级 `validate_discovered_residual_clean` 只在清理前整批跑一次、且是 Windows 发现式专属，替代不了逐项、删除前的复核。
@@ -731,7 +731,7 @@ Paths: `internal/cleaner/cleaner_files.go`, `internal/platform/fileops_windows.g
 ## P44 未登记应用清理后的列表完成判定不能只认残留来源标签
 
 Note: `2026-10-07-discovered-cleanup-list-completion.md`
-Paths: `internal/app/residuals.go`, `internal/app/apps.go`, `internal/core/apps_residuals.go`
+Paths: `internal/app/residuals.go`, `internal/app/apps.go`, `internal/residuals/apps_residuals.go`
 
 - **症状**：Magpie 文件清理记录没有失败，程序文件与快捷方式确实消失，软件列表仍显示旧条目。Go 移植（2026-10-24）漏了残留清理后的完成判定调用点，Windows 右键「移除」后同样留着旧行，直到 2026-11-28 补回。
 - **根因**：旧列表完成判定只认 `InstallDir` / `UninstallEntry` 标签；范围去重或重新扫描缺失文件后，标签不能代表原先发现的程序是否仍在。Go 版把 `DiscoveredProgramFilesAbsent` 等函数抄了过来，`requestResidualClean` 却没有调用。
@@ -794,7 +794,7 @@ Paths: `internal/cleaner/cleaner_files.go`, `internal/platform/fileops_windows.g
 ## P49 输入法安装目录与显示名不能代替官方卸载和数据身份
 
 Note: `2026-10-09-qingjian-input-method-uninstall.md`
-Paths: `internal/platform/apps_inventory_macos.go`, `internal/core/apps_script_uninstall.go`, `rules/residual-macos.toml`, `rules/residual-windows.toml`
+Paths: `internal/platform/apps_inventory_macos.go`, `internal/residuals/apps_script_uninstall.go`, `rules/residual-macos.toml`, `rules/residual-windows.toml`
 
 - **症状**：青简在 macOS 软件列表缺失；Windows 官方卸载后 Qingjian 数据与日志不出现在残留列表。
 - **根因**：输入法住在两处 Input Methods；官方卸载是脚本。Windows 显示名「青简」与英文数据目录不同，且触发短名称限制。
@@ -806,7 +806,7 @@ Paths: `internal/platform/apps_inventory_macos.go`, `internal/core/apps_script_u
 ## P50 内部 GUI 卸载不能当成删本体，官方卸载的数据删除先于残留选择
 
 Note: `2026-10-09-reviewed-script-uninstall.md`
-Paths: `internal/core/apps_uninstall_policy.go`, `internal/core/apps_script_uninstall.go`, `rules/residual-macos.toml`, `rules/residual-windows.toml`
+Paths: `internal/residuals/apps_uninstall_policy.go`, `internal/residuals/apps_script_uninstall.go`, `rules/residual-macos.toml`, `rules/residual-windows.toml`
 
 - **症状**：水杉设置应用或输入法本体被单独删除，系统输入源留下，或设置应用再次安装输入法；Windows 数据在残留确认前已被官方卸载器删除。
 - **根因**：内部 GUI 动作不是外部命令；程序退出、本体删除和卸载全部关联产物并不等价。残留勾选只控制我们自己的清理。
@@ -949,7 +949,7 @@ Paths: `internal/core/tray_status.go`, `internal/platform/volume_group.go`, `int
 ## P65 孤儿扫描覆盖不等于卸载前覆盖，brew cleanup 不会注销应用安装记录
 
 Note: `2026-10-16-webkit-homebrew-uninstall.md`
-Paths: `internal/core/apps_cask_uninstall.go`, `internal/core/cask.go`, `internal/core/apps_residual_scan_macos.go`, `rules/residual-macos.toml`
+Paths: `internal/residuals/apps_cask_uninstall.go`, `internal/residuals/cask.go`, `internal/residuals/apps_residual_scan_macos.go`, `rules/residual-macos.toml`
 
 - **症状**：Ghostty 卸载后仍留下 `~/Library/WebKit/com.mitchellh.ghostty`；直接删除应用本体也留下 Homebrew cask 记录。
 - **根因**：WebKit 只在孤儿扫描表，按应用扫描使用另一张表；通用 Homebrew cleanup 只清缓存和旧版本，不能代替 cask uninstall。
@@ -1142,7 +1142,7 @@ Paths: `cmd/ui-gallery`, `internal/ui/apps_page.go`
 ## P81 应用名带版本号时，残留模糊匹配仍要认出短目录名
 
 Note: `2026-10-25-residual-versioned-display-name.md`
-Paths: `internal/core/apps_residual_windows.go`
+Paths: `internal/residuals/apps_residual_windows.go`
 
 - **症状**：卸载后残留页显示「0 项关联残留」，但 `%APPDATA%\<产品名>` 明明还在；换成不带版本号的同类应用就能扫到。
 - **根因**：`Name` 取 Windows 的 `DisplayName`，常把版本写进名字（`MiniMax Code 3.0.74` → `minimaxcode3074`，15 字符）；候选目录 `MiniMax`（7 字符）走「应用名包含候选」的反向包含规则，要求 `7*2 >= 15`，不成立即被拒。Rust 的 `norm`/`name_matches` 同源，所以两边都有这个盲区。
@@ -1202,7 +1202,7 @@ Paths: `internal/app/root.go`
 ## P86 官方卸载器失败时不能把原始退出码当文案
 
 Note: `2026-10-25-uninstall-failure-notice.md`
-Paths: `internal/app/uninstall_notice.go`, `internal/core/apps_uninstall_registered.go`
+Paths: `internal/app/uninstall_notice.go`, `internal/residuals/apps_uninstall_registered.go`
 
 - **症状**：卸载失败只显示一行英文 `Capability step failed: uninstaller exited abnormally: exit code: 0x8a150057`，中文界面对着一句英文和十六进制码，既不知道有没有删东西，也不知道下一步做什么。
 - **根因**：`apps.go` 用 `core.SameText(err.Error())` 直接把错误原文当展示文案；真实原因（winget 便携包哈希与 ARP 登记不一致，`0x8A150057`）只在 winget 日志里。
@@ -1214,7 +1214,7 @@ Paths: `internal/app/uninstall_notice.go`, `internal/core/apps_uninstall_registe
 ## P87 厂商启动器不在登记安装目录下，不能再列成未登记应用
 
 Note: `2026-10-25-vendor-launcher-dedup.md`
-Paths: `internal/core/apps_discovery.go`
+Paths: `internal/residuals/apps_discovery.go`
 
 - **症状**：Qoder、Qoder CN 各出现两次：一条是登记的 `Qoder 0.4.11`，另一条是约 115 KB 的「未登记 · 无官方卸载入口」。
 - **根因**：快捷方式指向 `%LOCALAPPDATA%\Qoder\Qoder Launcher\Qoder Launcher.exe`，不在登记安装目录 `%LOCALAPPDATA%\Programs\Qoder` 之下，子树覆盖判断漏掉了它。
@@ -1238,7 +1238,7 @@ Paths: `internal/app/root.go`, `internal/ui/apps_page.go`
 ## P89 Caskroom 里的旧式 cask 不能拦住所有应用的卸载
 
 Note: `2026-10-27-cask-legacy-receipt.md`
-Paths: `internal/core/apps_cask_uninstall.go`
+Paths: `internal/residuals/apps_cask_uninstall.go`
 
 - **症状**：卸载一个跟 Homebrew 毫无关系的应用，页面报「官方卸载未正常完成：Homebrew evidence missing: /opt/homebrew/Caskroom/<旧记录>/.metadata/INSTALL_RECEIPT.json」。
 - **根因**：归属盘点要遍历整个 `Caskroom` 找「谁拥有所选应用」，任何一条记录的收据缺失都被当成错误上抛，于是任意一条异常记录都会拦住全部卸载。现场的旧式 cask由 Homebrew 早期版本安装，只有清单、没有 `INSTALL_RECEIPT.json`。
@@ -1944,7 +1944,7 @@ Paths: `rules/windows.toml`, `rules/macos.toml`, `internal/core/rule_paths.go`
 ## P140 Windows 厂商配置项反查不能因单条值命中就整键删除共享注册表键
 
 Note: `2026-11-28-windows-shared-vendor-regkey.md`
-Paths: `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_policy.go`, `internal/platform/apps_residual_windows.go`
+Paths: `internal/residuals/apps_residual_windows_registry.go`, `internal/residuals/apps_residual_windows_policy.go`, `internal/platform/apps_residual_windows.go`
 
 - **症状**：卸载「腾讯移动应用引擎」后，`HKCU\Software\AMD\HKIDs` 被标为「确定 · 厂商配置项」并默认勾选待整键删除；该键实际是 AMD 显卡驱动记录本机二十余个系统与第三方进程的共享表。
 - **根因**：`scanWindowsResidualRegistry` 在 `SOFTWARE` 前两级子键做值文本反查时，只要任意一条值包含安装路径就整键标 `ResidualVendorRegKey`（`Certain`），既不排除系统/跨应用硬件共享命名空间，也不检验键内是否包含其他外部程序路径或同厂商兄弟子键；`mentions` 亦缺少路径边界校验。
@@ -1955,7 +1955,7 @@ Paths: `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_re
 ## P141 Windows 残留归属不能把 basename / 单词名的 substring 当证据
 
 Note: `2026-11-28-windows-residual-ownership-evidence.md`
-Paths: `internal/core/apps_residual_windows_policy.go`, `rules/residual-windows.toml`
+Paths: `internal/residuals/apps_residual_windows_policy.go`, `rules/residual-windows.toml`
 
 - **症状**：Factory 卸载后的「可能」残留列出 `MicrosoftEdgeUpdateTaskMachine*`、`CCleaner Update`、Opera 自动更新任务和 `Program Files (x86)\FormatFactory`。
 - **根因**：Squirrel 卸载器名 `Update.exe` 被收进应用证据后，计划任务 XML 用纯 substring 匹配；`MicrosoftEdgeUpdate.exe`、`CCUpdate.exe`、`opera_autoupdate.exe` 都包含连续的 `update.exe`。同时单词应用名 `Factory` 在归一化后是 `FormatFactory` 的子串，Program Files 根又在残留数据根内。
@@ -1977,7 +1977,7 @@ Paths: `internal/platform/msi_windows.go`
 ## P143 Burn 链式 MSI 直卸不带 IGNOREDEPENDENCIES=ALL 会得到退出码 0 的假卸载
 
 Note: `2026-11-30-msi-noop-uninstall-ignoredependencies.md`
-Paths: `internal/core/apps_suite_uninstall.go`
+Paths: `internal/residuals/apps_suite_uninstall.go`
 
 - **症状**：恢复卸载 VS2012 组件，`msiexec /x` 退出码 0、事件日志写「删除成功或错误状态: 0」，两分钟后产品登记仍完整存在，什么都被没卸。
 - **根因**：VS2012 这类 WiX Burn 链式包内置 `CA_BlockDirectInstall`/`WixDependencyCheck` 防直卸自定义动作；脱离 bundle 直卸时动作序列在 `WixDependencyCheck` 处中止，根本不执行任何删除动作，但引擎照样返回 0 并写成功事件。
@@ -1988,7 +1988,7 @@ Paths: `internal/core/apps_suite_uninstall.go`
 ## P144 版本家族共享目录必须按代际证据归属，剥版本号的目录匹配会认领其他版本
 
 Note: `2026-11-30-windows-residual-family-generation.md`
-Paths: `internal/core/apps_residual_windows_files.go`, `internal/core/apps_residual_windows_policy.go`
+Paths: `internal/residuals/apps_residual_windows_files.go`, `internal/residuals/apps_residual_windows_policy.go`
 
 - **症状**：VS2012 残留扫描把 `C:\Program Files\Microsoft Visual Studio`（内容仅 VS2022 的 `2022`）和 `C:\Program Files (x86)\Microsoft Visual Studio`（`2022`/`Installer`/`Shared`）标为「确定」待清理。
 - **根因**：显示名剥掉版本号得到家族 token「Microsoft Visual Studio」，精确与模糊两条目录匹配都把它当残留证据；去重的覆盖规则又让被误认领的父目录遮蔽了真正属于本品的 `11.0` 子目录。
@@ -1999,7 +1999,7 @@ Paths: `internal/core/apps_residual_windows_files.go`, `internal/core/apps_resid
 ## P145 套件成员的版本号自成谱系，用宿主版本前缀过滤会把卫星漏成永久残留
 
 Note: `2026-11-30-suite-satellite-uninstall.md`
-Paths: `internal/core/apps_suite.go`
+Paths: `internal/residuals/apps_suite.go`
 
 - **症状**：VS2012 核心全部卸载后，`NuGet - Visual Studio 2012`（2.x）、`WCF Data Services Tools`（5.x）、`SQL Server Compact 的 VS2012 工具`（4.x）、`PreEmptive Analytics`（发布者甚至不是微软）仍登记在册——宿主已死，它们永远滞留。
 - **根因**：套件归组只认「发布者 + 版本前缀 11.」，但卫星产品的版本号属于卫星自己的谱系，与宿主版本无关；名称里的代际标记（`visual studio 2012`/`visual studio 11`）才是它们的归组证据。
@@ -2010,7 +2010,7 @@ Paths: `internal/core/apps_suite.go`
 ## P146 MSI 登记剥离只能由类型化死亡证据开门，且绝不碰共享组件反向引用
 
 Note: `2026-11-30-msi-registration-strip.md`
-Paths: `internal/core/apps_suite_strip.go`, `internal/core/apps_suite_uninstall.go`
+Paths: `internal/residuals/apps_suite_strip.go`, `internal/residuals/apps_suite_uninstall.go`
 
 - **症状**：VS2012 时代卫星（WCF Data Services Tools）官方卸载证实死亡（1706 索要消失的原源 + 1725 提交失败），若无出路就是永久残留；若删文件/删登记兜底则违背核心原则。
 - **根因**：宿主先卸、原源丢失、安装半毁三者叠加后 MSI 官方通道结构性死亡；同时字母序执行让死卫星永久阻断后面的健康卫星。
@@ -2021,7 +2021,7 @@ Paths: `internal/core/apps_suite_strip.go`, `internal/core/apps_suite_uninstall.
 ## P147 规则引用构造会深拷贝整个规则包，逐项热路径上绝不能无条件先构造再覆盖
 
 Note: `2026-11-30-residual-plan-rule-clone.md`
-Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/core/plan_rule.go`
+Paths: `internal/residuals/apps_residual_clean_windows_policy.go`, `internal/core/plan_rule.go`
 
 - **症状**：1267 项残留清理逐项肉眼可见地蠕动，但原生操作（注册表/文件）实测都在微秒级——慢得毫无道理。
 - **根因**：`NewRuleRef` 对未捕获快照用 json.Marshal+Unmarshal 深拷贝整个规则包。`rule := EngineRuleRef(); if item.Rule != nil { rule = *item.Rule }` 这种「先构造再覆盖」写法让每项白付一次全包克隆（3489 次分配），行为上完全不可见，只能从零分配计数或 pprof 发现。
@@ -2045,7 +2045,7 @@ Paths: `internal/diskindex/disk_tree.go`, `internal/app/disk.go`
 ## P149 服务退出证据只能放宽它自己的数据库保护
 
 Note: `2026-11-02-btm-agent-bootout-relaxes-database-guard.md`
-Paths: `internal/core/apps_residual_clean_darwin.go`, `internal/core/apps_residual_clean_macos.go`, `internal/core/apps_residual_scan_macos.go`, `internal/cleaner/database_guard.go`
+Paths: `internal/residuals/apps_residual_clean_darwin.go`, `internal/residuals/apps_residual_clean_macos.go`, `internal/residuals/apps_residual_scan_macos.go`, `internal/cleaner/database_guard.go`
 
 - **症状**：按应用扫描中只停止 A 的后台服务，却连带放宽厂商前缀匹配到的 B 的新鲜数据库保护。
 - **根因**：按应用残留没有逐项 owner，批次中任意 bootout 被误当成所有写入者都已退出。
@@ -2055,7 +2055,7 @@ Paths: `internal/core/apps_residual_clean_darwin.go`, `internal/core/apps_residu
 ## P150 Windows 残留扫描与清理绝不能认领、停止或删除指向系统目录/宿主的 Windows 服务
 
 Note: `2026-12-02-windows-system-service-protection.md`
-Paths: `internal/core/apps_residual_windows_registry.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`
+Paths: `internal/residuals/apps_residual_windows_registry.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`
 
 - **规则**：`service_keys` 扫描与 `DeleteRegistry`/`StopService` 执行前都必须通过 `IsProtectedWindowsServiceImage` 检查服务 `ImagePath` 与 `Parameters\ServiceDll` 的原始值和展开值。以提取并归一化的镜像路径判断系统位置，命中系统目录或 `svchost.exe` 等系统宿主的服务一律拒绝。以展开后的可执行文件路径判断确定归属。执行前仅把明确不存在的键或值视为缺失，其余查询错误一律拒绝，单条值删除（如 `FirewallRules`）仍放行。
 - **禁止回退**：不能只匹配 `\windows\system32\` 字样、跳过盘符绝对路径的 `..` 归一化、把命令行参数当归属证据或吞掉注册表值读取错误。不能撤掉 `DeleteRegistry`/`StopService` 层的守卫（`RegDeleteTreeW` 遇父键 ACL 失败时会先把 `Parameters` 子键删残，直接打坏 `LicenseManager` 等系统服务）。不能改回服务名黑名单。
@@ -2063,7 +2063,7 @@ Paths: `internal/core/apps_residual_windows_registry.go`, `internal/platform/app
 ## P151 Windows 残留不得整项删除共享环境变量、系统注册表根键或共享容器目录
 
 Note: `2026-12-02-windows-residual-shared-infrastructure.md`
-Paths: `internal/cleaner/safety.go`, `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_files.go`, `internal/core/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`, `rules/residual-windows.toml`
+Paths: `internal/cleaner/safety.go`, `internal/residuals/apps_residual_windows_registry.go`, `internal/residuals/apps_residual_windows_files.go`, `internal/residuals/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`, `rules/residual-windows.toml`
 
 - **规则**：`HKCU\Environment` 中的系统/共享变量（`Path`/`TEMP`/`PATHEXT` 等）及含外部段的分号列表变量绝不能整条删除；`SOFTWARE` 直接与模糊配置匹配均须过 `windowsResidualBlockedVendorNamespace`，删除层硬拒绝系统根键/共享锚点键与 `\Microsoft\Windows\` 任务；`safety.go` 保护 `Local\Programs`、`Local\Packages`、`Common Files`、`WindowsApps`、`Windows\Installer` 本身及系统内置 `Program Files` 目录；`ResidualUninstallerLeftover` 须确认父目录归属且尊重 `suiteFamilyInstalled`；`App Paths` 默认值非空指向外部目录时绝不凭 exe 名抢删。
 - **禁止回退**：不能用 EXE 同名认领环境变量中的外部段，或跳过删除前的注册表值复核。不能用 Run 参数认领自启动项。不能把 `IsProtectedWindowsRegistryKey` / `IsProtectedWindowsRegistryValue` / `IsProtectedWindowsTask` 从平台删除层撤掉。不能仅凭卸载器父目录的名称或 GUID 认领整个目录，或把选中文件的进程终止范围扩大到父目录。不能把 `App Paths` 改回无条件 `|| contains(c.exes)`。
@@ -2071,7 +2071,7 @@ Paths: `internal/cleaner/safety.go`, `internal/core/apps_residual_windows_regist
 ## P152 macOS 系统服务残留必须先证明精确归属，再 bootout 后删除
 
 Note: `2026-12-08-macos-runtime-service-residual.md`
-Paths: `internal/core/apps_residual_services_macos.go`, `internal/core/apps_residual_scan_macos.go`, `internal/core/apps_orphans.go`, `internal/core/apps_orphans_darwin.go`, `internal/core/apps_residual_clean_darwin.go`, `internal/platform/residual_launch_service_darwin.go`, `internal/platform/apps_orphans_embedded.go`, `internal/platform/apps_orphans_darwin.go`, `internal/core/cask.go`, `rules/residual-macos.toml`
+Paths: `internal/residuals/apps_residual_services_macos.go`, `internal/residuals/apps_residual_scan_macos.go`, `internal/residuals/apps_orphans.go`, `internal/residuals/apps_orphans_darwin.go`, `internal/residuals/apps_residual_clean_darwin.go`, `internal/platform/residual_launch_service_darwin.go`, `internal/platform/apps_orphans_embedded.go`, `internal/platform/apps_orphans_darwin.go`, `internal/residuals/cask.go`, `rules/residual-macos.toml`
 
 - **规则**：LaunchDaemon 只有在 `Label`、唯一 `AssociatedBundleIdentifiers`、`ProgramArguments` 和 `PrivilegedHelperTools/<component>.bundle` 都指向同一 owner 组件时才成为残留；清理先 `launchctl bootout system/<label>`，失败就停止，完成后 plist 与 helper 都必须不存在。用户级 `LaunchAgents` 孤儿扫描必须解析 plist 证明可执行文件已不存在（对无法解析、相对路径、空桩或未挂载外接卷 fail-closed），清理前 `OrphanOwnersAllGone` 同步复核；已安装 `.app` 使用异名反 DNS 数据目录时，由 `SupplementEmbeddedBundleOwners` 在扫描与复核阶段以真实已安装 bundle 内的字面量证据归属（排除废纸篓、缓存备份与挂载 DMG）。JDK/CLI 的可执行签名身份进入已安装集合，工具/运行时命名空间按 `tool_namespace_prefixes` 声明排除（孤儿扫描与 daemon 扫描共用同一判定，覆盖所有 `orphan_root`）；cask 的 variations 只有不改变 artifacts/uninstall/zap 时才可继续 brew 卸载。
 - **禁止回退**：不能只凭 daemon 名称或厂商前缀认领服务，不能把服务拆成 plist/helper 两个普通项后单独删，不能跳过 bootout 或把 bootout 失败当成成功；不能退回仅靠 `~/Library/LaunchAgents` 文件名判孤儿，也不能只靠产品词模糊匹配而不核对 bundle 内完整标识字面量就压掉候选；不能把 cask 的任意 variations 直接放行，也不能恢复“有 variations 就一律拒绝”导致回退废纸篓；不能只按 `.app` 清单判断 JDK/CLI 是否仍在使用。不能把 `shared_vendor_prefixes` 当排除表（`com.google`、`com.jetbrains` 名下也是真实产品），也不能把工具命名空间改回逐条路径排除。

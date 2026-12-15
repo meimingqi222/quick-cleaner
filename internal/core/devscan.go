@@ -346,9 +346,9 @@ func discoverWalked(ctx context.Context, ref RuleRef, rule *RuleDefinition, root
 	return out
 }
 
-// boundedEach runs fn for 0..n-1 on at most workers goroutines and stops
+// BoundedEach runs fn for 0..n-1 on at most workers goroutines and stops
 // handing out indices once ctx is cancelled.
-func boundedEach(ctx context.Context, n, workers int, fn func(int)) {
+func BoundedEach(ctx context.Context, n, workers int, fn func(int)) {
 	next := make(chan int)
 	var wg sync.WaitGroup
 	for range min(n, workers) {
@@ -363,6 +363,10 @@ func boundedEach(ctx context.Context, n, workers int, fn func(int)) {
 	}
 	close(next)
 	wg.Wait()
+}
+
+func boundedEach(ctx context.Context, n, workers int, fn func(int)) {
+	BoundedEach(ctx, n, workers, fn)
 }
 
 type indexedCandidate struct {

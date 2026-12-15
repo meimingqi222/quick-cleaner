@@ -46,7 +46,7 @@ messaging 打不开根目录），不会因此误判或扫出新目标。
 ## Verification
 
 - `internal/app/trash_watch_darwin_test.go::TestUninstallReportFeedsTrashedBundleLocationToScan`
-- `internal/core/apps_residual_scan_test.go::TestMacResidualScanEmbeddedHelperDirsStayCertain`
+- `internal/residuals/apps_residual_scan_test.go::TestMacResidualScanEmbeddedHelperDirsStayCertain`
 
 Proved: 撤掉 `inst.InstallLocation = &app.Path` 后，focused 测试报
 `scan lost the trashed bundle location: … InstallLocation:<nil>` 自然红，

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 func (s AppsPage) residualReview(c *ui.Context, a AppsPageActions, t appsPageCopy) {
@@ -33,7 +33,7 @@ func (s AppsPage) residualReview(c *ui.Context, a AppsPageActions, t appsPageCop
 			}
 			s.occupancyBanner(c, t)
 			for _, item := range s.Residuals {
-				if item.Kind == core.ResidualSystemExtension {
+				if item.Kind == residuals.ResidualSystemExtension {
 					ui.Column(c).FillWidth().Padding(12).Gap(8).Background(cautionContainer).Radius(8).Children(func() {
 						ui.Text(c, t.extensionTitle).FontSize(14).TextColor(caution)
 						ui.Text(c, t.extensionAdvice).FontSize(12).TextColor(caution)
@@ -100,12 +100,12 @@ func (s AppsPage) residualRow(c *ui.Context, a AppsPageActions, t appsPageCopy, 
 			a.SetResidualSelected(item.ID, selected)
 		}
 		fg, bg := caution, cautionContainer
-		if item.Confidence == core.Certain {
+		if item.Confidence == residuals.Certain {
 			fg, bg = primary, primaryFixed
 		}
 		ui.Text(c, item.Confidence.LabelLang(s.Language)).Shrink(0).FontSize(12).Padding(1, 8).Radius(6).TextColor(fg).Background(bg)
 		ui.Text(c, item.Source.LabelLang(s.Language)).Shrink(0).FontSize(12).TextColor(outline)
-		ui.Text(c, (core.ResidualKind{Type: item.Kind}).KindLabelLang(s.Language)).Shrink(0).FontSize(12).TextColor(outline)
+		ui.Text(c, (residuals.ResidualKind{Type: item.Kind}).KindLabelLang(s.Language)).Shrink(0).FontSize(12).TextColor(outline)
 		ui.Text(c, item.Path).Grow(1).MinWidth(0).FontSize(12).TextColor(text)
 		ui.Text(c, item.Size).Shrink(0).FontSize(12).TextColor(outline)
 	})

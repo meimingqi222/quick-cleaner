@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/apps_suite_uninstall.go` 的 msiexec 参数加入 `IGNOREDEPENDENCIES=ALL`。
+`internal/residuals/apps_suite_uninstall.go` 的 msiexec 参数加入 `IGNOREDEPENDENCIES=ALL`。
 
 根因（verbose MSI 日志实锤）：VS2012 这类 WiX Burn 链式 MSI 的包内自带防直卸逻辑——`CA_BlockDirectInstall_*` 与 `WixDependencyCheck` 自定义动作。脱离 bundle 直接 `msiexec /x` 时，动作序列在 `WixDependencyCheck`（返回 error 259）处中止，**根本不进入 InstallValidate 之后的任何删除动作**（日志里 `Doing action` 列表到 WixDependencyCheck 为止，没有 RemoveFiles/UnpublishProduct），然而引擎照样 `MainEngineThread is returning 0` 并写成功事件。加 `IGNOREDEPENDENCIES=ALL` 后同一产品登记真正消失（`Test-Path` False）。这正是微软 VisualStudioUninstaller 命令行里该参数存在的原因；首版设计把它当作可省略的激进选项，真机证据证明它是必需品。
 
@@ -26,7 +26,7 @@ Burn 链式 MSI 的恢复卸载真正可用；退出码 0 在 MSI 世界里连�
 
 ## Verification
 
-- `internal/core/apps_suite_test.go::TestSuiteRecoveryPassesIgnoreDependenciesToMsiexec`
-- `internal/core/apps_suite_test.go::TestSuiteRecoveryDoesNotTrustExitZero`
+- `internal/residuals/apps_suite_test.go::TestSuiteRecoveryPassesIgnoreDependenciesToMsiexec`
+- `internal/residuals/apps_suite_test.go::TestSuiteRecoveryDoesNotTrustExitZero`
 
 Proved: 自然红跑。真机 VS2012 上不带该属性的 `msiexec /x` 退出码 0、事件日志写「删除成功或错误状态: 0」、但机器上下文登记完整存在，动作序列停在 `WixDependencyCheck`；证据摘录见 `docs/agent-notes-evidence/2026-11-30-msi-noop-uninstall-red.log`（源自 `%TEMP%\msi-devenv-test.log` verbose 日志与注册表复核）。同机同产品加 `IGNOREDEPENDENCIES=ALL` 后登记消失（`Test-Path` False），作为绿色对照同记于该证据文件末尾。单元测试锁定属性必传。

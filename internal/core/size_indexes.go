@@ -35,8 +35,8 @@ func indexedSize(ctx context.Context, path string) (uint64, bool) {
 	return tree.SizeOf(idx), true
 }
 
-// Only existing, non-link directories may use a cached aggregate.
-func indexedDirectorySize(ctx context.Context, path string) (uint64, bool) {
+// IndexedDirectorySize returns the cached directory size when path is an existing non-link directory.
+func IndexedDirectorySize(ctx context.Context, path string) (uint64, bool) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() || ruleEvidenceLink(info) {
 		return 0, false
@@ -44,7 +44,15 @@ func indexedDirectorySize(ctx context.Context, path string) (uint64, bool) {
 	return indexedSize(ctx, path)
 }
 
-// Verification observes the filesystem after a mutation, not a prior snapshot.
-func withoutSizeIndexes(ctx context.Context) context.Context {
+func indexedDirectorySize(ctx context.Context, path string) (uint64, bool) {
+	return IndexedDirectorySize(ctx, path)
+}
+
+// WithoutSizeIndexes disables cached size lookups so verification observes live state.
+func WithoutSizeIndexes(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sizeIndexesKey{}, indexQuery{})
+}
+
+func withoutSizeIndexes(ctx context.Context) context.Context {
+	return WithoutSizeIndexes(ctx)
 }

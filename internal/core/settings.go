@@ -121,7 +121,8 @@ func MergeSettingsJSON(text string) Settings {
 	return s
 }
 
-func configDir() (string, bool) {
+// ConfigDir returns the QuickCleaner user configuration directory.
+func ConfigDir() (string, bool) {
 	// Tests redirect the evidence store so real-machine state never leaks in.
 	if dir := os.Getenv("QC_TEST_CONFIG_DIR"); dir != "" {
 		return dir, true
@@ -132,6 +133,8 @@ func configDir() (string, bool) {
 	}
 	return filepath.Join(dir, "QuickCleaner"), true
 }
+
+func configDir() (string, bool) { return ConfigDir() }
 
 func SettingsPath() (string, bool) {
 	dir, ok := configDir()

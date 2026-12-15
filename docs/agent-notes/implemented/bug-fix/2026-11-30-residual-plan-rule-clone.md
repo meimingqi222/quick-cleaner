@@ -24,6 +24,6 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/apps_residual_clean_windows_policy_test.go::TestWindowsResidualCleanPlanReusesItemRuleWithoutClone`（分配数阈值断言）
+- `internal/residuals/apps_residual_clean_windows_policy_test.go::TestWindowsResidualCleanPlanReusesItemRuleWithoutClone`（分配数阈值断言）
 
 Proved: 制造型红跑——仅撤惰性分支恢复无条件 `EngineRuleRef()`，focused 测试红成 `plan construction deep-cloned the rule bundle: 3489 allocations, want <= 100`，证据存于 `docs/agent-notes-evidence/2026-11-30-residual-plan-rule-clone-red.log`；恢复后同 focused 转绿。基准对比（同一 benchmark、生产形态 item 带 Rule）：修复前 144ms/100 项，修复后 0.57ms/100 项，约 250 倍。

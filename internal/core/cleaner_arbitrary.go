@@ -32,10 +32,11 @@ func CleanArbitraryItems(items []ArbitraryTarget, disposal Disposal, p *CleanPro
 	for i, t := range items {
 		paths[i] = t.Path
 	}
-	return cleanArbitraryItems(items, disposal, p, SpotCheckInUse(paths))
+	return CleanArbitraryItemsWithSpot(items, disposal, p, SpotCheckInUse(paths))
 }
 
-func cleanArbitraryItems(items []ArbitraryTarget, disposal Disposal, p *CleanProgress, spot map[string]SpotCheck) CleanReport {
+// CleanArbitraryItemsWithSpot disposes arbitrary captured targets using caller-supplied occupancy results.
+func CleanArbitraryItemsWithSpot(items []ArbitraryTarget, disposal Disposal, p *CleanProgress, spot map[string]SpotCheck) CleanReport {
 	var report CleanReport
 	for _, t := range items {
 		if p.Cancelled() {

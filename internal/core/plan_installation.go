@@ -6,13 +6,25 @@ import (
 	"runtime"
 )
 
-type installationArtifact struct {
+// InstallationArtifact records the scanned filesystem path and captured identity of one artifact.
+type InstallationArtifact struct {
 	path     string
 	identity *TargetIdentity
 }
 
-func captureInstallationArtifact(path string) (installationArtifact, error) {
-	a := installationArtifact{path: path}
+type installationArtifact = InstallationArtifact
+
+// NewInstallationArtifact constructs an InstallationArtifact from an already validated identity.
+func NewInstallationArtifact(path string, identity *TargetIdentity) InstallationArtifact {
+	return InstallationArtifact{path: path, identity: identity}
+}
+
+func (a InstallationArtifact) Path() string              { return a.path }
+func (a InstallationArtifact) Identity() *TargetIdentity { return a.identity }
+
+// CaptureInstallationArtifact captures the live non-redirected identity of path at scan time.
+func CaptureInstallationArtifact(path string) (InstallationArtifact, error) {
+	a := InstallationArtifact{path: path}
 	md, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return a, nil
@@ -34,7 +46,11 @@ func captureInstallationArtifact(path string) (installationArtifact, error) {
 	return a, nil
 }
 
-func (a installationArtifact) unchanged() bool {
+func captureInstallationArtifact(path string) (InstallationArtifact, error) {
+	return CaptureInstallationArtifact(path)
+}
+
+func (a InstallationArtifact) unchanged() bool {
 	if a.identity == nil {
 		return false
 	}
@@ -68,6 +84,7 @@ func CaptureInstallation(root string, paths []string) (*InstallationInstance, er
 	}
 	return instance, nil
 }
+func (i *InstallationInstance) Root() string       { return i.root }
 func (i *InstallationInstance) ArtifactCount() int { return len(i.artifacts) }
 func (i *InstallationInstance) Revalidate() error {
 	for _, a := range i.artifacts {

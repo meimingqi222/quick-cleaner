@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -84,16 +85,16 @@ type Root struct {
 	disk                  view.DiskPage
 	declutter             view.DeclutterPage
 	search                view.SearchPage
-	installed             []core.InstalledApp
+	installed             []residuals.InstalledApp
 	appIcons              map[string]*ui.Bitmap
 	appIconGen            uint64
 	appIconTried          map[string]bool
-	residual              core.ResidualScanResult
-	residualApp           *core.InstalledApp
-	residualAuthority     func(context.Context, core.InstalledApp, []core.ResidualItem) bool
-	uninstallApp          func(core.InstalledApp) error
-	cleanResiduals        func(context.Context, []core.ResidualItem, *core.CleanProgress, ...string) core.CleanReport
-	verifyResiduals       func(context.Context, []core.ResidualItem) ([]core.ResidualItem, error)
+	residual              residuals.ResidualScanResult
+	residualApp           *residuals.InstalledApp
+	residualAuthority     func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool
+	uninstallApp          func(residuals.InstalledApp) error
+	cleanResiduals        func(context.Context, []residuals.ResidualItem, *core.CleanProgress, ...string) core.CleanReport
+	verifyResiduals       func(context.Context, []residuals.ResidualItem) ([]residuals.ResidualItem, error)
 	cleanArbitrary        func([]core.ArbitraryTarget, core.Disposal, *core.CleanProgress) core.CleanReport
 	listVolumes           func() []core.VolumeID
 	volumeSpace           func(core.VolumeID) (total, free uint64, ok bool)
@@ -102,8 +103,8 @@ type Root struct {
 	searchHeld            bool
 	measureDevStorage     func([]string) (core.AssetStorageSize, []core.AssetStorageSize)
 	devGeneration         uint64
-	scanAppResiduals      func(context.Context, core.InstalledApp) (core.ResidualScanResult, error)
-	orphanScan            func(context.Context) (*core.ResidualScanResult, error)
+	scanAppResiduals      func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error)
+	orphanScan            func(context.Context) (*residuals.ResidualScanResult, error)
 	surfaceAlert          func()
 	bundleStillInstalled  func(context.Context, string) (bool, bool)
 	appsLoaded, devLoaded bool
@@ -187,16 +188,16 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	}
 	owner, _ := newDiskOwner(ctx)
 	r.attachDiskOwner(owner)
-	r.scanAppResiduals = func(ctx context.Context, app core.InstalledApp) (core.ResidualScanResult, error) {
+	r.scanAppResiduals = func(ctx context.Context, app residuals.InstalledApp) (residuals.ResidualScanResult, error) {
 		return scanAppResiduals(withAvailableSizes(ctx, owner, nil), app)
 	}
-	r.orphanScan = func(ctx context.Context) (*core.ResidualScanResult, error) {
+	r.orphanScan = func(ctx context.Context) (*residuals.ResidualScanResult, error) {
 		return scanOrphans(withAvailableSizes(ctx, owner, nil))
 	}
 	r.bundleStillInstalled = platform.BundleIsStillInstalled
 	r.dashboard = view.Dashboard{Language: settings.Language, MacOS: runtime.GOOS == "darwin", Elevated: platform.IsElevated(), Version: "v" + Version, Cleanable: "0 B", Freed: "0 B"}
 	r.junk = view.JunkPage{Platform: platformName(), Selected: map[string]bool{}, Expanded: map[core.CategoryID]bool{}, ReleaseEligible: map[string]bool{}, Exclusions: append([]string(nil), settings.Whitelist...)}
-	r.apps = view.AppsPage{MacOS: runtime.GOOS == "darwin", Sort: core.DefaultAppSortState(), TotalSize: "0 B", FilteredSize: "0 B"}
+	r.apps = view.AppsPage{MacOS: runtime.GOOS == "darwin", Sort: residuals.DefaultAppSortState(), TotalSize: "0 B", FilteredSize: "0 B"}
 	r.dev = view.DevEnvPage{Windows: runtime.GOOS == "windows", Selected: map[string]bool{}, Packages: map[string][]core.DevAssetItem{}, ChangedLabels: map[string]string{}}
 	r.status.ExpandedGroups = map[string]bool{}
 	r.disk.Windows, r.disk.ToRecycleBin = runtime.GOOS == "windows", settings.DeleteToRecycleBin

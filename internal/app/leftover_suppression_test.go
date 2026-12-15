@@ -11,10 +11,11 @@ import (
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
-func orphanFixture(id, path string, size uint64) core.ResidualItem {
-	item := core.PossibleResidual(core.ResidualKind{Type: core.ResidualDirectory, Path: path}, core.ResidualCacheDir).ForBundle(id)
+func orphanFixture(id, path string, size uint64) residuals.ResidualItem {
+	item := residuals.PossibleResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: path}, residuals.ResidualCacheDir).ForBundle(id)
 	item.Kind.Bytes = size
 	return item
 }
@@ -23,13 +24,13 @@ func orphanFixture(id, path string, size uint64) core.ResidualItem {
 // merely writes more data into the same candidate paths must keep the user's
 // existing selection and suppression state.
 func TestOrphanBatchFingerprintIsStableForSameOwnersAndPaths(t *testing.T) {
-	first := []core.ResidualItem{
+	first := []residuals.ResidualItem{
 		orphanFixture("com.example.b", "/Library/Caches/B", 20),
 		orphanFixture("com.example.a", "/Library/Caches/A", 10),
 	}
-	reordered := []core.ResidualItem{first[1], first[0]}
+	reordered := []residuals.ResidualItem{first[1], first[0]}
 	reordered[0].Kind.Bytes = 999
-	grown := []core.ResidualItem{
+	grown := []residuals.ResidualItem{
 		orphanFixture("COM.EXAMPLE.B", "/LIBRARY/CACHES/B", 40),
 		orphanFixture("com.example.a", "/Library/Caches/A", 10),
 	}
@@ -39,7 +40,7 @@ func TestOrphanBatchFingerprintIsStableForSameOwnersAndPaths(t *testing.T) {
 	if got, want := orphanBatchFingerprint(grown), orphanBatchFingerprint(first); got != want {
 		t.Fatalf("case drift changed fingerprint: %q != %q", got, want)
 	}
-	changed := []core.ResidualItem{first[0], orphanFixture("com.example.c", "/Library/Caches/C", 10)}
+	changed := []residuals.ResidualItem{first[0], orphanFixture("com.example.c", "/Library/Caches/C", 10)}
 	if orphanBatchFingerprint(changed) == orphanBatchFingerprint(first) {
 		t.Fatal("different owner/path set kept the same fingerprint")
 	}
@@ -48,7 +49,7 @@ func TestOrphanBatchFingerprintIsStableForSameOwnersAndPaths(t *testing.T) {
 // Zero-byte candidates carry no reclaimable value. They are folded into a
 // count instead of becoming actionable rows that demand attention.
 func TestSplitOrphanCandidatesFoldsEmptyItems(t *testing.T) {
-	items := []core.ResidualItem{
+	items := []residuals.ResidualItem{
 		orphanFixture("com.example.a", "/Library/Caches/A", 10),
 		orphanFixture("com.example.empty", "/Library/Caches/Empty", 0),
 		orphanFixture("com.example.empty2", "/Library/Caches/Empty2", 0),
@@ -103,8 +104,8 @@ func TestOrphanSweepNeverSurfacesFloatingAlert(t *testing.T) {
 	alerts := 0
 	r.surfaceAlert = func() { alerts++ }
 	item := orphanFixture("com.example.a", "/Library/Caches/A", 10)
-	r.orphanScan = func(context.Context) (*core.ResidualScanResult, error) {
-		return &core.ResidualScanResult{Scope: core.ResidualScopeOrphanLeftovers, Items: []core.ResidualItem{item}}, nil
+	r.orphanScan = func(context.Context) (*residuals.ResidualScanResult, error) {
+		return &residuals.ResidualScanResult{Scope: residuals.ResidualScopeOrphanLeftovers, Items: []residuals.ResidualItem{item}}, nil
 	}
 	r.orphanSweep()
 	dispatchNext(t, q)
@@ -121,8 +122,8 @@ func TestOrphanSweepNeverSurfacesFloatingAlert(t *testing.T) {
 func TestOrphanSweepKeepsSelectionForUnchangedBatch(t *testing.T) {
 	r, q := testRoot(t)
 	item := orphanFixture("com.example.a", "/Library/Caches/A", 10)
-	r.orphanScan = func(context.Context) (*core.ResidualScanResult, error) {
-		return &core.ResidualScanResult{Scope: core.ResidualScopeOrphanLeftovers, Items: []core.ResidualItem{item}}, nil
+	r.orphanScan = func(context.Context) (*residuals.ResidualScanResult, error) {
+		return &residuals.ResidualScanResult{Scope: residuals.ResidualScopeOrphanLeftovers, Items: []residuals.ResidualItem{item}}, nil
 	}
 	r.orphanSweep()
 	dispatchNext(t, q)
@@ -142,10 +143,10 @@ func TestOrphanSweepKeepsSelectionForUnchangedBatch(t *testing.T) {
 func TestOrphanSweepDropsSuppressedBatch(t *testing.T) {
 	r, q := testRoot(t)
 	item := orphanFixture("com.example.a", "/Library/Caches/A", 10)
-	result := &core.ResidualScanResult{Scope: core.ResidualScopeOrphanLeftovers, Items: []core.ResidualItem{item}}
+	result := &residuals.ResidualScanResult{Scope: residuals.ResidualScopeOrphanLeftovers, Items: []residuals.ResidualItem{item}}
 	fp := orphanBatchFingerprint(result.Items)
 	r.setOrphanIgnore(fp, "Candidates")
-	r.orphanScan = func(context.Context) (*core.ResidualScanResult, error) { return result, nil }
+	r.orphanScan = func(context.Context) (*residuals.ResidualScanResult, error) { return result, nil }
 	r.orphanSweep()
 	dispatchNext(t, q)
 	if len(r.trashLeftovers) != 0 {

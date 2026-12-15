@@ -314,7 +314,7 @@ func (b RuleBundle) Validate() error {
 				}
 			}
 		}
-		if e := validateRuleDeclarations(r); e != nil {
+		if e := ValidateRuleDeclarations(r); e != nil {
 			return fmt.Errorf("%s: %w", r.ID, e)
 		}
 	}

@@ -18,8 +18,8 @@ Windows 注册表读接口容忍连续反斜杠，因此扫描阶段能正常命
 
 1. 修复 `rules/residual-windows.toml` 中上述 4 个锚点列表为标准单反斜杠路径（与同文件 `run_keys`、`service_keys`、`mui_cache_keys` 保持一致）。
 2. 不放宽 `residualCleanRegistryPath` 对空段的拒绝守卫：异常路径必须在规则和发现层拦截，而不是削弱删除前校验。
-3. 在 `internal/core/apps_residual_windows_policy_test.go` 新增 `TestWindowsResidualRegistryAnchorsHaveCleanPathSegments` 锁定 `residual-windows` 全部注册表锚点路径不得含空段、`\\`、`.`/`..` 或首尾反斜杠，并在 `TestWindowsResidualCOMOwnershipAndShellLinks` 断言产出的残留路径不含 `\\`。
-4. 同步为 Store 应用在 `internal/core/apps_residual_windows_files.go` 补充 `storeAppPackageNameHints`：当应用显示名（如 `ChatGPT`）与 MSIX 包名（如 `OpenAI.Codex`）不同时，仅对通过安全词校验的精确 `<product>` / `<vendor>\<product>` 目录输出 `ResidualLikelyAppDataDir`（`Possible`，不默认勾选），绝不越权预选或碰 `%USERPROFILE%\.codex` 等用户目录。
+3. 在 `internal/residuals/apps_residual_windows_policy_test.go` 新增 `TestWindowsResidualRegistryAnchorsHaveCleanPathSegments` 锁定 `residual-windows` 全部注册表锚点路径不得含空段、`\\`、`.`/`..` 或首尾反斜杠，并在 `TestWindowsResidualCOMOwnershipAndShellLinks` 断言产出的残留路径不含 `\\`。
+4. 同步为 Store 应用在 `internal/residuals/apps_residual_windows_files.go` 补充 `storeAppPackageNameHints`：当应用显示名（如 `ChatGPT`）与 MSIX 包名（如 `OpenAI.Codex`）不同时，仅对通过安全词校验的精确 `<product>` / `<vendor>\<product>` 目录输出 `ResidualLikelyAppDataDir`（`Possible`，不默认勾选），绝不越权预选或碰 `%USERPROFILE%\.codex` 等用户目录。
 
 ## Alternatives considered
 
@@ -34,8 +34,8 @@ Windows 注册表读接口容忍连续反斜杠，因此扫描阶段能正常命
 
 ## Verification
 
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualRegistryAnchorsHaveCleanPathSegments`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualCOMOwnershipAndShellLinks`
-- `internal/core/apps_uninstall_appx_test.go::TestStoreAppResidualPackageNameHintsArePossibleOnly`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualRegistryAnchorsHaveCleanPathSegments`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualCOMOwnershipAndShellLinks`
+- `internal/residuals/apps_uninstall_appx_test.go::TestStoreAppResidualPackageNameHintsArePossibleOnly`
 
 Proved: natural red (TDD) — running `go test -v ./internal/core -run "TestWindowsResidualCOMOwnershipAndShellLinks|TestWindowsResidualRegistryAnchorsHaveCleanPathSegments|TestStoreAppResidualPackageNameHintsArePossibleOnly"` before the fix failed all three tests (`emitted registry path contains double backslash that cleaner rejects: "SOFTWARE\\\\Classes\\CLSID\\{12345678-1234-1234-1234-1234567890AB}"`, `empty or dot registry path segment in app_compat_keys`, and missing Store package-name hints), logged in `docs/agent-notes-evidence/2026-12-01-windows-residual-anchor-double-backslash-red.log`. After fixing `rules/residual-windows.toml` and adding `storeAppPackageNameHints`, the identical focused test command passed cleanly, logged in `docs/agent-notes-evidence/2026-12-01-windows-residual-anchor-double-backslash-green.log`.

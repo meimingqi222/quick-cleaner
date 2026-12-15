@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
 // The uninstall watcher covers every way an app can vanish:
@@ -244,7 +244,7 @@ func (r *Root) orphanSweep() {
 	if err != nil || r.ctx.Err() != nil {
 		return
 	}
-	var actionable []core.ResidualItem
+	var actionable []residuals.ResidualItem
 	var empty int
 	var fp string
 	if result != nil {
@@ -277,7 +277,7 @@ func (r *Root) orphanSweep() {
 			for _, l := range r.trashLeftovers {
 				reported[l.id] = true
 			}
-			filtered := core.ResidualScanResult{Scope: core.ResidualScopeOrphanLeftovers}
+			filtered := residuals.ResidualScanResult{Scope: residuals.ResidualScopeOrphanLeftovers}
 			for _, item := range actionable {
 				if owner, ok := item.Owner(); ok && reported[strings.ToLower(owner)] {
 					continue
@@ -296,7 +296,7 @@ func (r *Root) orphanSweep() {
 					id:          orphanRowID,
 					fingerprint: fp,
 					emptyDirs:   empty,
-					app:         core.InstalledApp{Name: r.tr("待核对残留", "Leftover candidates")},
+					app:         residuals.InstalledApp{Name: r.tr("待核对残留", "Leftover candidates")},
 					result:      filtered,
 					selected:    selected,
 				})
@@ -312,7 +312,7 @@ func (r *Root) orphanSweep() {
 // the residual scan, which is the slow part. A trashed bundle keeps its icon
 // in its plist; the diff channel has only the previous snapshot's name.
 func (r *Root) reportUninstalled(app platform.TrashedApp, inTrash bool) {
-	inst := core.InstalledApp{ID: app.ID, Name: app.Name, RegistrySubpath: app.ID}
+	inst := residuals.InstalledApp{ID: app.ID, Name: app.Name, RegistrySubpath: app.ID}
 	// The trashed (or just-deleted) bundle still carries embedded helper
 	// identities: HealthMonitor-style LoginItems and XPC services only
 	// satellite-match when the scan can read their bundle IDs from the

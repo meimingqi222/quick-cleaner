@@ -6,7 +6,7 @@ Status: implemented
 
 在 Windows 卸载「腾讯移动应用引擎」（安装目录 `D:\Program Files\Tencent\Androws\Application`）后的残留扫描中，`HKCU\Software\AMD\HKIDs` 被标成「确定 · 厂商配置项」并默认勾选待整键删除。实机核查发现 `HKCU\Software\AMD\HKIDs` 是 AMD 显卡驱动记录本机各 GPU/DX 进程的共享表（含 22 条记录，涵盖 `ShellHost.exe`、`NVIDIA Overlay.exe`、`Notion.exe` 等系统与第三方软件），仅因其中 1 条值提到 `CefRendererProcess.exe` 路径就触发了整键认领。
 
-根因在 `internal/core/apps_residual_windows_registry.go` 与 `internal/core/apps_residual_windows_policy.go`：
+根因在 `internal/residuals/apps_residual_windows_registry.go` 与 `internal/residuals/apps_residual_windows_policy.go`：
 1. `scanWindowsResidualRegistry` 遍历 `SOFTWARE` 下两级子键时，只要键内任意一条值文本包含安装路径就整键标为 `ResidualVendorRegKey`（`Certain`），既不跳过系统/跨应用驱动命名空间，也不检查键内是否还记录了其他外部程序。
 2. 当一级厂商父键（如 `Software\Tencent`）自身有值提到安装路径时，会直接整键认领父键并跳过子键，存在连带删掉同厂商其他软件配置的风险。
 3. `windowsResidualContext.mentions` 使用裸 `strings.Contains`，缺少路径起止边界判断，可能把 `C:\Program Files\Foo` 误匹配到兄弟目录 `C:\Program Files\Foo2` 或 `C:\Program Files\Foo_old`。
@@ -35,9 +35,9 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualNamePolicy`
-- `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualRegistryRoutesAndViews`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualNamePolicy`
+- `internal/residuals/apps_residual_windows_policy_test.go::TestWindowsResidualRegistryRoutesAndViews`
 
 Proved: natural red (TDD) — running `go test -v ./internal/core -run "TestWindowsResidualNamePolicy|TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys"` before the fix failed both `TestWindowsResidualNamePolicy` (`mentions matched non-boundary path "C:\\Program Files\\Foo2\\app.exe"` etc.) and `TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys` (`vendor registry keys = [HKCU\Software\AMD\HKIDs HKCU\Software\AMD\SingleHit HKCU\Software\Microsoft\SomeHistory HKCU\Software\SomeThirdPartyTool\GameTracker HKCU\Software\Tencent], want [HKCU\Software\Tencent\Androws]`), logged in `docs/agent-notes-evidence/2026-11-28-windows-shared-vendor-regkey-red.log`. After applying the fix, the identical focused test command passed cleanly, logged in `docs/agent-notes-evidence/2026-11-28-windows-shared-vendor-regkey-green.log`.
 

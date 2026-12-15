@@ -25,8 +25,8 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/size_indexes_test.go::TestResidualAndAppSizesUseOnlyCoveredIndexes`
-- `internal/core/size_indexes_test.go::TestResidualVerificationUsesLiveSize`
+- `internal/residuals/size_indexes_test.go::TestResidualAndAppSizesUseOnlyCoveredIndexes`
+- `internal/residuals/size_indexes_test.go::TestResidualVerificationUsesLiveSize`
 - `internal/diskindex/disk_index_macos_test.go::TestMacDiskIndexCachedNeverStartsOrReplaysScan`
 - `internal/platform/apps_inventory_darwin_test.go::TestMacAppSizesUseIndexAndOnlyRunDUForMissingPaths`
 

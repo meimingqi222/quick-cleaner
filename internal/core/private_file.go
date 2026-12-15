@@ -2,7 +2,8 @@ package core
 
 import "os"
 
-func writePrivateFile(path string, data []byte) error {
+// WritePrivateFile writes data to path with 0600 permissions.
+func WritePrivateFile(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -17,6 +18,8 @@ func writePrivateFile(path string, data []byte) error {
 	_, err = f.Write(data)
 	return err
 }
+
+func writePrivateFile(path string, data []byte) error { return WritePrivateFile(path, data) }
 
 func restrictExistingFile(path string) {
 	if f, err := os.Open(path); err == nil {
