@@ -126,7 +126,7 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 	s.dotConfigs()
 	if services, _ := scanMacLaunchServicesForOwners(ctx, macLaunchServiceRoots{
 		daemons: filepath.Join(roots.systemLibrary, "LaunchDaemons"), helpers: filepath.Join(roots.systemLibrary, "PrivilegedHelperTools"),
-	}, ids, snapshot, readPlistJSON); len(services) > 0 {
+	}, ids, snapshot, launchAgentReader); len(services) > 0 {
 		s.items = slices.DeleteFunc(s.items, func(item ResidualItem) bool {
 			for _, service := range services {
 				if item.Kind.Path == service.Kind.Path || atOrUnder(Norm(item.Kind.Path), Norm(service.Kind.ServiceHelper)) {

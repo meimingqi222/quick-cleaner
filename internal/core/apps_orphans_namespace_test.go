@@ -60,7 +60,7 @@ func TestOrphanLaunchServiceSkipsToolNamespaceOwner(t *testing.T) {
 	executable := filepath.Join(roots.helpers, label+".bundle", "Contents", "MacOS", "tool")
 	sourceFixtureFile(t, executable, "tool")
 	plist := filepath.Join(roots.daemons, label+".plist")
-	sourceFixtureFile(t, plist, `{"Label":"`+label+`","ProgramArguments":["`+executable+`"],"AssociatedBundleIdentifiers":["`+owner+`"]}`)
+	sourceFixtureFile(t, plist, marshalLaunchServicePlist(t, label, executable, owner))
 	snapshot, err := CurrentRules()
 	if err != nil {
 		t.Fatal(err)

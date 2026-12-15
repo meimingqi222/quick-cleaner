@@ -2,10 +2,24 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func marshalLaunchServicePlist(t *testing.T, label, program, owner string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"Label":                       label,
+		"ProgramArguments":            []string{program},
+		"AssociatedBundleIdentifiers": []string{owner},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
 
 func macLaunchServiceFixture(t *testing.T) (macLaunchServiceRoots, string, string, string) {
 	t.Helper()
@@ -17,7 +31,7 @@ func macLaunchServiceFixture(t *testing.T) (macLaunchServiceRoots, string, strin
 	executable := filepath.Join(helper, "Contents", "MacOS", "clash-verge-service")
 	sourceFixtureFile(t, executable, "service")
 	plist := filepath.Join(roots.daemons, label+".plist")
-	sourceFixtureFile(t, plist, `{"Label":"`+label+`","ProgramArguments":["`+executable+`"],"AssociatedBundleIdentifiers":["`+owner+`"]}`)
+	sourceFixtureFile(t, plist, marshalLaunchServicePlist(t, label, executable, owner))
 	return roots, owner, label, helper
 }
 
@@ -74,7 +88,7 @@ func TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidence(t *testing.T) {
 				program = tc.program
 			}
 			plist := filepath.Join(roots.daemons, tc.label+".plist")
-			sourceFixtureFile(t, plist, `{"Label":"`+tc.label+`","ProgramArguments":["`+program+`"],"AssociatedBundleIdentifiers":["`+tc.owner+`"]}`)
+			sourceFixtureFile(t, plist, marshalLaunchServicePlist(t, tc.label, program, tc.owner))
 			snapshot, err := CurrentRules()
 			if err != nil {
 				t.Fatal(err)

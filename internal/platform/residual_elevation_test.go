@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,9 @@ func TestResidualElevationRootUsesSameAuthorizationAndBootoutOrder(t *testing.T)
 }
 
 func TestNeedsResidualElevationIncludesReadOnlyDirectoryUnderWritableParent(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("NeedsResidualElevation is macOS-specific")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can write every fixture")
 	}
