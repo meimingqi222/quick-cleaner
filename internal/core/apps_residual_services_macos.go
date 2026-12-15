@@ -129,7 +129,7 @@ func scanMacLaunchServicesMatching(ctx context.Context, roots macLaunchServiceRo
 			Type: ResidualLaunchService, Path: plist, Bytes: allocatedResidualSize(ctx, helper),
 			BundleID: owner, ServiceLabel: label, ServiceHelper: helper,
 		}
-		item := CertainResidual(kind, ResidualLaunchDaemon).ForBundle(owner)
+		item := CertainResidual(kind, ResidualLaunchDaemon).WithEvidence(EvidenceAssociatedService).ForBundle(owner)
 		item.Rule = &rule
 		item.RequiresConfirmation = true
 		if identity, ok := CaptureIdentity(plist); ok {

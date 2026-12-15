@@ -145,10 +145,24 @@ var residualSourceText = map[ResidualSource]Text{
 func (s ResidualSource) Label() string               { return s.LabelLang(Chinese) }
 func (s ResidualSource) LabelLang(l Language) string { return residualSourceText[s].Get(l) }
 
+type OwnershipEvidence uint8
+
+const (
+	EvidenceUnknown OwnershipEvidence = iota
+	EvidenceOrphanHeuristic
+	EvidenceVendorFamily
+	EvidenceNameSlug
+	EvidenceDisplayName
+	EvidenceDeclaredRule
+	EvidenceAssociatedService
+	EvidenceExactBundleID
+)
+
 type ResidualItem struct {
 	Rule                 *RuleRef
 	Kind                 ResidualKind
 	Confidence           Confidence
+	Evidence             OwnershipEvidence
 	RequiresConfirmation bool
 	Source               ResidualSource
 	Identity             *TargetIdentity
@@ -171,7 +185,17 @@ func CertainResidual(k ResidualKind, s ResidualSource) ResidualItem {
 func PossibleResidual(k ResidualKind, s ResidualSource) ResidualItem {
 	return NewResidualItem(k, s, Possible)
 }
-func (i ResidualItem) ForBundle(id string) ResidualItem { i.OwnerBundleID = &id; return i }
+func (i ResidualItem) WithEvidence(e OwnershipEvidence) ResidualItem {
+	i.Evidence = e
+	return i
+}
+func (i ResidualItem) ForBundle(id string) ResidualItem {
+	i.OwnerBundleID = &id
+	if i.Confidence == Certain && i.Evidence == EvidenceUnknown {
+		i.Evidence = EvidenceExactBundleID
+	}
+	return i
+}
 func (i ResidualItem) Owner() (string, bool) {
 	if i.OwnerBundleID == nil || *i.OwnerBundleID == "" {
 		return "", false
@@ -235,7 +259,7 @@ func DedupeResiduals(items []ResidualItem) []ResidualItem {
 		key := residualKey(i.Kind)
 		if n, ok := positions[key]; ok {
 			manual := i.RequiresConfirmation || kept[n].RequiresConfirmation
-			if i.Confidence > kept[n].Confidence {
+			if i.Confidence > kept[n].Confidence || (i.Confidence == kept[n].Confidence && i.Evidence > kept[n].Evidence) {
 				kept[n] = i
 			}
 			kept[n].RequiresConfirmation = manual

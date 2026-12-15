@@ -409,3 +409,101 @@ func TestResidualDisposalSeparatesProvenCachesFromUserDataAndPossibleItems(t *te
 		}
 	}
 }
+
+func TestOwnershipEvidenceMatrixForDisposalRelaxationAndMacScan(t *testing.T) {
+	owner := "com.example.foobar"
+
+	// 1. Table-driven verification of residualDisposal and residualRelaxDatabaseGuard
+	// across all OwnershipEvidence levels.
+	evidences := []OwnershipEvidence{
+		EvidenceUnknown,
+		EvidenceOrphanHeuristic,
+		EvidenceVendorFamily,
+		EvidenceNameSlug,
+		EvidenceDisplayName,
+		EvidenceDeclaredRule,
+		EvidenceAssociatedService,
+		EvidenceExactBundleID,
+	}
+	for _, ev := range evidences {
+		for _, conf := range []Confidence{Possible, Certain} {
+			for _, src := range []ResidualSource{ResidualCacheDir, ResidualLogDir, ResidualRecentDocumentList, ResidualAppSupportDir, ResidualCrashDump, ResidualLaunchDaemon} {
+				item := NewResidualItem(ResidualKind{Type: ResidualDirectory}, src, conf).WithEvidence(ev).ForBundle(owner)
+				// ForBundle skips upgrading Evidence when ev != EvidenceUnknown;
+				// verify explicitly that non-ExactBundleID evidence keeps RecycleBin.
+				wantPermanent := conf == Certain && ev == EvidenceExactBundleID &&
+					(src == ResidualCacheDir || src == ResidualLogDir || src == ResidualRecentDocumentList)
+				if ev == EvidenceUnknown && conf == Certain {
+					// Legacy callers passing CertainResidual(...).ForBundle(owner)
+					// receive EvidenceExactBundleID by contract.
+					wantPermanent = src == ResidualCacheDir || src == ResidualLogDir || src == ResidualRecentDocumentList
+				}
+				got := residualDisposal(item)
+				if wantPermanent && got != Permanent {
+					t.Fatalf("disposal(ev=%d, conf=%d, src=%s)=%s want=Permanent", ev, conf, src, got)
+				}
+				if !wantPermanent && got != RecycleBin {
+					t.Fatalf("disposal(ev=%d, conf=%d, src=%s)=%s want=RecycleBin", ev, conf, src, got)
+				}
+
+				wantRelax := conf == Certain && (ev == EvidenceExactBundleID || ev == EvidenceUnknown)
+				gotRelax := residualRelaxDatabaseGuard(item, map[string]bool{owner: true})
+				if gotRelax != wantRelax {
+					t.Fatalf("relax(ev=%d, conf=%d, src=%s)=%v want=%v", ev, conf, src, gotRelax, wantRelax)
+				}
+			}
+		}
+	}
+
+	// 2. End-to-end macOS scan tagging: Foo-Bar vs FooBar slug normalization must
+	// get EvidenceNameSlug/EvidenceDisplayName and remain RecycleBin, while
+	// exact bundle ID cache gets EvidenceExactBundleID and Permanent.
+	roots, snapshot := macResidualFixture(t)
+	lib := filepath.Join(roots.home, "Library")
+	exactCache := filepath.Join(lib, "Caches", owner)
+	displayCache := filepath.Join(lib, "Caches", "Foo-Bar")
+	slugCache := filepath.Join(lib, "Caches", "FooBar")
+	crashSlug := filepath.Join(lib, "Application Support", "CrashReporter", "Foo-Bar_12345678-1234-1234-1234-1234567890AB.plist")
+	familyCache := filepath.Join(lib, "Caches", "com.example.sibling")
+	declaredBugsnag := filepath.Join(lib, "Application Support", "com.bugsnag.Bugsnag", owner)
+	for _, p := range []string{
+		filepath.Join(exactCache, "data"),
+		filepath.Join(displayCache, "data"),
+		filepath.Join(slugCache, "data"),
+		crashSlug,
+		filepath.Join(familyCache, "data"),
+		filepath.Join(declaredBugsnag, "crumb"),
+	} {
+		sourceFixtureFile(t, p, "fixture")
+	}
+
+	app := InstalledApp{Name: "Foo-Bar", RegistrySubpath: owner}
+	result, err := scanMacAppResidualsIn(context.Background(), app, roots, macResidualEvidence{readPlist: os.ReadFile}, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]ResidualItem{}
+	for _, item := range result.Items {
+		byPath[item.Kind.Path] = item
+	}
+
+	checkItem := func(path string, wantEv OwnershipEvidence, wantDisp Disposal) {
+		t.Helper()
+		item, ok := byPath[path]
+		if !ok {
+			t.Fatalf("missing scanned item %s", path)
+		}
+		if item.Evidence != wantEv {
+			t.Fatalf("%s evidence=%d want=%d (item=%+v)", path, item.Evidence, wantEv, item)
+		}
+		if got := residualDisposal(item); got != wantDisp {
+			t.Fatalf("%s disposal=%s want=%s", path, got, wantDisp)
+		}
+	}
+	checkItem(exactCache, EvidenceExactBundleID, Permanent)
+	checkItem(displayCache, EvidenceDisplayName, RecycleBin)
+	checkItem(slugCache, EvidenceNameSlug, RecycleBin)
+	checkItem(crashSlug, EvidenceNameSlug, RecycleBin)
+	checkItem(familyCache, EvidenceVendorFamily, RecycleBin)
+	checkItem(declaredBugsnag, EvidenceDeclaredRule, RecycleBin)
+}

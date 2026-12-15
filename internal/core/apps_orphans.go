@@ -319,7 +319,7 @@ func scanOrphanResidualsWith(ctx context.Context, home string, installed map[str
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
 			kind.Type = ResidualDirectory
 		}
-		item := PossibleResidual(kind, source).ForBundle(id)
+		item := PossibleResidual(kind, source).WithEvidence(EvidenceOrphanHeuristic).ForBundle(id)
 		item.Rule = &rule
 		item.RequiresConfirmation = true
 		result.Items = append(result.Items, item)

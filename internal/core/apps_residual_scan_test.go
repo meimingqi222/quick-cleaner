@@ -164,10 +164,6 @@ func TestMacResidualScanEmbeddedHelperDirsStayCertain(t *testing.T) {
 }
 
 func TestMacAppResidualScanFindsOwnedLaunchServiceAsOneItem(t *testing.T) {
-	original := launchAgentReader
-	launchAgentReader = os.ReadFile
-	t.Cleanup(func() { launchAgentReader = original })
-
 	roots, snapshot := macResidualFixture(t)
 	owner := "io.github.clash-verge-rev.clash-verge-rev"
 	label := owner + ".service"
@@ -185,7 +181,7 @@ func TestMacAppResidualScanFindsOwnedLaunchServiceAsOneItem(t *testing.T) {
 	}
 	sourceFixtureFile(t, plist, string(raw))
 	app := InstalledApp{Name: "Clash Verge Rev", RegistrySubpath: owner}
-	result, err := scanMacAppResidualsIn(context.Background(), app, roots, macResidualEvidence{}, snapshot)
+	result, err := scanMacAppResidualsIn(context.Background(), app, roots, macResidualEvidence{readPlist: os.ReadFile}, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}

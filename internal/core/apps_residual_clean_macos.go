@@ -124,7 +124,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 // lack an independently verified bundle-ID owner and stay recoverable in
 // RecycleBin.
 func residualDisposal(item ResidualItem) Disposal {
-	if item.Confidence != Certain {
+	if item.Confidence != Certain || item.Evidence != EvidenceExactBundleID {
 		return RecycleBin
 	}
 	if _, exact := item.Owner(); !exact {
@@ -150,7 +150,7 @@ func residualLabelOwnedBy(label, id string) bool {
 // A parent app's updater says nothing about another helper or a sibling app.
 func residualRelaxDatabaseGuard(item ResidualItem, booted map[string]bool) bool {
 	owner, ok := item.Owner()
-	if !ok || item.Confidence != Certain {
+	if !ok || item.Confidence != Certain || item.Evidence != EvidenceExactBundleID {
 		return false
 	}
 	for label, unloaded := range booted {

@@ -19,6 +19,7 @@ type macResidualRoots struct {
 
 type macResidualEvidence struct {
 	metadata   func(string) (*string, *string)
+	readPlist  func(string) ([]byte, error)
 	groups     []string
 	extensions []ResidualKind
 }
@@ -48,34 +49,38 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 					confidence = Possible
 				}
 			}
-			s.entries(filepath.Join(library, row.Path), row.Source, confidence, func(name string) bool {
+			s.entries(filepath.Join(library, row.Path), row.Source, confidence, EvidenceExactBundleID, func(name string) bool {
 				return macBundleSatellite(name, id, definition.Lists["helper_id_suffixes"])
 			})
 		}
 		if roots.darwinCache != "" {
-			s.entries(roots.darwinCache, ResidualCacheDir, Certain, func(name string) bool {
+			s.entries(roots.darwinCache, ResidualCacheDir, Certain, EvidenceExactBundleID, func(name string) bool {
 				return macBundleSatellite(name, id, definition.Lists["helper_id_suffixes"])
 			})
 		}
 		if roots.darwinTemp != "" {
-			s.entries(roots.darwinTemp, ResidualCacheDir, Certain, func(name string) bool {
+			s.entries(roots.darwinTemp, ResidualCacheDir, Certain, EvidenceExactBundleID, func(name string) bool {
 				return macBundleSatellite(name, id, definition.Lists["helper_id_suffixes"])
 			})
 		}
-		s.named(filepath.Join(library, "Application Scripts"), id, ResidualApplicationScript, Certain)
+		s.named(filepath.Join(library, "Application Scripts"), id, ResidualApplicationScript, Certain, EvidenceExactBundleID)
 		recent := filepath.Join(library, "Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments")
 		for _, suffix := range []string{".sfl2", ".sfl3", ".sfl4"} {
-			s.named(recent, id+suffix, ResidualRecentDocumentList, Certain)
+			s.named(recent, id+suffix, ResidualRecentDocumentList, Certain, EvidenceExactBundleID)
 		}
-		s.named(filepath.Join(library, "Containers"), id, ResidualContainerDir, Certain)
+		s.named(filepath.Join(library, "Containers"), id, ResidualContainerDir, Certain, EvidenceExactBundleID)
 		for _, suffix := range []string{".bom", ".plist"} {
-			s.named(roots.receipts, id+suffix, ResidualPackageReceipt, Possible)
+			s.named(roots.receipts, id+suffix, ResidualPackageReceipt, Possible, EvidenceExactBundleID)
 		}
 	}
 	// These names identify individual entries, not arbitrary relative paths.
 	for _, name := range []string{app.Name, app.RegistrySubpath} {
 		if name != "" && filepath.Base(name) == name && name != "." && name != ".." {
-			s.add(filepath.Join(library, "Application Support", name), ResidualAppSupportDir, Certain)
+			ev := EvidenceDisplayName
+			if name == app.RegistrySubpath && slices.ContainsFunc(ids, func(id string) bool { return asciiLower(id) == asciiLower(name) }) {
+				ev = EvidenceExactBundleID
+			}
+			s.add(filepath.Join(library, "Application Support", name), ResidualAppSupportDir, Certain, ev)
 		}
 	}
 	if app.Name != "" && filepath.Base(app.Name) == app.Name && app.Name != "." && app.Name != ".." {
@@ -88,18 +93,18 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 		} {
 			root := filepath.Join(library, entry.root)
 			if entry.root == "Caches" || entry.root == "Logs" {
-				s.add(filepath.Join(root, app.Name), entry.source, Certain)
+				s.add(filepath.Join(root, app.Name), entry.source, Certain, EvidenceDisplayName)
 			}
 			wanted := macConfigSlug(app.Name + entry.suffix)
 			if len(wanted) >= 3 {
-				s.entries(root, entry.source, Certain, func(name string) bool {
+				s.entries(root, entry.source, Certain, EvidenceNameSlug, func(name string) bool {
 					return name != app.Name+entry.suffix && macConfigSlug(name) == wanted
 				})
 			}
 		}
 	}
 	if len(app.Name) >= 2 {
-		s.entries(filepath.Join(library, "Application Support/CrashReporter"), ResidualCrashDump, Certain, func(name string) bool {
+		s.entries(filepath.Join(library, "Application Support/CrashReporter"), ResidualCrashDump, Certain, EvidenceNameSlug, func(name string) bool {
 			rest, ok := strings.CutPrefix(asciiLower(name), asciiLower(app.Name)+"_")
 			uuid, suffix := strings.CutSuffix(rest, ".plist")
 			return ok && suffix && isUUIDLike(uuid)
@@ -112,8 +117,8 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 	s.messaging(roots.systemLibrary)
 	for _, id := range evidence.groups {
 		if platform.ValidBundleID(id) {
-			s.named(filepath.Join(library, "Group Containers"), id, ResidualContainerDir, Certain)
-			s.named(filepath.Join(library, "Application Scripts"), id, ResidualApplicationScript, Certain)
+			s.named(filepath.Join(library, "Group Containers"), id, ResidualContainerDir, Certain, EvidenceExactBundleID)
+			s.named(filepath.Join(library, "Application Scripts"), id, ResidualApplicationScript, Certain, EvidenceExactBundleID)
 		}
 	}
 	prefixes := s.vendorPrefixes(ids)
@@ -124,9 +129,13 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 	}
 	s.family(roots.receipts, prefixes, ResidualPackageReceipt)
 	s.dotConfigs()
+	readPlist := evidence.readPlist
+	if readPlist == nil {
+		readPlist = readPlistJSON
+	}
 	if services, _ := scanMacLaunchServicesForOwners(ctx, macLaunchServiceRoots{
 		daemons: filepath.Join(roots.systemLibrary, "LaunchDaemons"), helpers: filepath.Join(roots.systemLibrary, "PrivilegedHelperTools"),
-	}, ids, snapshot, launchAgentReader); len(services) > 0 {
+	}, ids, snapshot, readPlist); len(services) > 0 {
 		s.items = slices.DeleteFunc(s.items, func(item ResidualItem) bool {
 			for _, service := range services {
 				if item.Kind.Path == service.Kind.Path || atOrUnder(Norm(item.Kind.Path), Norm(service.Kind.ServiceHelper)) {
@@ -144,10 +153,12 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 			continue
 		}
 		confidence := Possible
+		ev := EvidenceVendorFamily
 		if exact {
 			confidence = Certain
+			ev = EvidenceExactBundleID
 		}
-		item := NewResidualItem(extension, ResidualExtensionSource, confidence)
+		item := NewResidualItem(extension, ResidualExtensionSource, confidence).WithEvidence(ev)
 		item.RequiresConfirmation = true
 		s.items = append(s.items, item)
 	}
@@ -187,7 +198,7 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 		item.Rule = &rule
 		// A vendor-family guess cannot authorize stopping a writer or relaxing
 		// its database guard. Keep only an exact, independently known bundle ID.
-		if item.Confidence == Certain {
+		if item.Confidence == Certain && item.Kind.Type != ResidualLaunchService {
 			owner, ok := orphanBundleID(filepath.Base(item.Kind.Path), definition.Lists["id_file_suffixes"])
 			if ok && slices.ContainsFunc(ids, func(id string) bool { return asciiLower(id) == owner }) {
 				*item = item.ForBundle(owner)
@@ -222,7 +233,7 @@ func macSharedResidualPath(definition *RuleDefinition, library, path string) boo
 	return false
 }
 
-func (s *macResidualScan) add(path string, source ResidualSource, confidence Confidence) {
+func (s *macResidualScan) add(path string, source ResidualSource, confidence Confidence, evidence OwnershipEvidence) {
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -236,23 +247,23 @@ func (s *macResidualScan) add(path string, source ResidualSource, confidence Con
 	} else {
 		kind.Bytes = allocatedResidualSize(s.ctx, path)
 	}
-	s.items = append(s.items, NewResidualItem(kind, source, confidence))
+	s.items = append(s.items, NewResidualItem(kind, source, confidence).WithEvidence(evidence))
 }
 
-func (s *macResidualScan) entries(root string, source ResidualSource, confidence Confidence, match func(string) bool) {
+func (s *macResidualScan) entries(root string, source ResidualSource, confidence Confidence, evidence OwnershipEvidence, match func(string) bool) {
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {
 		if s.ctx.Err() != nil {
 			return
 		}
 		if match(entry.Name()) {
-			s.add(filepath.Join(root, entry.Name()), source, confidence)
+			s.add(filepath.Join(root, entry.Name()), source, confidence, evidence)
 		}
 	}
 }
 
-func (s *macResidualScan) named(root, name string, source ResidualSource, confidence Confidence) {
-	s.entries(root, source, confidence, func(value string) bool { return asciiLower(value) == asciiLower(name) })
+func (s *macResidualScan) named(root, name string, source ResidualSource, confidence Confidence, evidence OwnershipEvidence) {
+	s.entries(root, source, confidence, evidence, func(value string) bool { return asciiLower(value) == asciiLower(name) })
 }
 
 func isAtomicTempSuffix(s string) bool {
@@ -361,9 +372,9 @@ func (s *macResidualScan) review(library, path string, source ResidualSource) {
 		return
 	}
 	if info.IsDir() {
-		s.add(path, source, Possible)
+		s.add(path, source, Possible, EvidenceDeclaredRule)
 	} else if info.Mode().IsRegular() {
-		s.items = append(s.items, PossibleResidual(ResidualKind{Type: ResidualFile, Path: path, Bytes: uint64(info.Size())}, source))
+		s.items = append(s.items, PossibleResidual(ResidualKind{Type: ResidualFile, Path: path, Bytes: uint64(info.Size())}, source).WithEvidence(EvidenceDeclaredRule))
 	}
 }
 
@@ -480,7 +491,7 @@ func macVendorFamily(name, prefix string) bool {
 
 func (s *macResidualScan) family(root string, prefixes []string, source ResidualSource) {
 	if len(prefixes) != 0 {
-		s.entries(root, source, Possible, func(name string) bool {
+		s.entries(root, source, Possible, EvidenceVendorFamily, func(name string) bool {
 			return slices.ContainsFunc(prefixes, func(prefix string) bool { return macVendorFamily(name, prefix) })
 		})
 	}
@@ -546,7 +557,7 @@ func (s *macResidualScan) dotConfigs() {
 		family := !exact && len(candidate.slug) >= 5 && slices.ContainsFunc(slugs, func(slug string) bool { return strings.HasPrefix(slug, candidate.slug) }) &&
 			!slices.ContainsFunc(others, func(slug string) bool { return strings.HasPrefix(slug, candidate.slug) })
 		if slices.Contains(slugs, candidate.slug) || family {
-			s.add(candidate.path, ResidualDotConfigDir, Possible)
+			s.add(candidate.path, ResidualDotConfigDir, Possible, EvidenceNameSlug)
 		}
 	}
 }
