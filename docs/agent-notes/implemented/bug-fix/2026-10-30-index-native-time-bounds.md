@@ -10,9 +10,9 @@ Status: implemented
 
 ## Decision
 
-`internal/core/disk_index_macos.go` 在内存扫描采集与增量文件元数据采集处将正时间戳饱和到 MaxUint32，与 spill ABI 一致。零值和正常时间保持，未来时间不会截断回很早的日期。此规范化只处理 macOS 采集数据；通用缓存写入仍严格拒绝不可表示字段，未放宽父子关系、名称、覆盖、checksum 或水位校验。
+`internal/diskindex/disk_index_macos.go` 在内存扫描采集与增量文件元数据采集处将正时间戳饱和到 MaxUint32，与 spill ABI 一致。零值和正常时间保持，未来时间不会截断回很早的日期。此规范化只处理 macOS 采集数据；通用缓存写入仍严格拒绝不可表示字段，未放宽父子关系、名称、覆盖、checksum 或水位校验。
 
-`internal/core/disk_index_cache_format.go` 的表示范围错误补充节点编号、parent、mtime、files、名称字节数与 UTF-8 是否有效；不记录完整路径或名字，以便下次真实错误区分字段。
+`internal/diskindex/disk_index_cache_format.go` 的表示范围错误补充节点编号、parent、mtime、files、名称字节数与 UTF-8 是否有效；不记录完整路径或名字，以便下次真实错误区分字段。
 
 ## Alternatives considered
 
@@ -27,7 +27,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_timestamp_test.go::TestMacWalkIndexBoundsTimestampsBeforePersistence`
-- `internal/core/disk_index_timestamp_native_test.go::TestMacIndexFutureFileTimestampPersistsAcrossRestart`
+- `internal/diskindex/disk_index_timestamp_test.go::TestMacWalkIndexBoundsTimestampsBeforePersistence`
+- `internal/diskindex/disk_index_timestamp_native_test.go::TestMacIndexFutureFileTimestampPersistsAcrossRestart`
 
 Proved: 修复前普通采集的 4294967296/MaxUint64 仍原样进入树并阻止保存，见 `docs/agent-notes-evidence/2026-10-30-index-acquisition-growth-red.log`。仅撤销增量采集上限，真实临时文件的 mtime=4294970895 使 Flush 在范围校验失败，见 `docs/agent-notes-evidence/2026-10-30-native-future-time-red.log`；恢复后同 focused 绿跑，且磁盘水位与重启后的 owner 均为 2，未来时间保持 MaxUint32，见 `docs/agent-notes-evidence/2026-10-30-index-final-green.log`。

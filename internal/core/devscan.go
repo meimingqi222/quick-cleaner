@@ -109,35 +109,7 @@ func buildCandidateAllowedWith(path string, marker BuildMarker, stat func(string
 // A directory the tree does not name is not a tag, so the scan must not
 // CreateFile it. The walk channel has no tree and still opens the file.
 func treeNamesCacheDirTag(tree *SizeTree, dir uint32) bool {
-	if tree == nil || int(dir) >= tree.nodeCount() {
-		return false
-	}
-	if tree.baseCount == 0 {
-		if int(dir) >= len(tree.entries) || !tree.entries[dir].Used {
-			return false
-		}
-		for child := range tree.childList(dir).all {
-			if int(child) >= len(tree.entries) {
-				continue
-			}
-			e := &tree.entries[child]
-			if e.Used && !e.IsDir && isCacheDirTagName(e.Name) {
-				return true
-			}
-		}
-		return false
-	}
-	if !tree.Valid(dir) {
-		return false
-	}
-	const liveFileMask = cacheUsedBit | cacheDirBit
-	n := uint64(tree.nodeCount())
-	for child := range tree.childList(dir).all {
-		if uint64(child) < n && tree.nodeFlags(child)&liveFileMask == cacheUsedBit && treeCacheDirTagName(tree, child) {
-			return true
-		}
-	}
-	return false
+	return tree.HasCacheDirTagFile(dir)
 }
 
 // asciiEqFold matches Rust's eq_ignore_ascii_case. Marker and skip names are
@@ -162,10 +134,6 @@ func asciiEqFold(a, b string) bool {
 		}
 	}
 	return true
-}
-
-func isCacheDirTagName(name string) bool {
-	return len(name) == 12 && asciiEqFold(name, "CACHEDIR.TAG")
 }
 
 // hasCacheDirectoryTag opens before confining: almost every directory has no
@@ -412,61 +380,66 @@ func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tre
 	if ctx.Err() != nil {
 		return nil
 	}
-	anchor := tree.volume.MountPoint()
+	anchor := tree.Volume().MountPoint()
 	lead, filterLead := markerLeadBytes(rule.Markers)
-	csr, tags, heap := buildHeapDirCSR(tree)
+	csr, tags, heap := tree.BuildDiscoveryIndex()
 	pathCache := map[uint32]string{}
 	seenPaths := map[string]bool{}
 	var candidates []indexedCandidate
 	var walk func(uint32, int)
+	visit := func(dir, child uint32, depth int) {
+		marker, action := classifyIndexedDir(tree, dir, child, rule.Markers, filterLead, &lead)
+		if action == indexedDirSkip {
+			return
+		}
+		if marker == nil && action == indexedDirStop {
+			return
+		}
+		if marker == nil && tagBit(tags, child) {
+			path := tree.PathOfWith(child, pathCache)
+			if hasCacheDirectoryTag(anchor, path) {
+				marker = &BuildMarker{Dir: "<cachedir>", Zh: "缓存目录（CACHEDIR.TAG）", En: "Cache directory (CACHEDIR.TAG)"}
+			}
+		}
+		if marker == nil {
+			walk(child, depth+1)
+			return
+		}
+		// Skip empty or lexically excluded directories before queueing disk I/O.
+		if !tree.Valid(child) || tree.SizeOf(child) == 0 {
+			return
+		}
+		path := tree.PathOfWith(child, pathCache)
+		if IsProtectedResidualPath(path) || developmentInstallationLexical(path) {
+			return
+		}
+		norm := Norm(path)
+		if seenPaths[norm] {
+			return
+		}
+		seenPaths[norm] = true
+		candidates = append(candidates, indexedCandidate{idx: child, path: path, marker: marker})
+	}
 	walk = func(dir uint32, depth int) {
 		if ctx.Err() != nil || depth > maxDepth {
 			return
 		}
-		var children treeChildView
 		if heap {
-			if int(dir)+1 >= len(csr.start) {
-				return
+			for _, child := range csr.Children(dir) {
+				if ctx.Err() != nil {
+					return
+				}
+				visit(dir, child, depth)
 			}
-			children = treeChildView{slots: csr.at[csr.start[dir]:csr.start[dir+1]]}
-		} else if int(dir) < tree.nodeCount() {
-			children = tree.childList(dir)
-		} else {
 			return
 		}
-		for child := range children.all {
-			marker, action, ok := classifyIndexedDir(tree, dir, child, heap, rule.Markers, filterLead, &lead)
-			if !ok || action == indexedDirSkip {
-				continue
+		tree.ForEachChildDir(dir, func(child uint32) bool {
+			if ctx.Err() != nil {
+				return false
 			}
-			if marker == nil && action == indexedDirStop {
-				continue
-			}
-			if marker == nil && tagBit(tags, child) {
-				path := tree.PathOfWith(child, pathCache)
-				if hasCacheDirectoryTag(anchor, path) {
-					marker = &BuildMarker{Dir: "<cachedir>", Zh: "缓存目录（CACHEDIR.TAG）", En: "Cache directory (CACHEDIR.TAG)"}
-				}
-			}
-			if marker == nil {
-				walk(child, depth+1)
-				continue
-			}
-			// Skip empty or lexically excluded directories before queueing disk I/O.
-			if !tree.Valid(child) || tree.SizeOf(child) == 0 {
-				continue
-			}
-			path := tree.PathOfWith(child, pathCache)
-			if IsProtectedResidualPath(path) || developmentInstallationLexical(path) {
-				continue
-			}
-			norm := Norm(path)
-			if seenPaths[norm] {
-				continue
-			}
-			seenPaths[norm] = true
-			candidates = append(candidates, indexedCandidate{idx: child, path: path, marker: marker})
-		}
+			visit(dir, child, depth)
+			return true
+		})
 	}
 	walk(tree.Root(), 0)
 	if len(candidates) == 0 || ctx.Err() != nil {
@@ -499,124 +472,6 @@ func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tre
 		}
 	}
 	return out
-}
-
-// dirCSR lists only directory children, in entry order. The full child slice
-// still mixes files in; scanning those files on every directory was the walk.
-type dirCSR struct {
-	start []uint32
-	at    []uint32
-}
-
-func buildHeapDirCSR(tree *SizeTree) (dirCSR, []uint64, bool) {
-	if tree == nil || tree.baseCount != 0 {
-		return dirCSR{}, cacheTagBitsSlow(tree), false
-	}
-	entries := tree.entries
-	n := len(entries)
-	counts := make([]uint32, n)
-	tags := make([]uint64, (n+63)>>6)
-	for i := range entries {
-		e := &entries[i]
-		if e.Used && !e.IsDir && e.Parent != uint32(i) && isCacheDirTagName(e.Name) {
-			p := e.Parent
-			if int(p) < n && entries[p].Used && entries[p].IsDir {
-				tags[p>>6] |= 1 << (p & 63)
-			}
-		}
-		if i == 0 {
-			continue
-		}
-		if p, ok := heapDirEdge(entries, i); ok {
-			counts[p]++
-		}
-	}
-	start := make([]uint32, n+1)
-	var sum uint32
-	for i := 0; i < n; i++ {
-		start[i] = sum
-		sum += counts[i]
-	}
-	start[n] = sum
-	at := make([]uint32, sum)
-	cursor := make([]uint32, n)
-	copy(cursor, start[:n])
-	for i := 1; i < n; i++ {
-		p, ok := heapDirEdge(entries, i)
-		if !ok {
-			continue
-		}
-		at[cursor[p]] = uint32(i)
-		cursor[p]++
-	}
-	return dirCSR{start: start, at: at}, tags, true
-}
-
-func heapDirEdge(entries []treeSlot, i int) (uint32, bool) {
-	e := &entries[i]
-	if !e.Used || !e.IsDir {
-		return 0, false
-	}
-	p := e.Parent
-	if p == uint32(i) || int(p) >= len(entries) || !entries[p].Used || !entries[p].IsDir {
-		return 0, false
-	}
-	return p, true
-}
-
-func cacheTagBitsSlow(tree *SizeTree) []uint64 {
-	if tree == nil {
-		return nil
-	}
-	n := tree.nodeCount()
-	tags := make([]uint64, (n+63)>>6)
-	if tree.base != nil {
-		mark := func(idx, parent uint32) {
-			if parent != idx && uint64(parent) < uint64(n) && tree.IsDir(parent) {
-				tags[parent>>6] |= 1 << (parent & 63)
-			}
-		}
-		// Base candidates were named during full load validation. Every
-		// mutable slot is checked separately, including newly named tags.
-		for _, idx := range tree.base.cacheTagNodes() {
-			if _, changed := tree.overrides[idx]; !changed {
-				mark(idx, tree.base.bits(idx)&cacheParentMask)
-			}
-		}
-		for idx, e := range tree.overrides {
-			if int(idx) < tree.baseCount && e.Used && !e.IsDir && isCacheDirTagName(e.Name) {
-				mark(idx, e.Parent)
-			}
-		}
-		for i, e := range tree.entries {
-			if e.Used && !e.IsDir && isCacheDirTagName(e.Name) {
-				mark(uint32(tree.baseCount+i), e.Parent)
-			}
-		}
-		return tags
-	}
-	for i := 0; i < n; i++ {
-		idx := uint32(i)
-		if tree.nodeFlags(idx)&(cacheUsedBit|cacheDirBit) != cacheUsedBit || !treeCacheDirTagName(tree, idx) {
-			continue
-		}
-		p := tree.slotValues(idx).Parent
-		if p == idx || int(p) >= n || !tree.IsDir(p) {
-			continue
-		}
-		tags[p>>6] |= 1 << (p & 63)
-	}
-	return tags
-}
-
-func treeCacheDirTagName(tree *SizeTree, idx uint32) bool {
-	if int(idx) < tree.baseCount {
-		if slot, ok := tree.overrides[idx]; ok {
-			return isCacheDirTagName(slot.Name)
-		}
-		return tree.base.nameEqualFold(idx, "CACHEDIR.TAG")
-	}
-	return isCacheDirTagName(tree.entries[int(idx)-tree.baseCount].Name)
 }
 
 func tagBit(tags []uint64, idx uint32) bool {
@@ -653,23 +508,8 @@ const (
 	indexedDirStop
 )
 
-// classifyIndexedDir skips non-directory children via nodeFlags and classifies
-// mapped directory names zero-copy when mappedTreeBase supports matchName.
-func classifyIndexedDir(tree *SizeTree, parent, child uint32, heap bool, markers []BuildMarker, filterLead bool, lead *[256]bool) (*BuildMarker, indexedDirAction, bool) {
-	if heap {
-		if int(child) >= len(tree.entries) {
-			return nil, indexedDirDescend, false
-		}
-		e := &tree.entries[child]
-		if !e.Used || !e.IsDir {
-			return nil, indexedDirDescend, false
-		}
-		return classifyIndexedDirName(tree, parent, child, e.Name, markers, filterLead, lead), dirActionIfNoMarker(e.Name, child), true
-	}
-	const liveDir = cacheUsedBit | cacheDirBit
-	if uint64(child) >= uint64(tree.nodeCount()) || tree.nodeFlags(child)&liveDir != liveDir {
-		return nil, indexedDirDescend, false
-	}
+// classifyIndexedDir classifies live directory names zero-copy via MatchNodeName.
+func classifyIndexedDir(tree *SizeTree, parent, child uint32, markers []BuildMarker, filterLead bool, lead *[256]bool) (*BuildMarker, indexedDirAction) {
 	var skip, stop bool
 	var matched [4]int
 	matchedN := 0
@@ -682,7 +522,7 @@ func classifyIndexedDir(tree *SizeTree, parent, child uint32, heap bool, markers
 			extra = append(extra, idx)
 		}
 	}
-	tree.matchNodeName(child, func(name []byte) bool {
+	tree.MatchNodeName(child, func(name []byte) bool {
 		if skippedBuildDirBytes(name) || ntfsMetaDirBytes(child, name) {
 			skip = true
 			return false
@@ -716,48 +556,24 @@ func classifyIndexedDir(tree *SizeTree, parent, child uint32, heap bool, markers
 		return false
 	})
 	if skip {
-		return nil, indexedDirSkip, true
+		return nil, indexedDirSkip
 	}
 	for i := 0; i < matchedN; i++ {
 		m := &markers[matched[i]]
 		if treeSiblingsMatch(tree, parent, m.SiblingAny) {
-			return m, indexedDirDescend, true
+			return m, indexedDirDescend
 		}
 	}
 	for _, idx := range extra {
 		m := &markers[idx]
 		if treeSiblingsMatch(tree, parent, m.SiblingAny) {
-			return m, indexedDirDescend, true
+			return m, indexedDirDescend
 		}
 	}
 	if stop {
-		return nil, indexedDirStop, true
+		return nil, indexedDirStop
 	}
-	return nil, indexedDirDescend, true
-}
-
-func classifyIndexedDirName(tree *SizeTree, parent, child uint32, name string, markers []BuildMarker, filterLead bool, lead *[256]bool) *BuildMarker {
-	if skippedBuildDir(name) || ntfsMetaDir(child, name) {
-		return nil
-	}
-	if !filterLead || (name != "" && lead[name[0]]) {
-		for i := range markers {
-			if len(markers[i].Dir) == len(name) && asciiEqFold(name, markers[i].Dir) && treeSiblingsMatch(tree, parent, markers[i].SiblingAny) {
-				return &markers[i]
-			}
-		}
-	}
-	return nil
-}
-
-func dirActionIfNoMarker(name string, child uint32) indexedDirAction {
-	if skippedBuildDir(name) || ntfsMetaDir(child, name) {
-		return indexedDirSkip
-	}
-	if stopsWithoutBuildSibling(name) {
-		return indexedDirStop
-	}
-	return indexedDirDescend
+	return nil, indexedDirDescend
 }
 
 func skippedBuildDirBytes(name []byte) bool {
@@ -922,56 +738,26 @@ func treeSiblingsMatch(tree *SizeTree, dir uint32, required []string) bool {
 	if len(required) == 0 {
 		return true
 	}
-	if tree == nil || int(dir) >= tree.nodeCount() {
+	if tree == nil || int(dir) >= tree.NodeCount() {
 		return false
 	}
-	kids := tree.childList(dir)
-	if tree.baseCount == 0 {
-		entries := tree.entries
+	return tree.AnyChildFileMatches(dir, func(name []byte) bool {
 		for _, want := range required {
 			ext := len(want) > 0 && want[0] == '.'
-			for child := range kids.all {
-				if int(child) >= len(entries) {
-					continue
-				}
-				e := &entries[child]
-				if !e.Used || e.IsDir {
-					continue
-				}
-				if siblingNameMatch(e.Name, want, ext) {
-					return true
-				}
+			if siblingNameMatchBytes(name, want, ext) {
+				return true
 			}
 		}
 		return false
-	}
-	const liveFileMask = cacheUsedBit | cacheDirBit
-	n := uint64(tree.nodeCount())
-	for child := range kids.all {
-		if uint64(child) >= n || tree.nodeFlags(child)&liveFileMask != cacheUsedBit {
-			continue
-		}
-		if tree.matchNodeName(child, func(name []byte) bool {
-			for _, want := range required {
-				ext := len(want) > 0 && want[0] == '.'
-				if siblingNameMatchBytes(name, want, ext) {
-					return true
-				}
+	}, func(name string) bool {
+		for _, want := range required {
+			ext := len(want) > 0 && want[0] == '.'
+			if siblingNameMatch(name, want, ext) {
+				return true
 			}
-			return false
-		}, func(name string) bool {
-			for _, want := range required {
-				ext := len(want) > 0 && want[0] == '.'
-				if siblingNameMatch(name, want, ext) {
-					return true
-				}
-			}
-			return false
-		}) {
-			return true
 		}
-	}
-	return false
+		return false
+	})
 }
 
 func siblingNameMatch(name, want string, ext bool) bool {

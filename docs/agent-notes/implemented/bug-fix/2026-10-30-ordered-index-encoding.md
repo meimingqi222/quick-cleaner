@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/disk_index_cache_format.go` 的有序通道首先验证所有 Used 节点的 parent index 小于自身，按旧 slot 顺序压实并建立 remap。名称只对每个原 base pool offset 解码一次，仍经共同 interner，保持字节输出一致；覆盖节点使用其真实新名称。数值写入不复制名字。
+`internal/diskindex/disk_index_cache_format.go` 的有序通道首先验证所有 Used 节点的 parent index 小于自身，按旧 slot 顺序压实并建立 remap。名称只对每个原 base pool offset 解码一次，仍经共同 interner，保持字节输出一致；覆盖节点使用其真实新名称。数值写入不复制名字。
 
 输出 CSR 本身先作为每个父节点的 child count 表，再做前缀和；名称 offset 数组在记录写完后复用为填充游标，按新 slot 顺序写 child。header/layout 由有序和旧通道共同的 allocateDiskIndex 生成。有 forward parent 的采集树继续使用原拓扑重排，不能对它强用 slot 顺序。
 
@@ -25,7 +25,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_encode_perf_test.go::TestOrderedBaseEncodingDoesNotBuildAChildMatrix`
+- `internal/diskindex/disk_index_encode_perf_test.go::TestOrderedBaseEncodingDoesNotBuildAChildMatrix`
 
 Proved: 修复前 200001 个节点编码分配 18695512 字节，超过每节点 64 字节的预算，见 `docs/agent-notes-evidence/2026-10-30-ordered-encode-red.log`；修复后 9558016 字节，完整解码通过，输出与旧 DFS/排序编码器逐字节一致，见 `docs/agent-notes-evidence/2026-10-30-mapped-encoding-final-green.log`。原 forward-parent、墓碑压实、coverage 与 trailing-name ABI 测试继续保留。
 

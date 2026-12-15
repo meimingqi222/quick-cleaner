@@ -8,7 +8,7 @@ Go 智能清理的索引加载曾耗时 104.7 秒。无界面 `tools/indexbench`
 
 ## Decision
 
-`internal/core/disk_index_macos.go` 只对增量子树的 EPERM/EACCES 保留旧子树数据并加入 blocked 覆盖，继续应用其他成功的子树。不可读内容是未知，不是不存在。不会清空该子树，不将旧值当作完整覆盖；之后成功重扫同一根才清除该范围的 blocked 状态。原快照不变，未知覆盖随缓存持久化。其他结构错误、事件历史丢失和取消行为保持原有保护。
+`internal/diskindex/disk_index_macos.go` 只对增量子树的 EPERM/EACCES 保留旧子树数据并加入 blocked 覆盖，继续应用其他成功的子树。不可读内容是未知，不是不存在。不会清空该子树，不将旧值当作完整覆盖；之后成功重扫同一根才清除该范围的 blocked 状态。原快照不变，未知覆盖随缓存持久化。其他结构错误、事件历史丢失和取消行为保持原有保护。
 
 ## Alternatives considered
 
@@ -22,6 +22,6 @@ Go 智能清理的索引加载曾耗时 104.7 秒。无界面 `tools/indexbench`
 
 ## Verification
 
-- `internal/core/disk_index_refresh_permission_test.go::TestMacDiskIndexPermissionFailureKeepsUnknownSubtreeWithoutRebuild`
+- `internal/diskindex/disk_index_refresh_permission_test.go::TestMacDiskIndexPermissionFailureKeepsUnknownSubtreeWithoutRebuild`
 
 Proved: 修复前 EPERM 和 EACCES 两个用例都在 `local permission error triggered a full rebuild` 失败，见 `docs/agent-notes-evidence/2026-10-29-index-permission-red.log`；修复后相同测试通过，见 `docs/agent-notes-evidence/2026-10-29-index-refresh-green.log`。同一测试检查健康子树更新、不可读旧数据保留、覆盖持久化、后续恢复，以及非权限错误仍请求重建。

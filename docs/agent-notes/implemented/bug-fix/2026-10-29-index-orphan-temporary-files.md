@@ -20,7 +20,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_cache_prune_test.go::TestDiskIndexPruneOldTemporaryFiles`
+- `internal/diskindex/disk_index_cache_prune_test.go::TestDiskIndexPruneOldTemporaryFiles`
 
 Proved: 修复前过期索引临时文件未删除，断言失败，见 `docs/agent-notes-evidence/2026-10-29-index-temp-red.log`；修复后相同测试通过。
 

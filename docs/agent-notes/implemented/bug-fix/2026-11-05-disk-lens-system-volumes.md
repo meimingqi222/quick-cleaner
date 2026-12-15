@@ -37,9 +37,9 @@ Status: implemented
 
 - `internal/platform/disk_walk_test.go::TestDiskWalkMirrorPruningAndDatalessCoverage`
 - `internal/platform/disk_walk_test.go::TestDiskWalkHelperVolumesAndMountsSkipped`
-- `internal/core/disk_tree_test.go::TestLargestFilesSkipsProtectedWithoutStarvingTheList`
-- `internal/core/disk_tree_test.go::TestLargestFilesHidesWhitelistSubtreeNotLocalSystemName`
-- `internal/core/disk_tree_test.go::TestLargestFilesHidesMacPrefixSubtrees`
+- `internal/diskindex/disk_tree_test.go::TestLargestFilesSkipsProtectedWithoutStarvingTheList`
+- `internal/diskindex/disk_tree_test.go::TestLargestFilesHidesWhitelistSubtreeNotLocalSystemName`
+- `internal/diskindex/disk_tree_test.go::TestLargestFilesHidesMacPrefixSubtrees`
 - `internal/core/safety_test.go::TestMacSafetyPolicy`
 - `internal/app/root_test.go::TestRebuildDiskLargestFilesOmitsProtected`
 

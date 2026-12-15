@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/disk_index_macos.go` 的 refresh 仅在读取 current 失败或 current 小于已存水位时提前请求重建。正向编号差交给原生 Changes 进行有界回放：编号不是这个 root 下变化数，不能自行证明日志已丢失。
+`internal/diskindex/disk_index_macos.go` 的 refresh 仅在读取 current 失败或 current 小于已存水位时提前请求重建。正向编号差交给原生 Changes 进行有界回放：编号不是这个 root 下变化数，不能自行证明日志已丢失。
 
 `internal/platform/fsevents_darwin.go` 既有 5 秒回放预算和 `internal/platform/fsevents.go` 的历史标志判定不变：RequiresFullScan、RootChanged、EventIdsWrapped、无法取得可用交付、回退水位及必须重扫根仍走原保护。未完成的历史仅采用实际 LastEventID，不提升到 current；应用变化成功才前进内存水位，保存失败不得推进磁盘检查点。后台仍绝不执行全盘重建。
 
@@ -25,7 +25,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_macos_test.go::TestMacDiskIndexLargeEventIDGapReplaysDeliveredHistory`
+- `internal/diskindex/disk_index_macos_test.go::TestMacDiskIndexLargeEventIDGapReplaysDeliveredHistory`
 
 Proved: 修复前 4 个大编号差场景均未尝试有效回放，前台报 forbidden full rebuild、后台报 needs an interactive rebuild，见 `docs/agent-notes-evidence/2026-10-30-event-gap-red.log`；修复后同 focused 加既有丢失/回绕/根重扫/取消/交付水位测试 race 通过，见 `docs/agent-notes-evidence/2026-10-30-event-gap-green.log`。新增测试还锁定新文件合入、旧快照隔离，以及完整或未完成交付均只持久化 delivered 水位。
 

@@ -8,9 +8,9 @@ Status: implemented
 
 ## Decision
 
-`internal/core/disk_index_mapped_unix.go` 仅为 mapDiskIndex 创建的正式映射登记 runtime.AddCleanup，参数只持有文件与映射字节，不反向引用 owner；显式 close 先取消 cleanup。builder 的借用 spill wrapper 不登记 cleanup，仍由 builder 解除映射。
+`internal/diskindex/disk_index_mapped_unix.go` 仅为 mapDiskIndex 创建的正式映射登记 runtime.AddCleanup，参数只持有文件与映射字节，不反向引用 owner；显式 close 先取消 cleanup。builder 的借用 spill wrapper 不登记 cleanup，仍由 builder 解除映射。
 
-`internal/core/disk_tree.go` 的 treeChildView 携带映射 owner；读取后 KeepAlive。数值、名称、标签比较和头部访问也保持 owner 到最后一次使用之后。header 返回 128 字节副本，名称池仅在持有 owner 的方法内部使用，编码器只查询 poolLen。`internal/core/disk_index_cache.go` 和 `internal/core/disk_index_cache_format.go` 在原始映射字节的完整解析/覆盖恢复期间保持 owner 可达。
+`internal/diskindex/disk_tree.go` 的 treeChildView 携带映射 owner；读取后 KeepAlive。数值、名称、标签比较和头部访问也保持 owner 到最后一次使用之后。header 返回 128 字节副本，名称池仅在持有 owner 的方法内部使用，编码器只查询 poolLen。`internal/diskindex/disk_index_cache.go` 和 `internal/diskindex/disk_index_cache_format.go` 在原始映射字节的完整解析/覆盖恢复期间保持 owner 可达。
 
 ## Alternatives considered
 
@@ -25,8 +25,8 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_mapped_lifetime_test.go::TestMappedOwnerReleasesResourcesAfterLastReader`
-- `internal/core/disk_index_mapped_lifetime_test.go::TestMappedChildReaderKeepsOwnerUntilReleased`
+- `internal/diskindex/disk_index_mapped_lifetime_test.go::TestMappedOwnerReleasesResourcesAfterLastReader`
+- `internal/diskindex/disk_index_mapped_lifetime_test.go::TestMappedChildReaderKeepsOwnerUntilReleased`
 
 Proved: 修复前放弃映射 owner、单独保留 os.File 强引用后，反复 GC 仍未关闭文件，见 `docs/agent-notes-evidence/2026-10-30-mapped-lifetime-red.log`；修复后 owner 回收和保留子节点视图两项通过，见 `docs/agent-notes-evidence/2026-10-30-mapped-lifetime-green.log`。
 

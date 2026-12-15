@@ -66,7 +66,7 @@ checks，windows 恒 false）比一次扫描时的陈旧记录更准（数据落
 - `internal/platform/disk_walk_test.go::TestDiskWalkAcquireWaitsForSlots`
 - `internal/platform/disk_walk_test.go::TestDiskWalkSpecialVnodeTypesParse`
 - `internal/platform/disk_walk_test.go::TestDiskWalkPseudoRootsSkipped`
-- `internal/core/disk_index_macos_test.go::TestMacDiskIndexRetriesReadableGapOnceAndSkipsUnreadable`
+- `internal/diskindex/disk_index_macos_test.go::TestMacDiskIndexRetriesReadableGapOnceAndSkipsUnreadable`
   （`cache.Save` 预置 blocked 快照加载路径，零竞态；覆盖可读 gap 自愈、
   chmod 0 的 EACCES gap 保持标记、已删除的 ghost gap 经存活祖先清除）
 

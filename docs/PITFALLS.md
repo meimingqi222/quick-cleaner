@@ -448,7 +448,7 @@ Paths: `internal/platform/disk_walk_darwin.go`, `internal/platform/disk_walk_pol
 ## P27 索引不含被跳过的子树
 
 Note: `2026-10-28-macos-index-incomplete-coverage.md`
-Paths: `internal/core/disk_tree.go`, `internal/core/disk_index_macos.go`, `internal/core/disk_index_cache_coverage.go`
+Paths: `internal/diskindex/disk_tree.go`, `internal/diskindex/disk_index_macos.go`, `internal/diskindex/disk_index_cache_coverage.go`
 
 dataless / hang 集的缺项不能当成文件不存在——别把 SizeTree 的缺项当成文件不存在。
 
@@ -912,7 +912,7 @@ Paths: `internal/platform/apps_inventory_macos.go`
 ## P62 增量索引不能每改一个文件就清空整张目录查找缓存
 
 Note: `2026-10-15-index-batch-directory-cache.md`
-Paths: `internal/core/disk_tree.go`
+Paths: `internal/diskindex/disk_tree.go`
 
 - **症状**：启动或扫描长时间转圈；现场 2 万余文件变更的就地处理耗时 117 秒，后续千余目录重扫仅 1.19 秒。
 - **根因**：每次更新、移除或追加节点都清空全局子名缓存，下一条路径查找反复重建宽目录索引；已有文件还被无谓地替换成新节点。
@@ -1033,7 +1033,7 @@ Paths: `internal/platform/mft.go`, `internal/platform/mft_scan.go`
 ## P72 增量索引落盘不能再整树校验、整 base 解码
 
 Note: `2026-10-24-override-only-persist.md`
-Paths: `internal/core/disk_index_cache_overrides.go`
+Paths: `internal/diskindex/disk_index_cache_overrides.go`
 
 - **症状**：macOS 索引每次 FSEvents 刷新落盘，200 万节点要 2.85 秒、分配 1.29 GB；Rust 只看 overrides。
 - **根因**：映射树的改动只在 `overrides` 和追加节点里，但增量落盘仍然重新 load、再整份读入解码 base、两遍全树 `validateDiskTree`、全树计数；映射树每次 `slot()` 都要解码一个名字。
@@ -1286,7 +1286,7 @@ Paths: `internal/app/root.go`, `internal/ui/junk.go`, `internal/ui/indicators.go
 ## P93 Unix 索引里的反斜杠是文件名字符，不能套 Windows 分隔符规则
 
 Note: `2026-10-28-index-native-filenames.md`
-Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_cache_overrides.go`
+Paths: `internal/diskindex/disk_index_cache_format.go`, `internal/diskindex/disk_index_cache_overrides.go`
 
 - **症状**：智能清理反复报 `invalid disk index: unsafe name component`，数百万节点索引无法复用，缓存扫描和构建产物发现退回逐目录遍历。
 - **根因**：合法 macOS 文件名里含反斜杠；全树校验和增量快路径都无条件拒绝 `/` 与 `\`，把 Windows 路径分隔符规则套到了 Unix。
@@ -1346,7 +1346,7 @@ Paths: `internal/ui/indicators.go`
 ## P98 磁盘透镜删除后在内存索引里摘除，不能全量重扫
 
 Note: `2026-10-29-disk-delete-prunes-index.md`
-Paths: `internal/app/disk.go`, `internal/core/disk_tree.go`
+Paths: `internal/app/disk.go`, `internal/diskindex/disk_tree.go`
 
 - **症状**：磁盘透镜删任意文件后整卷重新加载数秒，浏览位置弹回根目录。
 - **根因**：删除收尾写成 `disk.Loaded=false + scanDisk()`，重解析 $MFT 并重置 `currentNode`；Rust 参照是内存摘除。
@@ -1382,7 +1382,7 @@ Paths: `internal/core/log.go`
 ## P101 发现扫描不能逐项复制规则或为标志查询分配完整名字
 
 Note: `2026-10-29-discovery-scan-allocations.md`
-Paths: `internal/core/devscan.go`, `internal/core/rule_directories.go`, `internal/core/disk_tree.go`
+Paths: `internal/core/devscan.go`, `internal/core/rule_directories.go`, `internal/diskindex/disk_tree.go`
 
 - **症状**：整盘索引已在内存，重复扫描仍慢；8352 个命中的发现扫描累计分配约 4.61 GiB。
 - **根因**：每个命中 JSON 深拷贝整份规则包；映射节点的标志与标签查询又反复复制和解码名字。
@@ -1394,7 +1394,7 @@ Paths: `internal/core/devscan.go`, `internal/core/rule_directories.go`, `interna
 ## P102 增量子树权限失败不能升级成整盘重建
 
 Note: `2026-10-29-index-local-permission-coverage.md`
-Paths: `internal/core/disk_index_macos.go`, `tools/indexbench`
+Paths: `internal/diskindex/disk_index_macos.go`, `tools/indexbench`
 
 - **症状**：缓存读入只需约 2 秒，重复扫描却每轮等待近 100 秒。
 - **根因**：一个子目录的 EPERM/EACCES 使整次增量失败，交互 owner 随即全盘重建。
@@ -1406,7 +1406,7 @@ Paths: `internal/core/disk_index_macos.go`, `tools/indexbench`
 ## P103 索引压实后不能继续在旧映射上累积 delta
 
 Note: `2026-10-29-index-compaction-rebind.md`
-Paths: `internal/core/disk_index_macos.go`, `internal/core/disk_index_persistence.go`
+Paths: `internal/diskindex/disk_index_macos.go`, `internal/diskindex/disk_index_persistence.go`
 
 - **症状**：每次水位更新都耗费十几秒重新压实，而非写入很小的增量。
 - **根因**：压实发布了重新编号的新 base，owner 仍持有旧 base 的映射和 slot。
@@ -1418,7 +1418,7 @@ Paths: `internal/core/disk_index_macos.go`, `internal/core/disk_index_persistenc
 ## P104 映射树的少量增量不能重建全卷子节点表
 
 Note: `2026-10-29-mapped-snapshot-edges.md`
-Paths: `internal/core/disk_tree.go`
+Paths: `internal/diskindex/disk_tree.go`
 
 - **症状**：数百万节点的安静刷新仍分配数 GiB，克隆和数组重建各耗时约一秒。
 - **根因**：Clone 与刷新结尾各遍历整卷、解码名字并重建所有边，计数也解码无关名字。
@@ -1442,7 +1442,7 @@ Paths: `internal/core/devscan.go`, `internal/core/junk_index.go`, `tools/indexbe
 ## P106 macOS 采集的未来时间戳不能阻止整个检查点保存
 
 Note: `2026-10-30-index-native-time-bounds.md`
-Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_macos.go`
+Paths: `internal/diskindex/disk_index_cache_format.go`, `internal/diskindex/disk_index_macos.go`
 
 - **症状**：原生文件 mtime 大于 uint32 后，后台保存报 entry exceeds v7 representation，重启重复回放旧水位。
 - **根因**：内存扫描与增量采集保留 64 位时间，但 v7 只存 32 位；spill 已饱和，内存通道遗漏。
@@ -1454,7 +1454,7 @@ Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_mac
 ## P107 增量覆盖清理不能逐文件扫描所有未知缺口
 
 Note: `2026-10-30-index-batch-coverage-clearing.md`
-Paths: `internal/core/disk_index_macos.go`
+Paths: `internal/diskindex/disk_index_macos.go`
 
 - **症状**：子树扫描只有百毫秒，应用 2 万条事件却超过十秒。
 - **根因**：每个文件比较全部重扫根，每次删除又逐项清理全部 blocked 路径，反复 filepath.Rel。
@@ -1466,7 +1466,7 @@ Paths: `internal/core/disk_index_macos.go`
 ## P108 映射加载不能先复制整树再丢弃副本
 
 Note: `2026-10-30-mapped-index-load.md`
-Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_tree.go`
+Paths: `internal/diskindex/disk_index_cache_format.go`, `internal/diskindex/disk_tree.go`
 
 - **症状**：已有 mmap 的冷加载仍分配 GiB 级 heap，压实重载重复同样成本。
 - **根因**：先完整构造 records、slots、名称和子节点矩阵；小 delta 又重复验证整个基底。
@@ -1478,7 +1478,7 @@ Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_tree.go`
 ## P109 已有序索引压实不能重建矩阵再排序
 
 Note: `2026-10-30-ordered-index-encoding.md`
-Paths: `internal/core/disk_index_cache_format.go`
+Paths: `internal/diskindex/disk_index_cache_format.go`
 
 - **症状**：后台压实仍为数百万节点建立邻接矩阵和 DFS 顺序，再排序回原顺序。
 - **根因**：通用拓扑重排被用于已满足 parent-first 的映射快照，重复分配和解码名字。
@@ -1490,7 +1490,7 @@ Paths: `internal/core/disk_index_cache_format.go`
 ## P110 首次 spill 构建不能重复编码发布或接受截断尾名称
 
 Note: `2026-10-30-spill-index-publication.md`
-Paths: `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_macos.go`, `internal/core/disk_index_mapped_unix.go`
+Paths: `internal/diskindex/disk_index_cache_format.go`, `internal/diskindex/disk_index_macos.go`, `internal/diskindex/disk_index_mapped_unix.go`
 
 - **症状**：首次构建落盘重复多次，逐文件祖先聚合、逐记录 syscall 和 heap 物化放大耗时；截断尾名称还能替换旧检查点。
 - **根因**：spill 构建后重编码，owner 又执行 Save；读到完整 header 后将缺失名称的 EOF 当正常结束。
@@ -1514,7 +1514,7 @@ Paths: `internal/platform/disk_walk_darwin.go`
 ## P112 映射自动回收不能早于裸 CSR 视图的最后一次读取
 
 Note: `2026-10-30-mapped-index-lifetime.md`
-Paths: `internal/core/disk_index_cache.go`, `internal/core/disk_index_cache_format.go`, `internal/core/disk_index_mapped_unix.go`, `internal/core/disk_tree.go`
+Paths: `internal/diskindex/disk_index_cache.go`, `internal/diskindex/disk_index_cache_format.go`, `internal/diskindex/disk_index_mapped_unix.go`, `internal/diskindex/disk_tree.go`
 
 - **症状**：反复加载遗留旧 mmap；直接加 cleanup 又可能让保留子节点视图的读者访问已解除的映射。
 - **根因**：裸 bytes 不保活持有 mmap 的 owner，GC 可以在最后一次 receiver 使用后运行。
@@ -1526,7 +1526,7 @@ Paths: `internal/core/disk_index_cache.go`, `internal/core/disk_index_cache_form
 ## P113 FSEvents 正向编号差大不能直接证明需要全盘重建
 
 Note: `2026-10-30-event-id-gap-replay.md`
-Paths: `internal/core/disk_index_macos.go`, `internal/platform/fsevents.go`, `internal/platform/fsevents_darwin.go`
+Paths: `internal/diskindex/disk_index_macos.go`, `internal/platform/fsevents.go`, `internal/platform/fsevents_darwin.go`
 
 - **症状**：已经有缓存，稍后重扫首轮仍等待约一分钟；日志仅因 event-id gap 大于 400 万就 full-scan。
 - **根因**：把全局编号差当作当前根目录的事件数量和历史丢失证据，绕过原生有界回放。
@@ -1562,7 +1562,7 @@ Paths: `internal/platform/disk_walk.go`, `internal/platform/disk_walk_darwin.go`
 ## P116 一个不可编码节点不能长期卡住索引检查点
 
 Note: `2026-10-30-persist-quarantine.md`
-Paths: `internal/core/disk_index_persistence.go`
+Paths: `internal/diskindex/disk_index_persistence.go`
 
 - **症状**：后台保存连续报 entry exceeds v7 representation，事件水位停在旧值，之后每次启动回放更长历史，最终根目录重扫退化为约 72 秒整盘重建。
 - **根因**：写入校验严格拒绝整棵树，失败后没有任何修复或重试，水位无法前进。
@@ -1776,7 +1776,7 @@ Paths: `internal/cli/junk.go`
 ## P127 磁盘透镜的大目录必须虚拟化，全选必须批量更新选择
 
 Note: `2026-11-01-disk-lens-virtual-list.md`
-Paths: `internal/core/disk_selection.go`, `internal/ui/disk_page.go`
+Paths: `internal/diskindex/disk_selection.go`, `internal/ui/disk_page.go`
 
 - **症状**：进入含 2643 项的缓存目录后，滚动明显掉帧；点表头全选要卡几秒才显示选中。
 - **根因**：`ui.Scroll` 每帧构建全部 `s.Rows` 的复选框/按钮/tooltip；`DiskSelectionState.Set` 每选一行都扫描全部已选项清理父子覆盖，全选是 O(n²)。
@@ -1828,7 +1828,7 @@ Paths: `internal/app/declutter.go`, `internal/app/root.go`
 ## P131 磁盘透镜的勾选动作只刷新选择状态，不能重建全部行
 
 Note: `2026-11-01-disk-selection-refresh.md`
-Paths: `internal/app/root.go`, `internal/core/disk_selection.go`, `internal/core/safety.go`
+Paths: `internal/app/root.go`, `internal/diskindex/disk_selection.go`, `internal/core/safety.go`
 
 - **症状**：7400 项的目录里每点一次复选框约 55 ms，全选约 60 ms，连续点击发黏。
 - **根因**：勾选后调用 `rebuildDisk`，对每一行重跑保护、白名单、覆盖检查和祖先遍历，而勾选不会改变这些结果。
@@ -1893,7 +1893,7 @@ Paths: `internal/app/apps.go`
 ## P136 磁盘透镜全盘大文件不能展示系统保护项；walk 不能跨进 APFS 辅助卷
 
 Note: `2026-11-05-disk-lens-system-volumes.md`
-Paths: `internal/app/root.go`, `internal/core/disk_tree.go`, `internal/core/safety.go`, `internal/platform/disk_walk.go`
+Paths: `internal/app/root.go`, `internal/diskindex/disk_tree.go`, `internal/core/safety.go`, `internal/platform/disk_walk.go`
 
 - **症状**：全盘大文件榜被 Preboot、swap、sleepimage 占满，全是「系统保护项目」；`/Volumes/Recovery/...` 甚至带删除按钮。
 - **根因**：根卷 walk 只跳过 `/System/Volumes/Data` 和伪根，Preboot/VM 和 `/Volumes` 下的其它挂载被收进 Macintosh HD 树。大文件榜没有 macOS 对等的 `hiddenNTFSMetadata`，保护判断只关删除。`/Volumes/Recovery` 不在 `macPrefixes` 里。
@@ -1906,7 +1906,7 @@ Paths: `internal/app/root.go`, `internal/core/disk_tree.go`, `internal/core/safe
 ## P137 Windows 大文件榜不能把安装/ servicing 目录当普通可删大文件
 
 Note: `2026-11-28-windows-ui-polish.md`
-Paths: `internal/core/safety.go`, `internal/core/disk_tree.go`, `internal/app/disk.go`
+Paths: `internal/core/safety.go`, `internal/diskindex/disk_tree.go`, `internal/app/disk.go`
 
 - **症状**：Windows「全盘大文件」把 `Program Files` 下的应用资源、`Windows\Installer` 补丁缓存、`Windows\SoftwareDistribution` 更新缓存列成普通大文件，并给出同样的 Delete 按钮；窄窗口还会把密集布局挤坏。
 - **根因**：中央保护位只保护若干精确系统根和 `Windows` 的关键子树，安装/ servicing 目录的子文件没有单独的「系统管理位置」分类；大文件榜的 Windows 隐藏目录也只覆盖部分 `Windows` 子树。
@@ -2032,7 +2032,7 @@ Paths: `internal/core/apps_residual_clean_windows_policy.go`, `internal/core/pla
 ## P148 卷级硬链接存在性在 NTFS 上永远为真，不能作为剪枝不确定性的证据
 
 Note: `2026-11-30-prune-stale-hardlink-proof.md`
-Paths: `internal/core/disk_tree.go`, `internal/app/disk.go`
+Paths: `internal/diskindex/disk_tree.go`, `internal/app/disk.go`
 
 - **症状**：磁盘透镜每删一个文件都弹「索引可能已过期请重新扫描」，重扫后下次删除又弹。
 - **根因**：v7 缓存树不存硬链接关联，`pruneMayAffectHardLinks` 退化为卷级悲观检查；WinSxS 让每个真实 NTFS 卷永远有硬链接，fallback 恒真——它表达的是无知不是不确定。

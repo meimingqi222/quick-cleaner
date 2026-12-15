@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/disk_index_macos.go` 用规范化路径集合记录已合并的重扫根，沿查询路径父链判断是否被覆盖，保持路径组件边界。成功删除和成功重扫先收集清除范围，最后一次过滤旧 blocked 列表。新子树报告的新缺口单独累积后追加，不能因为它位于成功重扫根下而被同批清除；权限失败的根不会加入清除集合，uncertain 仍最后加入。
+`internal/diskindex/disk_index_macos.go` 用规范化路径集合记录已合并的重扫根，沿查询路径父链判断是否被覆盖，保持路径组件边界。成功删除和成功重扫先收集清除范围，最后一次过滤旧 blocked 列表。新子树报告的新缺口单独累积后追加，不能因为它位于成功重扫根下而被同批清除；权限失败的根不会加入清除集合，uncertain 仍最后加入。
 
 此集合只加速 macOS 索引内部的词法范围判断，不参与清理授权，也不改变中央 safety 模块。
 
@@ -24,9 +24,9 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_path_set_test.go::TestMacIndexRemovedPathsClearCoverageInOneBatch`
-- `internal/core/disk_index_path_set_test.go::TestMacIndexBatchClearPreservesNewSubtreeGaps`
-- `internal/core/disk_index_path_set_test.go::TestMacIndexPathSetMatchesLexicalCoverage`
+- `internal/diskindex/disk_index_path_set_test.go::TestMacIndexRemovedPathsClearCoverageInOneBatch`
+- `internal/diskindex/disk_index_path_set_test.go::TestMacIndexBatchClearPreservesNewSubtreeGaps`
+- `internal/diskindex/disk_index_path_set_test.go::TestMacIndexPathSetMatchesLexicalCoverage`
 
 Proved: 修复前 513 个删除、128 个旧缺口累计分配 1991432 字节，超过 1 MiB 上限，见 `docs/agent-notes-evidence/2026-10-30-index-path-batch-red.log`；修复后绿跑，验证旧快照隔离、只清除对应旧缺口、保留新子树缺口，以及尾分隔符、前缀邻居和点路径与原词法判断一致，见 `docs/agent-notes-evidence/2026-10-30-index-final-green.log`。
 

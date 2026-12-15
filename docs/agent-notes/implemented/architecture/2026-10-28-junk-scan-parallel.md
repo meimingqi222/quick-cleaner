@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/app/junk_providers.go` 同时启动独立探测，与目标生成和索引加载重叠，汇合时按原 provider 顺序合并。异常在汇合处回传到原产品工作线程的 panic 恢复边界。`internal/core/fs_query.go` 和 `internal/core/junk_index.go` 让同一扫描的实时大小统计共享有界的目录遍历额度；索引和安全检查的选择不变。取消后不发布探测结果。
+`internal/app/junk_providers.go` 同时启动独立探测，与目标生成和索引加载重叠，汇合时按原 provider 顺序合并。异常在汇合处回传到原产品工作线程的 panic 恢复边界。`internal/diskindex/fs_query.go` 和 `internal/core/junk_index.go` 让同一扫描的实时大小统计共享有界的目录遍历额度；索引和安全检查的选择不变。取消后不发布探测结果。
 
 ## Alternatives considered
 

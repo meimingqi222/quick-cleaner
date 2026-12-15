@@ -8,7 +8,7 @@ MFT 为每条文件记录保留一个可导航名称，其他链接的父目录�
 
 ## Decision
 
-`internal/core/disk_tree.go` 对确认消失的路径克隆后剪枝。内存 MFT 树按已知链接的父链判断受影响范围。旧缓存只要存在无法归到单独节点的链接计数，就保守判断。无法准确更新时，展示树保留上次测得的卷统计并标为过期。`internal/core/disk_index.go` 随即撤掉该卷的内存回放资格，下一次显式扫描重新采集。`internal/core/disk_index_cache.go` 拒绝保存这样的展示树。
+`internal/diskindex/disk_tree.go` 对确认消失的路径克隆后剪枝。内存 MFT 树按已知链接的父链判断受影响范围。旧缓存只要存在无法归到单独节点的链接计数，就保守判断。无法准确更新时，展示树保留上次测得的卷统计并标为过期。`internal/diskindex/disk_index.go` 随即撤掉该卷的内存回放资格，下一次显式扫描重新采集。`internal/diskindex/disk_index_cache.go` 拒绝保存这样的展示树。
 
 `internal/app/disk.go` 接收完整剪枝结果并同步页面统计。确认路径消失使用 `Lstat`，悬空符号链接本身仍是存在的目录项。
 
@@ -22,7 +22,7 @@ MFT 为每条文件记录保留一个可导航名称，其他链接的父目录�
 
 ## Verification
 
-- `internal/core/disk_mft_test.go::TestDiskIndexPruneOnlyOneMFTLink`
+- `internal/diskindex/disk_mft_test.go::TestDiskIndexPruneOnlyOneMFTLink`
 - `internal/app/disk_prune_test.go::TestDiskDeletePrunesTreeAndKeepsPosition`
 - `internal/app/disk_prune_test.go::TestDiskPruneKeepsDanglingSymlink`
 

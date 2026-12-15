@@ -10,7 +10,7 @@ Status: implemented
 
 `internal/core/size_indexes.go` 只为扫描上下文携带不可变索引，用于大小估算。现存普通目录且索引覆盖完整才可使用缓存；不存在、符号链接、索引缺失或被标记为不完整时，沿用原有实时遍历。macOS 软件列表可加载已有磁盘索引并只对未覆盖的 app 执行 `du`；Windows 已持有 MFT 时复用其逻辑大小，访问时间仍实时检查浅层文件。残留目录仅对去重后幸存的项目进行有界并发统计。
 
-`internal/core/disk_index_macos.go` 的 `Cached` 从已持有或已有磁盘快照取数，本次调用不发起全盘扫描或事件回放，加载后启动原有定期后台回放；残留检测的 `Peek` 只取已加载快照，不因一个残留扫描等待冷索引加载。快照可能滞后，展示值是估算。应用发现、归属、冻结身份、用户选择、占用和删除前安全检查均不以大小缓存授权；卸载后的候选复核显式屏蔽快照并重新读取文件系统。
+`internal/diskindex/disk_index_macos.go` 的 `Cached` 从已持有或已有磁盘快照取数，本次调用不发起全盘扫描或事件回放，加载后启动原有定期后台回放；残留检测的 `Peek` 只取已加载快照，不因一个残留扫描等待冷索引加载。快照可能滞后，展示值是估算。应用发现、归属、冻结身份、用户选择、占用和删除前安全检查均不以大小缓存授权；卸载后的候选复核显式屏蔽快照并重新读取文件系统。
 
 ## Alternatives considered
 
@@ -27,7 +27,7 @@ Status: implemented
 
 - `internal/core/size_indexes_test.go::TestResidualAndAppSizesUseOnlyCoveredIndexes`
 - `internal/core/size_indexes_test.go::TestResidualVerificationUsesLiveSize`
-- `internal/core/disk_index_macos_test.go::TestMacDiskIndexCachedNeverStartsOrReplaysScan`
+- `internal/diskindex/disk_index_macos_test.go::TestMacDiskIndexCachedNeverStartsOrReplaysScan`
 - `internal/platform/apps_inventory_darwin_test.go::TestMacAppSizesUseIndexAndOnlyRunDUForMissingPaths`
 
 Proved: 原实现的同一测试分别以 4096 和 12 字节的实时统计替代索引哨兵 424242，见 `docs/agent-notes-evidence/2026-10-28-shared-sizes-red.log`；接入后同 focused 绿跑见 `docs/agent-notes-evidence/2026-10-28-shared-sizes-green.log`。本轮最初接入时卸载后复核误用哨兵 424242，自然红跑见 `docs/agent-notes-evidence/2026-10-28-size-verification-red.log`；屏蔽旧快照后同 focused 绿跑见 `docs/agent-notes-evidence/2026-10-28-size-verification-green.log`。

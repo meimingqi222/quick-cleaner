@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -133,10 +134,7 @@ func macMountedHelperVolume(n string) bool {
 	name, _, _ := strings.Cut(rest, `\`)
 	return member(name, macMountedRoles)
 }
-func IsNTFSMetaName(name string) bool {
-	name = asciiLower(name)
-	return strings.HasPrefix(name, "$mft") || strings.HasPrefix(name, "dumpstack.log") || member(name, []string{"$logfile", "$volume", "$attrdef", "$bitmap", "$boot", "$badclus", "$secure", "$upcase", "$extend", "pagefile.sys", "hiberfil.sys", "swapfile.sys", "system volume information"})
-}
+func IsNTFSMetaName(name string) bool { return diskindex.IsNTFSMetaName(name) }
 func (p safetyPolicy) systemRoot(path string) bool {
 	n := Norm(path)
 	return len(n) <= 3 || (p.goos == "darwin" && beneath(n, macPrefixes)) || n == p.windows || (len(n) >= 2 && member(n[2:], driveExact))

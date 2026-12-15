@@ -13,7 +13,7 @@ overrides alone. Load also touched every mapped page and kept them resident.
 
 ## Decision
 
-`persistOverrides` in `internal/core/disk_index_cache_overrides.go` runs
+`persistOverrides` in `internal/diskindex/disk_index_cache_overrides.go` runs
 before the whole-tree validation in `persist`. It requires all of these:
 
 - the tree's mapped base has the same checksum as the base on disk;
@@ -49,9 +49,9 @@ overlays compact directly only after every fast-path validation succeeds.
 
 ## Verification
 
-- `internal/core/disk_index_cache_overrides_test.go::TestIncrementalPersistDoesNotCopyTheBase`
-- `internal/core/disk_index_cache_overrides_test.go::TestOverrideDeltaMatchesFullEncoderByteForByte`
-- `internal/core/disk_index_cache_overrides_test.go::TestValidatedLargeOverlayCompactsWithoutRedecodingBase`
+- `internal/diskindex/disk_index_cache_overrides_test.go::TestIncrementalPersistDoesNotCopyTheBase`
+- `internal/diskindex/disk_index_cache_overrides_test.go::TestOverrideDeltaMatchesFullEncoderByteForByte`
+- `internal/diskindex/disk_index_cache_overrides_test.go::TestValidatedLargeOverlayCompactsWithoutRedecodingBase`
 
 Proved: with the fast path disabled, `TestIncrementalPersistDoesNotCopyTheBase`
 failed at `incremental persist allocated 142370656 bytes for a 6589160-byte

@@ -8,9 +8,9 @@ cache.Load 虽然最终使用 mmap，却先构造全量 cacheRecord、treeSlot�
 
 ## Decision
 
-`internal/core/disk_index_cache_format.go` 共用原来的 checksum、头部、卷标识与布局边界验证；映射通道直接验证记录的 UTF-8/名称、Used、根、严格前向父子关系、目录属性、CSR 范围、重复/缺失子节点和计数。父节点必须排在当前记录之前，因此无需堆 slot 或遍历状态来证明无环。CSR 用位图验证唯一性，仍读取和检查全部基底。
+`internal/diskindex/disk_index_cache_format.go` 共用原来的 checksum、头部、卷标识与布局边界验证；映射通道直接验证记录的 UTF-8/名称、Used、根、严格前向父子关系、目录属性、CSR 范围、重复/缺失子节点和计数。父节点必须排在当前记录之前，因此无需堆 slot 或遍历状态来证明无环。CSR 用位图验证唯一性，仍读取和检查全部基底。
 
-`internal/core/disk_tree.go` 的 treeChildView 对 heap slice 或已验证的 little-endian CSR 提供同一只读遍历，公开 ChildIndices 继续返回独立副本；没有 unsafe 类型转换。新增节点及覆盖列表仍在独立 heap overlay 中。合法但乱序的 CSR 行只为该行建立排序副本，保留旧加载器按 slot 顺序重建的查询顺序。
+`internal/diskindex/disk_tree.go` 的 treeChildView 对 heap slice 或已验证的 little-endian CSR 提供同一只读遍历，公开 ChildIndices 继续返回独立副本；没有 unsafe 类型转换。新增节点及覆盖列表仍在独立 heap overlay 中。合法但乱序的 CSR 行只为该行建立排序副本，保留旧加载器按 slot 顺序重建的查询顺序。
 
 增量解析仍先验证完整 checksum、基底绑定、事件水位、所有记录、覆盖、child overlay 和统计；映射基底已完整校验后，通过 validateOverrides 验证全部变化及其对目录子节点的影响，计数从已校验基底调整。失败候选不修改基底。
 
@@ -30,8 +30,8 @@ cache.Load 虽然最终使用 mmap，却先构造全量 cacheRecord、treeSlot�
 
 ## Verification
 
-- `internal/core/disk_index_mapped_load_test.go::TestMappedLoadDoesNotMaterializeValidatedBase`
-- `internal/core/disk_index_mapped_load_test.go::TestMappedLoaderMatchesHeapValidationAndChildOrder`
+- `internal/diskindex/disk_index_mapped_load_test.go::TestMappedLoadDoesNotMaterializeValidatedBase`
+- `internal/diskindex/disk_index_mapped_load_test.go::TestMappedLoaderMatchesHeapValidationAndChildOrder`
 
 Proved: 修复前 200001 节点、6434408 字节的 base 加载分配 36232520 字节，见 `docs/agent-notes-evidence/2026-10-30-mapped-load-red.log`。仅基底改映射后，小 delta 仍因全树验证分配 3461640 字节，见 `docs/agent-notes-evidence/2026-10-30-mapped-delta-load-red.log`。修复后同用例约 41 KB/56 KB；改变的节点、delta 重载和旧快照隔离仍正确，见 `docs/agent-notes-evidence/2026-10-30-mapped-encoding-final-green.log`。
 
@@ -40,6 +40,6 @@ Proved: 初次直接读取乱序 CSR 时，差分测试在 mutation 0 node 1 的
 实机 305 MB、约 764 万节点的缓存副本：cache-read 从 3.471 秒降至 892 ms，后续复测 838 ms；完整发现仍为 8355 项、相同指纹。记录见 `docs/agent-notes-evidence/2026-10-30-direct-compaction.log`、`docs/agent-notes-evidence/2026-10-30-mapped-cold.log` 与 `docs/agent-notes-evidence/2026-10-30-ordered-final.log`。事件回放量、文件系统缓存和机器负载随时间变化，不将整体 load 当作固定输入 A/B。
 
 
-- `internal/core/disk_index_mapped_load_test.go::TestMappedTagCandidatesDoNotCopyUnrelatedLongNames`
+- `internal/diskindex/disk_index_mapped_load_test.go::TestMappedTagCandidatesDoNotCopyUnrelatedLongNames`
 
 Proved: 移除候选名字长度的外层检查后，10000 个长名字加载分配 1295544 字节，见 `docs/agent-notes-evidence/2026-10-30-tag-long-names-red.log`；仅恢复该检查仍因原名称合法性检查的 string 转换分配约 655 KB。现在名字合法性对 string/byte slice 共用泛型字节判据，映射直接传 bytes；标签长度在 string 转换前排除。新 focused 测试低于 64 KiB，名字安全/ABI 差分也通过，见 `docs/agent-notes-evidence/2026-10-30-tag-long-names-green.log`。这不放宽斜杠、NUL、点路径、Windows 反斜杠或 UTF-8 验证。

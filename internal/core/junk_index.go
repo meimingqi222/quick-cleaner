@@ -304,7 +304,7 @@ func (q indexQuery) treeFor(path string) *SizeTree {
 }
 
 func (q indexQuery) MeasurePath(ctx context.Context, path string) (PathMeasurement, bool) {
-	return (&FSIndexEngine{tree: q.treeFor(path), slots: q.slots}).MeasurePath(ctx, path)
+	return NewFSIndexEngineWithSlots(q.treeFor(path), q.slots).MeasurePath(ctx, path)
 }
 
 func (q indexQuery) QueryFiles(ctx context.Context, f QueryFilter) []IndexedFile {
@@ -342,7 +342,7 @@ func (q indexQuery) QueryDuplicateBuckets(ctx context.Context, roots []string, m
 		if ctx.Err() != nil {
 			break
 		}
-		buckets[file.Size] = append(buckets[file.Size], DuplicateCandidate{file.Path, file.Mtime})
+		buckets[file.Size] = append(buckets[file.Size], DuplicateCandidate{Path: file.Path, Mtime: file.Mtime})
 	}
 	for size, items := range buckets {
 		if len(items) < 2 {
@@ -367,7 +367,7 @@ func newJunkCoverage(trees []*SizeTree) func(string) bool {
 			continue
 		}
 		c := coverage{tree: tree, gaps: make(map[string]bool), ancestors: make(map[string]bool)}
-		for _, blocked := range tree.blocked {
+		for _, blocked := range tree.BlockedSubtrees() {
 			path := asciiLower(filepath.Clean(blocked))
 			c.gaps[path] = true
 			for {

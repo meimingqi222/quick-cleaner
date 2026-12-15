@@ -10,8 +10,8 @@ macOS 增量刷新对 MustRescan 根逐个调用原生扫描。子树超过内�
 
 ## Decision
 
-- `internal/core/disk_tree_spill.go` 的 `appendSpillSubtree` 把 spill 记录按父先子后的顺序流式追加进私有刷新候选，只加偏移，不先物化第二棵内存树。数量、名称、父链和文件长度都在追加前或追加中校验，不可信计数不能先行预留内存。
-- `internal/core/disk_index_macos.go` 的 refresh 对 spill 结果调用该接入，内存树结果仍走 `AppendSubtree`。
+- `internal/diskindex/disk_tree_spill.go` 的 `appendSpillSubtree` 把 spill 记录按父先子后的顺序流式追加进私有刷新候选，只加偏移，不先物化第二棵内存树。数量、名称、父链和文件长度都在追加前或追加中校验，不可信计数不能先行预留内存。
+- `internal/diskindex/disk_index_macos.go` 的 refresh 对 spill 结果调用该接入，内存树结果仍走 `AppendSubtree`。
 - `finishMacWalkScan` 持有 spill 直到成功转交；遍历错误或转换失败时由它删除 spill。成功结果中的 spill 仍由 refresh 的延迟清理在接入后删除。
 
 ## Alternatives considered
@@ -26,9 +26,9 @@ macOS 增量刷新对 MustRescan 根逐个调用原生扫描。子树超过内�
 
 ## Verification
 
-- `internal/core/disk_index_subtree_spill_test.go::TestMacDiskIndexSpilledSubtreeDoesNotRebuildVolume`
-- `internal/core/disk_index_subtree_spill_test.go::TestSpillGraftMatchesMemorySubtreeAcrossLayouts`
-- `internal/core/disk_index_subtree_spill_test.go::TestSpillGraftRejectsMalformedRecordsAndCount`
-- `internal/core/disk_index_subtree_spill_test.go::TestNativeScanOwnsSpillUntilSuccessfulTransfer`
+- `internal/diskindex/disk_index_subtree_spill_test.go::TestMacDiskIndexSpilledSubtreeDoesNotRebuildVolume`
+- `internal/diskindex/disk_index_subtree_spill_test.go::TestSpillGraftMatchesMemorySubtreeAcrossLayouts`
+- `internal/diskindex/disk_index_subtree_spill_test.go::TestSpillGraftRejectsMalformedRecordsAndCount`
+- `internal/diskindex/disk_index_subtree_spill_test.go::TestNativeScanOwnsSpillUntilSuccessfulTransfer`
 
 Proved: 修复前 spill 子树触发 `apply events: disk index needs an interactive rebuild` 后整卷重建，见 `docs/agent-notes-evidence/2026-10-30-incremental-spill-red.log`；不可信计数在校验长度前预留约 64 MB，见 `docs/agent-notes-evidence/2026-10-30-incremental-spill-count-red.log`；失败扫描遗留 spill（walk-error、conversion-cancel 两个子测试失败），见 `docs/agent-notes-evidence/2026-10-30-native-spill-owner-red.log`。修复后同 focused 全绿，见 `docs/agent-notes-evidence/2026-10-30-native-spill-owner-green.log`。

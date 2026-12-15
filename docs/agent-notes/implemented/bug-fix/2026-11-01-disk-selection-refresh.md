@@ -35,7 +35,7 @@ Status: implemented
 ## Verification
 
 - `internal/app/root_test.go::TestDiskSelectionActionsRefreshRowsWithoutRebuilding`
-- `internal/core/disk_selection_test.go::TestDiskSelectionChildSelectedMatchesAncestorWalk`
+- `internal/diskindex/disk_selection_test.go::TestDiskSelectionChildSelectedMatchesAncestorWalk`
 
 Proved: TDD 先红。先加只调用 `rebuildDisk` 的 `refreshDiskSelection` 占位，
 `TestDiskSelectionActionsRefreshRowsWithoutRebuilding` 报

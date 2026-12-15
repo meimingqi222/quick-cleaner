@@ -8,7 +8,7 @@ File Provider 的 dataless 目录可正常读取元数据，却可能在枚举�
 
 ## Decision
 
-`internal/platform/disk_walk_darwin.go` 读取系统目录标志识别 dataless；遍历策略记录跳过或超时子树。`internal/core/disk_tree.go` 与 `internal/core/fs_query.go` 在覆盖不完整时回退实时查询，覆盖信息随索引缓存保存。路径缺失与未覆盖是不同状态。
+`internal/platform/disk_walk_darwin.go` 读取系统目录标志识别 dataless；遍历策略记录跳过或超时子树。`internal/diskindex/disk_tree.go` 与 `internal/diskindex/fs_query.go` 在覆盖不完整时回退实时查询，覆盖信息随索引缓存保存。路径缺失与未覆盖是不同状态。
 
 ## Alternatives considered
 
@@ -22,8 +22,8 @@ File Provider 的 dataless 目录可正常读取元数据，却可能在枚举�
 
 - `internal/platform/disk_walk_test.go::TestDiskWalkMirrorPruningAndDatalessCoverage`
 - `internal/platform/disk_walk_test.go::TestDiskWalkTimeoutContinuesAndPersistsExclusion`
-- `internal/core/disk_index_macos_test.go::TestMacDiskIndexRawCoverageAndMetadataErrors`
-- `internal/core/fs_query_test.go::TestFSIndexMissingAndBlockedRootsFallBack`
-- `internal/core/disk_index_cache_coverage_test.go::TestDiskIndexCacheCoverageSurvivesReloadDeltaAndCompaction`
+- `internal/diskindex/disk_index_macos_test.go::TestMacDiskIndexRawCoverageAndMetadataErrors`
+- `internal/diskindex/fs_query_test.go::TestFSIndexMissingAndBlockedRootsFallBack`
+- `internal/diskindex/disk_index_cache_coverage_test.go::TestDiskIndexCacheCoverageSurvivesReloadDeltaAndCompaction`
 
 这些测试覆盖模拟标志、超时、回退及缓存覆盖；不证明每个真实 File Provider 的挂起行为。

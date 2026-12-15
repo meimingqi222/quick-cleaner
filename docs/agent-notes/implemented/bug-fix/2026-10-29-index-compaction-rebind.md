@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/disk_index_macos.go` 将不可变快照交给 `internal/core/disk_index_persistence.go` 的单写者后台队列；只保留最新待写快照，写入与校验不持有 owner gate，Load 可以立即发布结果。成功压实后重新读取并完整校验已发布缓存，仅当 owner 仍持有对应快照和相同事件水位时采用新映射。旧快照保持独立、仍可供已有读者使用。重载失败时记录错误并保留本轮有效内存快照；扫描不会因诊断/落盘重载失败而凭空丢失数据。`persistOverrides` 的 base、覆盖、身份及水位前提保持不变。
+`internal/diskindex/disk_index_macos.go` 将不可变快照交给 `internal/diskindex/disk_index_persistence.go` 的单写者后台队列；只保留最新待写快照，写入与校验不持有 owner gate，Load 可以立即发布结果。成功压实后重新读取并完整校验已发布缓存，仅当 owner 仍持有对应快照和相同事件水位时采用新映射。旧快照保持独立、仍可供已有读者使用。重载失败时记录错误并保留本轮有效内存快照；扫描不会因诊断/落盘重载失败而凭空丢失数据。`persistOverrides` 的 base、覆盖、身份及水位前提保持不变。
 
 2026-12-02：`adoptPersisted` 持锁发现 `v.cached`/`v.watermark` 已被新扫描取代时立即清空过期 `p.original`/`p.rebound`，不保留陈旧快照；重绑定读出的映射树用 `weak.Pointer[SizeTree]` 标记确切前身（`Clone()` 不继承），`preferMappedTree` 只通过 `IsMappedReplacementOf` 采纳同一次扫描的重读映射；`ReleaseMemoryToOS` 通过 `finishMemoryRelease` 在 `debug.FreeOSMemory()` 完成并刷新时间戳后才清除 `memoryReleasePending`，避免回收期间并发重叠触发。
 
@@ -25,11 +25,11 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_rebind_test.go::TestMacDiskIndexCompactionRebindsMappedBase`
-- `internal/core/disk_index_async_test.go::TestMacDiskIndexSlowPersistenceDoesNotBlockReaders`
-- `internal/core/disk_index_async_test.go::TestMacDiskIndexFlushReportsFailureAndPreservesSnapshot`
-- `internal/core/disk_index_test.go::TestDiskIndexDiscardsSupersededRebind`
-- `internal/core/disk_index_test.go::TestDiskIndexAutoRebindHook`
+- `internal/diskindex/disk_index_rebind_test.go::TestMacDiskIndexCompactionRebindsMappedBase`
+- `internal/diskindex/disk_index_async_test.go::TestMacDiskIndexSlowPersistenceDoesNotBlockReaders`
+- `internal/diskindex/disk_index_async_test.go::TestMacDiskIndexFlushReportsFailureAndPreservesSnapshot`
+- `internal/diskindex/disk_index_test.go::TestDiskIndexDiscardsSupersededRebind`
+- `internal/diskindex/disk_index_test.go::TestDiskIndexAutoRebindHook`
 - `internal/app/disk_prune_test.go::TestDiskIgnoresMappedTreeFromDifferentScan`
 - `internal/core/memory_test.go::TestMemoryReleaseKeepsPendingUntilFinished`
 

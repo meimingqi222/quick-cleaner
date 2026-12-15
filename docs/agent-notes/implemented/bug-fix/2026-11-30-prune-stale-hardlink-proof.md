@@ -30,6 +30,6 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_mft_test.go::TestDiskIndexPruneProofGovernsV7Uncertainty`（v7 缓存树三态：精确证据→无过期、多链接证据→过期、未探测→保守）+ 既有 `TestDiskIndexPruneOnlyOneMFTLink` 等硬链接测试全绿（带 extraParents 的路径行为不变）
+- `internal/diskindex/disk_mft_test.go::TestDiskIndexPruneProofGovernsV7Uncertainty`（v7 缓存树三态：精确证据→无过期、多链接证据→过期、未探测→保守）+ 既有 `TestDiskIndexPruneOnlyOneMFTLink` 等硬链接测试全绿（带 extraParents 的路径行为不变）
 
 Proved: 制造型红跑——仅撤 `pruneMayAffectHardLinks` 的证据分支恢复卷级悲观，focused 测试红成 `stale = true, want false (proof=1)`（exact-probe-clears-pessimism 用例），证据存于 `docs/agent-notes-evidence/2026-11-30-prune-proof-red.log`；恢复后同 focused 转绿。

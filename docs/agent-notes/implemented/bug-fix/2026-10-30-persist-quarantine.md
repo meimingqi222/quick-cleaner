@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/disk_index_persistence.go` 中，保存返回 `ErrDiskIndexCorrupt` 时调用 `quarantineUnrepresentable`，在克隆树上：
+`internal/diskindex/disk_index_persistence.go` 中，保存返回 `ErrDiskIndexCorrupt` 时调用 `quarantineUnrepresentable`，在克隆树上：
 
 - mtime、files 超过 uint32 时饱和，与采集政策一致；
 - 新增节点名称非 UTF-8、超长或不安全时剪掉子树、墓碑改名为 `_`，并把父目录加入 blocked，让发现阶段对该目录实时回退；
@@ -28,6 +28,6 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/disk_index_quarantine_test.go::TestPersistenceQuarantinesUnrepresentableNodes`
+- `internal/diskindex/disk_index_quarantine_test.go::TestPersistenceQuarantinesUnrepresentableNodes`
 
 Proved: 修复前非 UTF-8 新增名与未来时间使 Flush 失败，错误与现场一致（`entry 5 exceeds v7 representation ... utf8=false`），见 `docs/agent-notes-evidence/2026-10-30-persist-quarantine-red.log`；修复后同 focused 通过，保存隔离 2 个节点、水位为 2，见 `docs/agent-notes-evidence/2026-10-30-persist-quarantine-green.log`。

@@ -12,13 +12,13 @@ append after `buildMFTScanResult` had already built a second full slice.
 
 ## Decision
 
-In `internal/core/disk_tree.go`, files add to their directory. Then each
+In `internal/diskindex/disk_tree.go`, files add to their directory. Then each
 directory adds its total to its parent once all of its child directories
 have. `heapEdge` is the single parent-link rule that child arrays and
 aggregates share. Directories in a cycle never drain, so a cycle stays local
 instead of reaching the root. Extra hard-link parents still walk ancestors.
 `newSizeTreeFromSlots` takes ownership of slots, and
-`internal/core/disk_mft.go` fills them directly.
+`internal/diskindex/disk_mft.go` fills them directly.
 
 ## Alternatives considered
 
@@ -35,7 +35,7 @@ deeper than the old walk's 256 levels now aggregates fully.
 
 ## Verification
 
-- `internal/core/disk_tree_test.go::TestHeapAggregatesRollUpOncePerEdge`
+- `internal/diskindex/disk_tree_test.go::TestHeapAggregatesRollUpOncePerEdge`
 
 Proved: with the per-file ancestor walk restored, the test failed at
 `aggregation walked per-file ancestor chains`; see

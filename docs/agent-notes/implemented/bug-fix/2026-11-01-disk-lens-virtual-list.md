@@ -32,8 +32,8 @@ Status: implemented
 ## Verification
 
 - `internal/ui/disk_page_test.go::TestDiskPageVirtualizesLargeFolderRows`
-- `internal/core/disk_selection_test.go::TestDiskSelectionSetManyMatchesIndividualSets`
-- `internal/core/disk_selection_test.go::TestDiskSelectionSetManyKeepsReinclusionUnderExclusion`
+- `internal/diskindex/disk_selection_test.go::TestDiskSelectionSetManyMatchesIndividualSets`
+- `internal/diskindex/disk_selection_test.go::TestDiskSelectionSetManyKeepsReinclusionUnderExclusion`
 
 Proved: 把行列表临时退回 `ui.Scroll` 全量构建时，
 `TestDiskPageVirtualizesLargeFolderRows` 报
