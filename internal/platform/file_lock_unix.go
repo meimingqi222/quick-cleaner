@@ -33,6 +33,12 @@ func (l *FileLock) Close() error {
 	return f.Close()
 }
 
+// IsFileLockContention reports whether err indicates an active OS file lock
+// or sharing conflict.
+func IsFileLockContention(err error) bool {
+	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
+}
+
 // AcquireFileLock attempts a non-blocking exclusive lock on path, creating
 // parent directories as needed. It returns (nil, false, nil) when another
 // open file description already holds the lock.
@@ -50,7 +56,7 @@ func AcquireFileLock(path string) (*FileLock, bool, error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		if IsFileLockContention(err) {
 			return nil, false, nil
 		}
 		return nil, false, err

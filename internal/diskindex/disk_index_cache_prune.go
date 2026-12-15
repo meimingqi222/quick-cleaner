@@ -107,6 +107,10 @@ func (c *DiskIndexCache) PruneOrphansKeeping(keep ...VolumeID) (int, error) {
 			if !fi.Mode().IsRegular() || platform.DevEnvStorageIsReparse(fi) {
 				continue
 			}
+		} else if platform.IsFileLockContention(e) {
+			// On Windows, an active exclusive lock handle rejects os.Root.Lstat
+			// with ERROR_SHARING_VIOLATION; treat the volume as busy and skip it.
+			continue
 		} else if !errors.Is(e, os.ErrNotExist) {
 			failures = append(failures, e)
 			continue

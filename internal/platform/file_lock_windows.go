@@ -32,6 +32,12 @@ func (l *FileLock) Close() error {
 	return syscall.CloseHandle(h)
 }
 
+// IsFileLockContention reports whether err indicates an active OS file lock
+// or exclusive-open sharing conflict.
+func IsFileLockContention(err error) bool {
+	return errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33))
+}
+
 // AcquireFileLock attempts a non-blocking exclusive open on path, creating
 // parent directories as needed. It returns (nil, false, nil) when another
 // process holds a conflicting handle.
@@ -45,7 +51,7 @@ func AcquireFileLock(path string) (*FileLock, bool, error) {
 	}
 	h, err := syscall.CreateFile(p, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
-		if errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33)) {
+		if IsFileLockContention(err) {
 			return nil, false, nil
 		}
 		return nil, false, err
