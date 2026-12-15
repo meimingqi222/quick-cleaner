@@ -115,6 +115,12 @@ func (m *DiskIndex) persistSnapshots(v *volumeIndex) {
 	}
 }
 
+type adoptedRebind struct {
+	volume  VolumeID
+	oldTree *SizeTree
+	newTree *SizeTree
+}
+
 // tryAdoptPersisted opportunistically swaps v.cached to a freshly rebound
 // mapped base right after background persistence finishes so heap-resident
 // full-scan trees can be reclaimed immediately instead of waiting for the next
@@ -122,42 +128,54 @@ func (m *DiskIndex) persistSnapshots(v *volumeIndex) {
 func (m *DiskIndex) tryAdoptPersisted(v *volumeIndex) {
 	select {
 	case v.gate <- struct{}{}:
-		defer func() { <-v.gate }()
 	default:
 		return
 	}
-	m.adoptPersisted(v)
+	// Release v.gate before firing onRebind so listeners waking on the hook
+	// can Peek the newly adopted mapped snapshot immediately.
+	ev, changed := m.swapAdoptedPersisted(v)
+	<-v.gate
+	if changed {
+		m.notifyAdoptedRebind(ev)
+	}
 }
 
 // adoptPersisted is called only with the volume gate held. A completed older
 // save cannot replace newer in-memory edits or move the event watermark back.
 func (m *DiskIndex) adoptPersisted(v *volumeIndex) {
-	var oldTree, newTree *SizeTree
-	var vol VolumeID
+	if ev, changed := m.swapAdoptedPersisted(v); changed {
+		m.notifyAdoptedRebind(ev)
+	}
+}
+
+func (m *DiskIndex) swapAdoptedPersisted(v *volumeIndex) (adoptedRebind, bool) {
+	var ev adoptedRebind
 	p := &v.persist
 	p.Lock()
 	if p.rebound != nil && v.cached == p.original && v.watermark == p.watermark {
 		if p.original != nil {
-			oldTree = p.original.Tree
+			ev.oldTree = p.original.Tree
 		}
-		newTree = p.rebound.Tree
-		vol = v.volume
+		ev.newTree = p.rebound.Tree
+		ev.volume = v.volume
 		v.cached = p.rebound
 	}
 	// The volume gate excludes a pending assignment to v.cached. A mismatch
 	// here means these completed snapshots have already been superseded.
 	p.original, p.rebound = nil, nil
 	p.Unlock()
-	if oldTree != nil && newTree != nil && oldTree != newTree {
-		m.rebindMu.Lock()
-		hook := m.onRebind
-		m.rebindMu.Unlock()
-		if hook != nil {
-			go hook(vol, oldTree, newTree)
-		}
-		if !oldTree.IsMapped() && newTree.IsMapped() {
-			releaseMemoryToOS()
-		}
+	return ev, ev.oldTree != nil && ev.newTree != nil && ev.oldTree != ev.newTree
+}
+
+func (m *DiskIndex) notifyAdoptedRebind(ev adoptedRebind) {
+	m.rebindMu.Lock()
+	hook := m.onRebind
+	m.rebindMu.Unlock()
+	if hook != nil {
+		go hook(ev.volume, ev.oldTree, ev.newTree)
+	}
+	if !ev.oldTree.IsMapped() && ev.newTree.IsMapped() {
+		releaseMemoryToOS()
 	}
 }
 
