@@ -30,7 +30,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/identity_windows_test.go::TestIdentityWindowsDirectoryChurnKeepsStableIdentity`
+- `internal/cleaner/identity_windows_test.go::TestIdentityWindowsDirectoryChurnKeepsStableIdentity`
 - `internal/core/cleaner_parallel_windows_test.go::TestCleanTargetsSurvivesDirectoryChurnAndVanishedFiles`
 - `internal/platform/remove_windows_test.go::TestRemoveFileExclusiveClassifiesMappedImageAsSharingViolation`
 

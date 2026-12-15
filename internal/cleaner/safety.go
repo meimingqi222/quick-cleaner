@@ -1,4 +1,4 @@
-package core
+package cleaner
 
 import (
 	"os"
@@ -8,9 +8,16 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
+
+// IsVirtualPath reports whether path identifies an opaque non-filesystem target.
+func IsVirtualPath(path string) bool {
+	return strings.HasPrefix(path, "tmutil://snapshot/") || strings.HasPrefix(path, "docker://image/") || path == "brew://cleanup"
+}
+
+// WindowsSystemDir returns the normalized SystemRoot path used by safety policy.
+func WindowsSystemDir() string { return defaultPolicy().windows }
 
 // Norm is the shared lexical comparison form; it deliberately does not resolve dots or links.
 func Norm(s string) string {
@@ -134,7 +141,7 @@ func macMountedHelperVolume(n string) bool {
 	name, _, _ := strings.Cut(rest, `\`)
 	return member(name, macMountedRoles)
 }
-func IsNTFSMetaName(name string) bool { return diskindex.IsNTFSMetaName(name) }
+func IsNTFSMetaName(name string) bool { return platform.IsNTFSMetaName(name) }
 func (p safetyPolicy) systemRoot(path string) bool {
 	n := Norm(path)
 	return len(n) <= 3 || (p.goos == "darwin" && beneath(n, macPrefixes)) || n == p.windows || (len(n) >= 2 && member(n[2:], driveExact))
@@ -223,6 +230,11 @@ func developmentInstallationPath(path string, stat func(string) (os.FileInfo, er
 	return developmentInstallationLexical(path) || developmentInstallationAncestors(path, stat)
 }
 
+// DevelopmentInstallationLexical checks lexical path markers indicating a tool-managed installation.
+func DevelopmentInstallationLexical(path string) bool {
+	return developmentInstallationLexical(path)
+}
+
 func developmentInstallationLexical(path string) bool {
 	n := strings.ReplaceAll(Norm(path), `\`, "/") + "/"
 	for _, part := range strings.Split(n, "/") {
@@ -241,6 +253,11 @@ func developmentInstallationLexical(path string) bool {
 		}
 	}
 	return false
+}
+
+// DevelopmentInstallationAncestors checks ancestor environment markers indicating an installation.
+func DevelopmentInstallationAncestors(path string, stat func(string) (os.FileInfo, error)) bool {
+	return developmentInstallationAncestors(path, stat)
 }
 
 func developmentInstallationAncestors(path string, stat func(string) (os.FileInfo, error)) bool {

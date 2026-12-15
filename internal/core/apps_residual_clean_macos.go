@@ -52,11 +52,11 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 				if state == SpotBusy && known {
 					reason = FailInUse
 				}
-				report.Record(path, progress.fail(path, reason))
+				report.Record(path, progress.Fail(path, reason))
 				continue
 			}
 			if item.Identity == nil || !item.Identity.Recheck(path) {
-				report.Record(path, progress.fail(path, FailChanged))
+				report.Record(path, progress.Fail(path, FailChanged))
 				continue
 			}
 			if residualNeedsElevation(path, native.needsPrivilege) {
@@ -73,7 +73,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 				break
 			}
 			if !item.Identity.Recheck(path) {
-				report.Record(path, progress.fail(path, FailChanged))
+				report.Record(path, progress.Fail(path, FailChanged))
 				continue
 			}
 			dispose := native.dispose
@@ -110,7 +110,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 			if removed[path] {
 				report.Record(path, CleanOK)
 			} else {
-				report.Record(path, progress.fail(path, FailUnverified))
+				report.Record(path, progress.Fail(path, FailUnverified))
 			}
 		}
 	}

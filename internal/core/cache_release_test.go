@@ -201,7 +201,7 @@ func TestCacheReleaseConfirmationCopiesCannotExpandAuthority(t *testing.T) {
 	p := cacheReleaseFixture(t)
 	item := p.Item()
 	item.Path = "/other"
-	item.Identity.ino++
+	*item.Identity = TargetIdentity{}
 	item.Busy = &Busy{Unknown: true}
 	item.Plans[0] = nil
 	owners := p.Occupants()

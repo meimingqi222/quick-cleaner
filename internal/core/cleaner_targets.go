@@ -96,16 +96,16 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 		}
 		p.Note(t.Path)
 		if IsManagedAgentWorktree(t.Path) {
-			report.Record(t.Path, p.fail(t.Path, FailWorktreeManaged))
+			report.Record(t.Path, p.Fail(t.Path, FailWorktreeManaged))
 			continue
 		}
 		if IsActiveAntigravityTemp(t.Path) {
-			report.Record(t.Path, p.fail(t.Path, FailInUse))
+			report.Record(t.Path, p.Fail(t.Path, FailInUse))
 			continue
 		}
 		if t.Rule != nil {
 			if err := t.Rule.Revalidate(); err != nil {
-				report.Record(t.Path, p.fail(t.Path, FailUnverified))
+				report.Record(t.Path, p.Fail(t.Path, FailUnverified))
 				continue
 			}
 		}
@@ -117,7 +117,7 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			}
 		}
 		if !valid {
-			report.Record(t.Path, p.fail(t.Path, FailUnverified))
+			report.Record(t.Path, p.Fail(t.Path, FailUnverified))
 			continue
 		}
 		occupancy, known := spot[t.Path]
@@ -134,7 +134,7 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			if occupancy == SpotBusy {
 				reason = FailInUse
 			}
-			report.Record(t.Path, p.fail(t.Path, reason))
+			report.Record(t.Path, p.Fail(t.Path, reason))
 			continue
 		}
 		if t.Operation.Kind == OpTrash {
@@ -155,7 +155,7 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			home, _ := platform.UserHome()
 			if launchAgentPlist(t.Path, home) {
 				if !RootIdentityHolds(t.Path, t.Identity) {
-					report.Record(t.Path, p.fail(t.Path, FailChanged))
+					report.Record(t.Path, p.Fail(t.Path, FailChanged))
 					continue
 				}
 				report.Record(t.Path, recyclePathWith(t.Path, p, platform.MoveToTrash))
@@ -178,7 +178,7 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			}
 		}
 		if index < 0 {
-			report.Record(t.Path, p.fail(t.Path, FailUnverified))
+			report.Record(t.Path, p.Fail(t.Path, FailUnverified))
 			continue
 		}
 		switch t.Operation.Route() {
@@ -199,15 +199,10 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			}
 			report.Merge(ExecuteNativePlan(plan, index, p, size))
 		default:
-			report.Record(t.Path, p.fail(t.Path, FailUnverified))
+			report.Record(t.Path, p.Fail(t.Path, FailUnverified))
 		}
 	}
-	p.mu.Lock()
-	reasons := make(map[string]FailReason, len(p.reasons))
-	for path, reason := range p.reasons {
-		reasons[path] = reason
-	}
-	p.mu.Unlock()
+	reasons := p.Reasons()
 	query := NewFSIndexEngine(nil)
 	for _, t := range targets {
 		info := targetFailInfo(t.Path, report.Failed, reasons)
@@ -260,7 +255,7 @@ func targetFailInfo(path string, failures []CleanFailure, reasons map[string]Fai
 			reason = FailOther
 		}
 		counts[reason]++
-		if reason.isSkipped() {
+		if reason.IsSkipped() {
 			info.SkippedLeaves++
 		} else if counts[reason] > counts[errorReason] {
 			errorReason = reason

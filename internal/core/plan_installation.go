@@ -27,7 +27,7 @@ func captureInstallationArtifact(path string) (installationArtifact, error) {
 	if !ok {
 		return a, errors.New("Installation artifact identity unavailable")
 	}
-	if runtime.GOOS == "windows" && !id.hasStable {
+	if runtime.GOOS == "windows" && !id.HasStable() {
 		return a, errors.New("Installation stable identity unavailable")
 	}
 	a.identity = &id
@@ -40,7 +40,7 @@ func (a installationArtifact) unchanged() bool {
 	}
 	if runtime.GOOS == "windows" {
 		now, ok := CaptureIdentity(a.path)
-		return ok && now.hasStable && a.identity.hasStable && now.stable == a.identity.stable
+		return ok && now.SameStable(*a.identity)
 	}
 	return a.identity.Recheck(a.path)
 }

@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/cleaner_files.go` 为一轮 `CleanProgress` 共享 7 个额外任务槽，含调用线程
+`internal/cleaner/cleaner_files.go` 为一轮 `CleanProgress` 共享 7 个额外任务槽，含调用线程
 最多 8 路；递归无槽就内联，返回前等所有孩子结束才删父目录。SQLite 家族仍是不可拆分
 的任务，先伴随文件后主文件，活库与伴随失败继续保护主文件。macOS 保持串行。
 
@@ -32,7 +32,7 @@ Status: implemented
 ## Consequences
 
 优化范围是 Windows 永久递归删除，不改变 OpTree 的整体占用闸门或回收站语义。
-基准 `internal/core/cleaner_perf_test.go` 分别在 1 和 32 个子目录中生成 2048 个小文件，
+基准 `internal/cleaner/cleaner_perf_test.go` 分别在 1 和 32 个子目录中生成 2048 个小文件，
 只计删除时间，返回后核对文件数和目标确实消失。三轮中位数分别为 4.362 秒 →
 0.775 秒、3.786 秒 → 0.280 秒。修改前后原始记录见
 `docs/agent-notes-evidence/2026-11-01-cleaner-performance-before.log` 与
@@ -49,8 +49,8 @@ P118/P120 叶子跳过和父失败不重复计数。未触及卸载命令解析�
 - `internal/core/cleaner_parallel_windows_test.go::TestParallelCleanerDeletesHardlinkNamesWithoutFalseOccupancy`
 - `internal/platform/remove_windows_test.go::TestRemoveFileExclusiveWaitsForOwnHardlinkProbe`
 - `internal/platform/remove_windows_test.go::TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`
-- `internal/core/cleaner_test.go::TestCleanerRecursiveWhitelistAndCancellation`
-- `internal/core/cleaner_test.go::TestCleanerRetainsNestedLiveSQLiteFamily`
+- `internal/cleaner/cleaner_test.go::TestCleanerRecursiveWhitelistAndCancellation`
+- `internal/cleaner/cleaner_test.go::TestCleanerRetainsNestedLiveSQLiteFamily`
 - `internal/core/cleaner_leaf_windows_test.go::TestContentsCleanupSkipsOnlyLockedLeaves`
 
 Proved: 只将并行入口恢复串行，嵌套预算测试在 peak=1 断言失败，见

@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 // Policy supplies host/safety callbacks owned by higher-level packages so
@@ -94,15 +96,4 @@ func IsCacheDirTagName(name string) bool {
 }
 
 // IsNTFSMetaName reports whether name matches a reserved NTFS metadata or root swap/dump name.
-func IsNTFSMetaName(name string) bool {
-	name = asciiLower(name)
-	if strings.HasPrefix(name, "$mft") || strings.HasPrefix(name, "dumpstack.log") {
-		return true
-	}
-	switch name {
-	case "$logfile", "$volume", "$attrdef", "$bitmap", "$boot", "$badclus", "$secure", "$upcase", "$extend",
-		"pagefile.sys", "hiberfil.sys", "swapfile.sys", "system volume information":
-		return true
-	}
-	return false
-}
+func IsNTFSMetaName(name string) bool { return platform.IsNTFSMetaName(name) }

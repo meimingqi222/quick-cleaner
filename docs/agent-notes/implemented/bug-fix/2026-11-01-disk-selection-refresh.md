@@ -49,4 +49,4 @@ Proved: 制造型红跑。`ChildSelected` 临时去掉排除项检查，
 `docs/agent-notes-evidence/2026-11-01-disk-selection-refresh-green.log`。
 
 Pitfalls checked: P127 的「最近显式选择优先」语义未变（`ChildSelected` 与祖先遍历逐节点一致）；
-`internal/core/safety.go` 未改动。
+`internal/cleaner/safety.go` 未改动。

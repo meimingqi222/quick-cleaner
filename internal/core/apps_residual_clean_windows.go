@@ -36,7 +36,7 @@ func CleanAppResiduals(ctx context.Context, items []ResidualItem, progress *Clea
 			case Permanent:
 				return CleanPath(path, p)
 			default:
-				return p.fail(path, FailOther)
+				return p.Fail(path, FailOther)
 			}
 		},
 		wait: windowsResidualWait,

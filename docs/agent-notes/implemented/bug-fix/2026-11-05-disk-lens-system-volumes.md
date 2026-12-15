@@ -40,7 +40,7 @@ Status: implemented
 - `internal/diskindex/disk_tree_test.go::TestLargestFilesSkipsProtectedWithoutStarvingTheList`
 - `internal/diskindex/disk_tree_test.go::TestLargestFilesHidesWhitelistSubtreeNotLocalSystemName`
 - `internal/diskindex/disk_tree_test.go::TestLargestFilesHidesMacPrefixSubtrees`
-- `internal/core/safety_test.go::TestMacSafetyPolicy`
+- `internal/cleaner/safety_test.go::TestMacSafetyPolicy`
 - `internal/app/root_test.go::TestRebuildDiskLargestFilesOmitsProtected`
 
 Proved: 测试先于实现（TDD）。`TestDiskWalkMirrorPruningAndDatalessCoverage` 在 Data 已跳过、VM/Preboot/Update 仍入队时失败；`TestLargestFilesSkipsProtectedWithoutStarvingTheList` 得到 pagefile/hiberfil 而不是用户文件；`TestMacSafetyPolicy` 未保护 `/Volumes/Recovery`；`TestRebuildDiskLargestFilesOmitsProtected` 的全盘大文件行仍含 pagefile。输出见 `docs/agent-notes-evidence/2026-11-05-disk-lens-system-volumes-red.log`。实现后同 focused 绿，见 `docs/agent-notes-evidence/2026-11-05-disk-lens-system-volumes-green.log`。

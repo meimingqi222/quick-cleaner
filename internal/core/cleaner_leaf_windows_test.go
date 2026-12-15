@@ -80,10 +80,10 @@ func TestContentsCleanupSkipsOnlyLockedLeaves(t *testing.T) {
 // A real error next to a locked file must still surface as a failure.
 func TestFailParentPrefersRealErrorsOverSkips(t *testing.T) {
 	p := NewCleanProgress(0, 0)
-	p.fail("/d/locked", FailInUse)
-	p.fail("/d/denied", FailAccessDenied)
-	p.failParent("/d", []string{"/d/locked", "/d/denied"})
-	p.failParent("/e", []string{"/d/locked"})
+	p.Fail("/d/locked", FailInUse)
+	p.Fail("/d/denied", FailAccessDenied)
+	p.FailParent("/d", []string{"/d/locked", "/d/denied"})
+	p.FailParent("/e", []string{"/d/locked"})
 	failed, skipped := p.SplitFailures([]CleanFailure{{Path: "/d"}, {Path: "/e"}})
 	if len(failed) != 1 || failed[0].Path != "/d" || len(skipped) != 1 || skipped[0].Path != "/e" {
 		t.Fatalf("failed=%v skipped=%v", failed, skipped)

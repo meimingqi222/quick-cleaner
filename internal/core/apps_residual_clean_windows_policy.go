@@ -82,7 +82,7 @@ func cleanWindowsResidualsWith(ctx context.Context, items []ResidualItem, progre
 		}
 		if origin != item.Rule.origin || item.Rule.Revalidate() != nil {
 			for _, rejected := range items {
-				report.RecordTarget(windowsResidualFailure(rejected.Kind), progress.fail(rejected.Kind.DisplayLabel(), FailUnverified))
+				report.RecordTarget(windowsResidualFailure(rejected.Kind), progress.Fail(rejected.Kind.DisplayLabel(), FailUnverified))
 			}
 			return report
 		}
@@ -209,7 +209,7 @@ func (e *windowsResidualCleanExecutor) apply(t PlannedTarget) CleanReport {
 	// Revalidate immediately before applying, not merely before that shutdown.
 	if err := e.plan.Validate(); err != nil {
 		e.err = err.Error()
-		report.Record(t.Path, e.progress.fail(t.Path, FailChanged))
+		report.Record(t.Path, e.progress.Fail(t.Path, FailChanged))
 		return report
 	}
 	if t.Operation.Kind != OpNative {
@@ -238,7 +238,7 @@ func (e *windowsResidualCleanExecutor) apply(t PlannedTarget) CleanReport {
 			e.err = fmt.Sprintf("%s: %v", e.err, deleteErr)
 		}
 	}
-	report.Record(t.Path, e.progress.fail(t.Path, FailUnverified))
+	report.Record(t.Path, e.progress.Fail(t.Path, FailUnverified))
 	return report
 }
 func (e *windowsResidualCleanExecutor) verify(c CompletionCondition) Evidence {

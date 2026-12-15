@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"math"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -13,7 +14,7 @@ func init() {
 	diskindex.SetPolicy(diskindex.Policy{
 		IsProtected:    IsProtected,
 		WhitelistPaths: CurrentWhitelist,
-		WindowsDir:     func() string { return defaultPolicy().windows },
+		WindowsDir:     cleaner.WindowsSystemDir,
 		ReleaseMemory:  ReleaseMemoryToOS,
 	})
 }

@@ -84,7 +84,7 @@ func TestSplitFailuresKeepsRealErrorsInMixedTargets(t *testing.T) {
 	var failures []CleanFailure
 	for i, reason := range []FailReason{FailInUse, FailAccessDenied, FailUnverified, FailChanged, FailOther} {
 		path := filepath.Join("/fixture/cache", string(rune('a'+i)))
-		p.fail(path, reason)
+		p.Fail(path, reason)
 		failures = append(failures, CleanFailure{Path: path})
 	}
 	failed, skipped := p.SplitFailures(failures)

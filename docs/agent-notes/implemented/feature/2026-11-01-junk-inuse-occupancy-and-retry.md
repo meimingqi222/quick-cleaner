@@ -137,7 +137,7 @@ Proved: 修复前 focused 测试得到 skipped=2 failed=0，实际应为 1/1，�
 - `internal/app/junk_test.go::TestJunkOnlyInUseTargetsReportSkippedNotFailed`
 - `internal/app/cache_release_test.go::TestCacheReleaseFailureTreatsSystemOwnersAsSkipped`
 - `internal/ui/junk_test.go::TestJunkPageExclusionsFailuresAndLocalization`
-- `internal/core/cleaner_test.go::TestCleanProgressReportsInUseAndUnverifiedAsSkipped`
+- `internal/cleaner/cleaner_test.go::TestCleanProgressReportsInUseAndUnverifiedAsSkipped`
 - `internal/ui/dashboard_test.go::TestDashboardCleanProgressSeparatesSkippedFromFailed`
 - `internal/ui/junk_test.go::TestJunkFailedDetailsCapRowsAndReportRemainder`
 - `internal/platform/occupancy_windows_test.go::TestWindowsProbeDoesNotMistakeHardlinksForExternalLocks`

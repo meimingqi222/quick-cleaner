@@ -136,13 +136,11 @@ func executeCapability(plan *CleanupPlan, index int, p *CleanProgress, occupancy
 		if p.Cancelled() {
 			report.Record(target.Path, CleanSkipped)
 		} else {
-			p.mu.Lock()
-			reason, exists := p.reasons[target.Path]
-			p.mu.Unlock()
+			reason, exists := p.Reason(target.Path)
 			if !exists {
 				reason = FailUnverified
 			}
-			report.Record(target.Path, p.fail(target.Path, reason))
+			report.Record(target.Path, p.Fail(target.Path, reason))
 		}
 	}
 	report.PlanExecutions = append(report.PlanExecutions, execution)
@@ -215,7 +213,7 @@ func (e *ownerExecutor) apply(t PlannedTarget) CleanReport {
 	var report CleanReport
 	if !RootIdentityHolds(t.Path, t.Identity) || IsProtected(t.Path) {
 		e.error = "Target identity or protection changed during owner preflight"
-		report.Record(t.Path, e.progress.fail(t.Path, FailChanged))
+		report.Record(t.Path, e.progress.Fail(t.Path, FailChanged))
 		return report
 	}
 	if e.fallback {
@@ -223,7 +221,7 @@ func (e *ownerExecutor) apply(t PlannedTarget) CleanReport {
 	}
 	if err := e.owner.apply(); err != nil {
 		e.error = err.Error()
-		report.Record(t.Path, e.progress.fail(t.Path, FailOther))
+		report.Record(t.Path, e.progress.Fail(t.Path, FailOther))
 	} else {
 		report.Record(t.Path, CleanOK)
 	}
@@ -273,7 +271,7 @@ func (e *nativeExecutor) apply(t PlannedTarget) CleanReport {
 	}
 	if err != nil {
 		e.error = err.Error()
-		report.Record(t.Path, e.progress.fail(t.Path, FailOther))
+		report.Record(t.Path, e.progress.Fail(t.Path, FailOther))
 	} else {
 		report.Record(t.Path, CleanOK)
 	}
@@ -321,7 +319,7 @@ func (e *registeredExecutor) apply(t PlannedTarget) CleanReport {
 	var report CleanReport
 	if err := e.run(); err != nil {
 		e.error = err.Error()
-		report.Record(t.Path, e.progress.fail(t.Path, FailOther))
+		report.Record(t.Path, e.progress.Fail(t.Path, FailOther))
 	} else {
 		report.Record(t.Path, CleanOK)
 	}

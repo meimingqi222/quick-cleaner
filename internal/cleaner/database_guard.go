@@ -1,4 +1,4 @@
-package core
+package cleaner
 
 import (
 	"os"
@@ -65,6 +65,11 @@ func IsLiveDatabase(path string) bool { return liveDatabaseWithProbe(path, IsOpe
 // provably unloaded this session; a recent WAL mtime then means "was writing
 // moments ago", not "a database is live".
 func isLiveDatabaseOccupied(path string) bool { return liveDatabaseWithProbe(path, IsOpen, false) }
+
+// LiveDatabaseWithProbe exposes the parameterized live-database check for tests and diagnostics.
+func LiveDatabaseWithProbe(path string, probe func(string) (bool, bool), requireStale bool) bool {
+	return liveDatabaseWithProbe(path, probe, requireStale)
+}
 
 func liveDatabaseWithProbe(path string, probe func(string) (bool, bool), requireStale bool) bool {
 	md, err := os.Lstat(path)

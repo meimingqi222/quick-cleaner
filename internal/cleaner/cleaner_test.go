@@ -1,4 +1,4 @@
-package core
+package cleaner
 
 import (
 	"errors"
@@ -34,10 +34,18 @@ func TestCleanContentsKeepsRootAndAccountsAllocatedBytes(t *testing.T) {
 		}
 	}
 	p := NewCleanProgress(2, expected)
-	r := CleanDirContents(root, p)
+	var okCount, failCount uint
+	CleanDirContents(root, p, func(_ CleanFailure, res CleanResult) {
+		switch res {
+		case CleanOK:
+			okCount++
+		case CleanFailed:
+			failCount++
+		}
+	})
 	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) != 0 || len(r.Failed) != 0 || r.OK != 2 {
-		t.Fatalf("root contents: %v, %v; report=%+v", entries, err, r)
+	if err != nil || len(entries) != 0 || failCount != 0 || okCount != 2 {
+		t.Fatalf("root contents: %v, %v; ok=%d fail=%d", entries, err, okCount, failCount)
 	}
 	s := p.Snapshot()
 	if s.Files != 2 || s.Bytes != expected || s.Failed != 0 || s.Ratio() != 1 {
@@ -84,9 +92,14 @@ func TestCleanerNeverTraversesLinks(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	r := CleanDirContents(root, &CleanProgress{})
-	if len(r.Failed) > 0 {
-		t.Fatalf("unlink failed: %+v", r)
+	var failCount uint
+	CleanDirContents(root, &CleanProgress{}, func(_ CleanFailure, res CleanResult) {
+		if res == CleanFailed {
+			failCount++
+		}
+	})
+	if failCount > 0 {
+		t.Fatalf("unlink failed: %d", failCount)
 	}
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatalf("link remains: %v", err)
@@ -97,8 +110,14 @@ func TestCleanerNeverTraversesLinks(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	if r := CleanDirContents(link, &CleanProgress{}); len(r.Failed) != 1 {
-		t.Fatalf("linked contents root accepted: %+v", r)
+	failCount = 0
+	CleanDirContents(link, &CleanProgress{}, func(_ CleanFailure, res CleanResult) {
+		if res == CleanFailed {
+			failCount++
+		}
+	})
+	if failCount != 1 {
+		t.Fatalf("linked contents root accepted: fail=%d", failCount)
 	}
 	if _, err := os.Stat(sentinel); err != nil {
 		t.Fatal(err)
@@ -147,24 +166,6 @@ func TestRecycleFailureNeverDeletesAndSuccessNeverFreesBytes(t *testing.T) {
 	}
 	if s := p.Snapshot(); s.Bytes != 0 || s.Files != 1 {
 		t.Fatalf("recycled bytes counted as released: %+v", s)
-	}
-}
-
-func TestFrozenArbitrarySelectionRejectsReplacement(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "target")
-	identityWrite(t, path, "old")
-	target := CaptureArbitraryTarget(path)
-	if err := os.Rename(path, path+".old"); err != nil {
-		t.Fatal(err)
-	}
-	identityWrite(t, path, "new content")
-	r := CleanArbitraryItems([]ArbitraryTarget{target}, Permanent, &CleanProgress{})
-	if r.OK != 0 || len(r.Failed) != 1 {
-		t.Fatalf("replacement report=%+v", r)
-	}
-	if content, err := os.ReadFile(path); err != nil || string(content) != "new content" {
-		t.Fatalf("replacement lost: %q %v", content, err)
 	}
 }
 

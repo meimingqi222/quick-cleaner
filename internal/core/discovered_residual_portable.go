@@ -71,7 +71,7 @@ func validatePortableResidualClean(ctx context.Context, app InstalledApp, items 
 		}
 		info, err := os.Lstat(path)
 		resolved, ok := canonical(path)
-		if err != nil || !info.Mode().IsRegular() || ruleEvidenceLink(info) || !ok || Norm(resolved) != Norm(path) || item.Identity == nil || runtime.GOOS == "windows" && !item.Identity.hasStable || !item.Identity.Recheck(path) {
+		if err != nil || !info.Mode().IsRegular() || ruleEvidenceLink(info) || !ok || Norm(resolved) != Norm(path) || item.Identity == nil || runtime.GOOS == "windows" && !item.Identity.HasStable() || !item.Identity.Recheck(path) {
 			return errors.New("portable file identity changed or unavailable")
 		}
 	}

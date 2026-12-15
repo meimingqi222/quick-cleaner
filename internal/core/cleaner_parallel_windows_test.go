@@ -27,7 +27,7 @@ func TestParallelCleanerDeletesHardlinkNamesWithoutFalseOccupancy(t *testing.T) 
 	}
 	p := NewCleanProgress(128, 0)
 	if result := DeleteTree(root, p); result != CleanOK || p.Files.Load() != 128 || p.Failed.Load() != 0 {
-		t.Fatalf("hardlink cleanup=%v progress=%+v reasons=%v", result, p.Snapshot(), p.reasons)
+		t.Fatalf("hardlink cleanup=%v progress=%+v reasons=%v", result, p.Snapshot(), p.Reasons())
 	}
 	if _, err := os.Lstat(root); !os.IsNotExist(err) {
 		t.Fatalf("root remains: %v", err)
@@ -40,8 +40,8 @@ func TestParallelCleanerDeletesHardlinkNamesWithoutFalseOccupancy(t *testing.T) 
 func TestCleanerParallelBudgetCoversNestedWorkAndDrains(t *testing.T) {
 	p := &CleanProgress{}
 	var active, peak, finished atomic.Int32
-	p.cleanParallel(16, func(int) {
-		p.cleanParallel(16, func(int) {
+	p.CleanParallel(16, func(int) {
+		p.CleanParallel(16, func(int) {
 			n := active.Add(1)
 			for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
 			}

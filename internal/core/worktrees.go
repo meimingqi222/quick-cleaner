@@ -273,12 +273,7 @@ func (e *worktreeExecutor) prepare(t PlannedTarget) (string, error) {
 		reason = entry.CheckReady()
 	}
 	if reason != "" {
-		e.progress.mu.Lock()
-		if e.progress.reasons == nil {
-			e.progress.reasons = map[string]FailReason{}
-		}
-		e.progress.reasons[t.Path] = reason
-		e.progress.mu.Unlock()
+		e.progress.SetReason(t.Path, reason)
 		return "", fmt.Errorf("Worktree preflight: %s", reason)
 	}
 	e.entry = &entry
@@ -288,7 +283,7 @@ func (e *worktreeExecutor) apply(t PlannedTarget) CleanReport {
 	current, err := InspectWorktree(t.Path)
 	if t.Identity == nil || !t.Identity.Recheck(t.Path) || IsProtected(t.Path) || err != nil || e.entry == nil || current != *e.entry {
 		var report CleanReport
-		report.Record(t.Path, e.progress.fail(t.Path, FailWorktreeUnverified))
+		report.Record(t.Path, e.progress.Fail(t.Path, FailWorktreeUnverified))
 		return report
 	}
 	return e.filesystemExecutor.apply(t)

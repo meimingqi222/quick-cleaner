@@ -32,7 +32,7 @@ Windows users cannot resize into the known-broken 800×600 layout. Copy and scan
 - `internal/ui/declutter_page_test.go::TestDeclutterWindowsCopyAndUnscannedCards`
 - `internal/ui/junk_test.go::TestJunkPageHidesMacOnlyLocalSnapshotsOffMac`
 - `internal/ui/status_page_test.go::TestStatusProcessUserColumnFitsWindowsServiceAccounts`
-- `internal/core/safety_test.go::TestWindowsSafetyPolicy`
+- `internal/cleaner/safety_test.go::TestWindowsSafetyPolicy`
 - `internal/diskindex/disk_tree_test.go::TestLargestFilesHidesWindowsManagedSubtrees`
 - `internal/ui/apps_page_test.go::TestAppsPageMinimumWidthKeepsNameColumnLegible`
 - `internal/ui/apps_page_test.go::TestAppsColumnIndicesCompactAtMinimumWidth`

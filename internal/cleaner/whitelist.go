@@ -1,4 +1,4 @@
-package core
+package cleaner
 
 import (
 	"github.com/meimingqi222/quick-cleaner/internal/platform"

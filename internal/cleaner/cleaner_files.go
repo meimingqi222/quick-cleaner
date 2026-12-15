@@ -1,4 +1,4 @@
-package core
+package cleaner
 
 import (
 	"errors"
@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"sync"
 	"syscall"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
@@ -34,7 +33,7 @@ func removeWithReadonlyRetry(path string, remove func(string) error) error {
 	if err == nil {
 		return nil
 	}
-	if md, statErr := os.Lstat(path); statErr == nil && !ruleEvidenceLink(md) && md.Mode().Perm()&0200 == 0 {
+	if md, statErr := os.Lstat(path); statErr == nil && !IsLink(md) && md.Mode().Perm()&0200 == 0 {
 		_ = os.Chmod(path, md.Mode().Perm()|0200)
 	}
 	return remove(path)
@@ -59,6 +58,11 @@ func removeForcing(path string, remove func(string) error) error {
 		}
 	}
 	return err
+}
+
+// CleanFile deletes a regular file through the per-leaf exclusive occupancy gate.
+func CleanFile(path string, size uint64, p *CleanProgress) CleanResult {
+	return cleanFile(path, size, p)
 }
 
 // Regular files go through the exclusive delete: on Windows that is the
@@ -125,7 +129,7 @@ func enumerateCleanEntries(dir string) ([]cleanEntry, TargetIdentity, bool, erro
 			}
 			return nil, parent, hasParent, err
 		}
-		link := ruleEvidenceLink(md)
+		link := IsLink(md)
 		isDir := md.IsDir()
 		var id TargetIdentity
 		var ok bool
@@ -161,41 +165,10 @@ func classifyUncheckedChild(parentOK bool, c cleanEntry) (FailReason, bool) {
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false
 	}
-	if err == nil && !c.dir && !c.link && !info.IsDir() && !ruleEvidenceLink(info) {
+	if err == nil && !c.dir && !c.link && !info.IsDir() && !IsLink(info) {
 		return FailInUse, true
 	}
 	return FailChanged, true
-}
-
-// One budget covers the entire recursive cleanup. Inline fallback avoids
-// waiting for slots held by ancestors; all children finish before rmdir.
-func (p *CleanProgress) cleanParallel(n int, run func(int)) {
-	if runtime.GOOS != "windows" || n < 2 {
-		for i := 0; i < n; i++ {
-			run(i)
-		}
-		return
-	}
-	p.workersOnce.Do(func() { p.workers = make(chan struct{}, 7) })
-	var pending sync.WaitGroup
-	for i := 0; i < n; i++ {
-		select {
-		case p.workers <- struct{}{}:
-			pending.Add(1)
-			go func() {
-				defer pending.Done()
-				defer func() { <-p.workers }()
-				run(i)
-			}()
-		default:
-			run(i)
-		}
-	}
-	pending.Wait()
-}
-
-func cleanFileFamilies(files []cleanEntry, p *CleanProgress) []string {
-	return cleanFileFamiliesProbing(files, p, IsLiveDatabase)
 }
 
 func cleanFileFamiliesProbing(files []cleanEntry, p *CleanProgress, liveDB func(string) bool) []string {
@@ -212,7 +185,7 @@ func cleanFileFamiliesProbing(files []cleanEntry, p *CleanProgress, liveDB func(
 		families = append(families, members)
 	}
 	failures := make([][]string, len(families))
-	p.cleanParallel(len(families), func(i int) { failures[i] = cleanFileFamilyProbing(families[i], p, liveDB) })
+	p.CleanParallel(len(families), func(i int) { failures[i] = cleanFileFamilyProbing(families[i], p, liveDB) })
 	var failed []string
 	for _, paths := range failures {
 		failed = append(failed, paths...)
@@ -276,7 +249,7 @@ func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) 
 	if err != nil {
 		return CleanSkipped
 	}
-	if ruleEvidenceLink(md) {
+	if IsLink(md) {
 		if err := os.Remove(path); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return CleanSkipped
@@ -316,7 +289,7 @@ func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) 
 	}
 	failed = append(failed, cleanFileFamiliesProbing(files, p, liveDB)...)
 	results := make([]CleanResult, len(dirs))
-	p.cleanParallel(len(dirs), func(i int) { results[i] = deleteTreeProbing(dirs[i].path, p, liveDB) })
+	p.CleanParallel(len(dirs), func(i int) { results[i] = deleteTreeProbing(dirs[i].path, p, liveDB) })
 	for i, d := range dirs {
 		if results[i] == CleanFailed {
 			failed = append(failed, d.path)
@@ -346,6 +319,11 @@ func CleanPath(path string, p *CleanProgress) CleanResult {
 	return cleanPathProbing(path, p, IsLiveDatabase)
 }
 
+// CleanPathProbing permanently removes path using a custom live-database gate.
+func CleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
+	return cleanPathProbing(path, p, liveDB)
+}
+
 func cleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
 	if IsVirtualPath(path) || p.Cancelled() {
 		return CleanSkipped
@@ -366,47 +344,50 @@ func RootIdentityHolds(path string, identity *TargetIdentity) bool {
 	return identity != nil && identity.Recheck(path)
 }
 
-func CleanDirContents(dir string, p *CleanProgress) CleanReport {
-	var report CleanReport
+func CleanDirContents(dir string, p *CleanProgress, record func(CleanFailure, CleanResult)) {
+	emit := func(path string, res CleanResult) {
+		if record != nil {
+			record(CleanFailure{Path: path}, res)
+		}
+	}
 	md, err := os.Lstat(dir)
 	if err != nil {
-		report.Record(dir, CleanSkipped)
-		return report
+		emit(dir, CleanSkipped)
+		return
 	}
-	if ruleEvidenceLink(md) || !md.IsDir() {
-		report.Record(dir, p.fail(dir, FailChanged))
-		return report
+	if IsLink(md) || !md.IsDir() {
+		emit(dir, p.fail(dir, FailChanged))
+		return
 	}
 	if IsContentsProtected(dir) || p.Cancelled() {
-		report.Record(dir, CleanSkipped)
-		return report
+		emit(dir, CleanSkipped)
+		return
 	}
 	children, parent, hasParent, err := enumerateCleanEntries(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			report.Record(dir, CleanSkipped)
-			return report
+			emit(dir, CleanSkipped)
+			return
 		}
-		report.Record(dir, p.fail(dir, ioFailReason(err)))
-		return report
+		emit(dir, p.fail(dir, ioFailReason(err)))
+		return
 	}
 	parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children)
 	for i, c := range children {
 		if p.Cancelled() {
-			report.Record(c.path, CleanSkipped)
+			emit(c.path, CleanSkipped)
 			continue
 		}
 		if !checked[i] {
 			if reason, keep := classifyUncheckedChild(parentOK, c); keep {
-				report.Record(c.path, p.fail(c.path, reason))
+				emit(c.path, p.fail(c.path, reason))
 			} else {
-				report.Record(c.path, CleanSkipped)
+				emit(c.path, CleanSkipped)
 			}
 			continue
 		}
-		report.Record(c.path, CleanPath(c.path, p))
+		emit(c.path, CleanPath(c.path, p))
 	}
-	return report
 }
 
 func Dispose(path string, disposal Disposal, p *CleanProgress) CleanResult {
@@ -420,14 +401,23 @@ func Dispose(path string, disposal Disposal, p *CleanProgress) CleanResult {
 	}
 }
 
+// RecyclePathWith moves path to the recycle bin using a caller-supplied move adapter.
+func RecyclePathWith(path string, p *CleanProgress, move func(string) error) CleanResult {
+	return recyclePathWith(path, p, move)
+}
+
 func recyclePathWith(path string, p *CleanProgress, move func(string) error) CleanResult {
 	return recyclePathProbing(path, p, move, IsLiveDatabase)
 }
 
-// residualDisposeRelaxed is the disposal for residuals whose writer's launchd
+// ResidualDisposeRelaxed is the disposal for residuals whose writer's launchd
 // job was just booted out in this cleanup. The freshness leg of the database
 // guard means "a daemon wrote moments ago"; with the job unloaded it can only
 // mean "it wrote before shutdown", so the occupancy probe alone decides.
+func ResidualDisposeRelaxed(path string, disposal Disposal, p *CleanProgress) CleanResult {
+	return residualDisposeRelaxed(path, disposal, p)
+}
+
 func residualDisposeRelaxed(path string, disposal Disposal, p *CleanProgress) CleanResult {
 	switch disposal {
 	case Permanent:
@@ -437,6 +427,11 @@ func residualDisposeRelaxed(path string, disposal Disposal, p *CleanProgress) Cl
 	default:
 		return p.fail(path, FailOther)
 	}
+}
+
+// RecyclePathProbing moves path to the recycle bin using explicit move and live-database hooks.
+func RecyclePathProbing(path string, p *CleanProgress, move func(string) error, liveDB func(string) bool) CleanResult {
+	return recyclePathProbing(path, p, move, liveDB)
 }
 
 func recyclePathProbing(path string, p *CleanProgress, move func(string) error, liveDB func(string) bool) CleanResult {
@@ -459,71 +454,4 @@ func recyclePathProbing(path string, p *CleanProgress, move func(string) error, 
 	// Recycling relocates bytes; it never counts as released disk space.
 	p.Files.Add(1)
 	return CleanOK
-}
-
-type ArbitraryTarget struct {
-	Path      string
-	Identity  *TargetIdentity
-	Operation Operation
-}
-
-func CaptureArbitraryTarget(path string) ArbitraryTarget {
-	t := ArbitraryTarget{Path: path, Operation: Operation{Kind: OpFile}}
-	if id, ok := CaptureIdentity(path); ok {
-		t.Identity = &id
-	}
-	if md, err := os.Lstat(path); err == nil && md.IsDir() && !ruleEvidenceLink(md) {
-		t.Operation.Kind = OpTree
-	}
-	return t
-}
-
-func CleanArbitrary(paths []string, disposal Disposal, p *CleanProgress) CleanReport {
-	items := make([]ArbitraryTarget, len(paths))
-	for i, path := range paths {
-		items[i] = CaptureArbitraryTarget(path)
-	}
-	return CleanArbitraryItems(items, disposal, p)
-}
-
-func CleanArbitraryItems(items []ArbitraryTarget, disposal Disposal, p *CleanProgress) CleanReport {
-	paths := make([]string, len(items))
-	for i, t := range items {
-		paths[i] = t.Path
-	}
-	return cleanArbitraryItems(items, disposal, p, SpotCheckInUse(paths))
-}
-
-func cleanArbitraryItems(items []ArbitraryTarget, disposal Disposal, p *CleanProgress, spot map[string]SpotCheck) CleanReport {
-	var report CleanReport
-	for _, t := range items {
-		if p.Cancelled() {
-			break
-		}
-		path := t.Path
-		p.Note(path)
-		state, known := spot[path]
-		if !known || state != SpotClear {
-			reason := FailUnverified
-			if known && state == SpotBusy {
-				reason = FailInUse
-			}
-			report.Record(path, p.fail(path, reason))
-			continue
-		}
-		if IsProtected(path) {
-			report.Record(path, CleanSkipped)
-			continue
-		}
-		if md, err := os.Lstat(path); err == nil && md.IsDir() != (t.Operation.Kind == OpTree) {
-			report.Record(path, p.fail(path, FailChanged))
-			continue
-		}
-		if t.Identity != nil && !t.Identity.Recheck(path) {
-			report.Record(path, p.fail(path, FailChanged))
-			continue
-		}
-		report.Record(path, Dispose(path, disposal, p))
-	}
-	return report
 }

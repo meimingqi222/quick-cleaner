@@ -1,4 +1,4 @@
-package core
+package cleaner
 
 import (
 	"os"
@@ -10,13 +10,17 @@ import (
 
 // EmptyTrash keeps filesystem deletion in core: native adapters supply only
 // trusted user roots and the Windows shell notification, not recursive policy.
-func EmptyTrash(p *CleanProgress) CleanReport {
-	var report CleanReport
+func EmptyTrash(p *CleanProgress, record func(CleanFailure, CleanResult)) {
+	emit := func(target CleanFailure, res CleanResult) {
+		if record != nil {
+			record(target, res)
+		}
+	}
 	if p.Cancelled() {
-		return report
+		return
 	}
 	if err := platform.EmptyTrashShell(); err != nil {
-		report.RecordTarget(CleanFailure{ID: "recycle_bin"}, CleanFailed)
+		emit(CleanFailure{ID: "recycle_bin"}, CleanFailed)
 	}
 	for _, dir := range platform.TrashDirectories() {
 		if p.Cancelled() {
@@ -26,40 +30,39 @@ func EmptyTrash(p *CleanProgress) CleanReport {
 			if _, err := os.Lstat(dir); os.IsNotExist(err) {
 				continue
 			}
-			report.Merge(CleanDirContents(dir, p))
+			CleanDirContents(dir, p, record)
 			continue
 		}
 		md, err := os.Lstat(dir)
 		if os.IsNotExist(err) {
 			continue
 		}
-		if err != nil || !md.IsDir() || ruleEvidenceLink(md) {
-			report.Record(dir, p.fail(dir, FailUnverified))
+		if err != nil || !md.IsDir() || IsLink(md) {
+			emit(CleanFailure{Path: dir}, p.fail(dir, FailUnverified))
 			continue
 		}
 		children, parent, hasParent, err := enumerateCleanEntries(dir)
 		if err != nil {
-			report.Record(dir, p.fail(dir, ioFailReason(err)))
+			emit(CleanFailure{Path: dir}, p.fail(dir, ioFailReason(err)))
 			continue
 		}
 		parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children)
 		for i, c := range children {
 			if p.Cancelled() {
-				return report
+				return
 			}
 			if !platform.IsRecycleJunkEntry(filepath.Base(c.path)) {
 				continue
 			}
 			if !checked[i] {
 				if reason, keep := classifyUncheckedChild(parentOK, c); keep {
-					report.Record(c.path, p.fail(c.path, reason))
+					emit(CleanFailure{Path: c.path}, p.fail(c.path, reason))
 				} else {
-					report.Record(c.path, CleanSkipped)
+					emit(CleanFailure{Path: c.path}, CleanSkipped)
 				}
 				continue
 			}
-			report.Record(c.path, DeleteTree(c.path, p))
+			emit(CleanFailure{Path: c.path}, DeleteTree(c.path, p))
 		}
 	}
-	return report
 }

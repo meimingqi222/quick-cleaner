@@ -1,4 +1,4 @@
-package core
+package cleaner
 
 import (
 	"os"
@@ -113,6 +113,30 @@ func replaceBackslashes(s string) string {
 	}
 	return string(b)
 }
+func buildProjectFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if !IsDevelopmentInstallationPath(root) {
+		return root
+	}
+	// Windows TEMP normally lives in AppData, which production discovery must
+	// reject. Put only these isolated project fixtures outside that boundary.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = os.MkdirTemp(home, ".quickcleaner-test-project-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
 func TestOwnershipAndManagedWorktrees(t *testing.T) {
 	for _, path := range []string{"/Applications/Foo.app/build", "C:/Users/A/AppData/Local/build", "/Users/a/.nvm/build", "/opt/lib/node_modulesX/build", "/Users/a/.local/share/uv/tools/tool/build"} {
 		if !IsDevelopmentInstallationPath(path) {

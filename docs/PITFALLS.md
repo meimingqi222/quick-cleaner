@@ -132,7 +132,7 @@ Paths: `internal/platform/wmi_windows.go`
 ## P5 Windows 目录也有只读位，`RemoveDirectory` 对只读目录直接 access denied
 
 Note: `2026-10-05-readonly-directory-deletion.md`
-Paths: `internal/core/cleaner_files.go`
+Paths: `internal/cleaner/cleaner_files.go`
 
 - **症状**：`go/pkg/mod` 清理失败清单里一长串
   `拒绝访问 (os error 5)`，路径全是**目录**（`…@v1.2.3`、`.github`、
@@ -158,7 +158,7 @@ Paths: `internal/core/cleaner_files.go`
 ## P6 应用写在日志目录上的 Deny Delete ACL，提权后要先拆再删
 
 Note: `2026-10-05-deny-delete-acl-override.md`
-Paths: `internal/core/cleaner_files.go`, `internal/platform/fileops_windows.go`
+Paths: `internal/cleaner/cleaner_files.go`, `internal/platform/fileops_windows.go`
 
 - **症状**：WorkBuddy 进程早已退出（`Get-Process` 查不到），但
   `~/.workbuddy/logs/2026-09-06` 仍删不掉。`Get-Acl` 能看到：
@@ -302,7 +302,7 @@ Paths: `internal/core/apps_discovery.go`, `internal/core/discovered_residual_por
 ## P15 Windows 陈旧 SQLite 的原始占用探测不能回调活库安全判定
 
 Note: `2026-10-04-windows-sqlite-probe-recursion.md`、`2026-10-05-live-database-crash-leftover-channel.md`
-Paths: `internal/core/database_guard.go`, `internal/platform/inuse_windows.go`
+Paths: `internal/cleaner/database_guard.go`, `internal/platform/inuse_windows.go`
 
 - **症状**：陈旧 SQLite 删除测试栈溢出；增大线程栈也无效。
 - **根因**：`is_live_database → looks_like_crash_leftover → is_open → spot_check_without_handle_probe → is_live_database` 递归。
@@ -378,7 +378,7 @@ Paths: `internal/core/source_install_flow.go`, `internal/core/plan_flow.go`
 ## P22 Worktree 不能整删容器，登记只能精确清理
 
 Note: `2026-10-05-exact-worktree-registration.md`、`2026-10-05-protected-worktree-discovery.md`
-Paths: `internal/core/worktrees.go`, `internal/core/rule_directories.go`, `internal/core/safety.go`
+Paths: `internal/core/worktrees.go`, `internal/core/rule_directories.go`, `internal/cleaner/safety.go`
 
 - **发现与删除一致**：会话资源被 core safety 保护时，开发分类生成也必须调用同一安全判定排除；不能为了让目标“能清”放宽保护或表级不变量。隔离测试 `owned_agent_session_worktrees_are_filtered_by_core_safety` 验证先可发现、出现归属证据后排除，并保留 checkout 和 Git admin；原有 `every_target_has_cleanable_contents` 继续约束整表。
 
@@ -407,7 +407,7 @@ Paths: `internal/platform/process_tree_windows.go`, `internal/core/worktrees.go`
 ## P24 已合并的 worktree 仍可能被应用会话引用
 
 Note: `2026-10-05-managed-worktree-reference-retirement.md`
-Paths: `internal/core/safety.go`, `internal/core/worktrees.go`
+Paths: `internal/cleaner/safety.go`, `internal/core/worktrees.go`
 
 - **症状**：14 个干净 Maka worktree 清理后，Host 启动报 `Live subagent worktree is unavailable`，模型连接刷新失败。
 - **根因**：Git 干净和分支已合并不代表应用工作区绑定已退休。Maka 启动从会话元数据恢复不可变 `subagentWorkspace`；只删目录与 Git 登记会留下活引用。
@@ -420,7 +420,7 @@ Paths: `internal/core/safety.go`, `internal/core/worktrees.go`
 ## P25 安装产物同秒同长度替换能绕过 Windows 弱身份
 
 Note: `2026-10-05-installation-stable-object-identity.md`、`2026-10-05-frozen-official-uninstall-command.md`、`2026-10-05-frozen-scan-plan-references.md`
-Paths: `internal/core/plan_installation.go`, `internal/core/identity_windows.go`, `internal/platform/object_identity_windows.go`, `internal/core/source_install_flow.go`
+Paths: `internal/core/plan_installation.go`, `internal/cleaner/identity_windows.go`, `internal/platform/object_identity_windows.go`, `internal/core/source_install_flow.go`
 
 - **根因**：通用 TargetIdentity 在 Windows 只比较秒级 mtime 与长度；旧文件改名后，同长度的新文件可在同一秒通过复核。执行时重建产物列表还可能扩大扫描授权。
 - **防护**：安装实例冻结产物范围及确认缺失状态；现状只能收缩范围，不能增加新目标。Windows 安装产物额外核验卷序列号与文件 ID，读取失败或链接/reparse 祖先不能确认身份。Unix 保持 dev/ino。通用 TargetIdentity 其他 Windows 调用点仍须后续迁移，不能称全部身份防护已完成。
@@ -457,7 +457,7 @@ dataless / hang 集的缺项不能当成文件不存在——别把 SizeTree 的
 ## P28 Unix 身份复核只认 dev+ino
 
 Note: `2026-10-05-windows-stable-identity.md`
-Paths: `internal/core/identity.go`
+Paths: `internal/cleaner/identity.go`
 
 别把 mtime/len 加回去（会永久拒删活跃文件）。与 P19 的「Unix 仍用 dev/ino 复核」同一条约束。
 
@@ -503,7 +503,7 @@ Paths: `internal/core/chromium.go`, `internal/core/scan_providers.go`, `rules/ch
 ## P33 活库闸门要留「崩溃残留」可证伪通道
 
 Note: `2026-10-05-live-database-crash-leftover-channel.md`
-Paths: `internal/core/database_guard.go`
+Paths: `internal/cleaner/database_guard.go`
 
 伴随文件存在 ≠ 有活连接。
 
@@ -521,7 +521,7 @@ Paths: `internal/app/root.go`
 ## P35 Windows Temp 的 contents 不能按树删除范围复核
 
 Note: `2026-10-05-protected-temp-contents-scope.md`
-Paths: `internal/core/safety.go`, `internal/core/rule_paths.go`, `internal/core/rule_bundle.go`
+Paths: `internal/cleaner/safety.go`, `internal/core/rule_paths.go`, `internal/core/rule_bundle.go`
 
 - **根因**：目录本身受保护被误作内容范围禁止；旧提供者能列出 Temp，但计划/cleaner 拒绝，规则迁移还会丢失目标。
 - **防护**：扫描、计划与内容删除复用 core safety 的 is_contents_protected。Windows Temp 根保留、子项继续逐个防护；树删除、系统子树、驱动器根、白名单和会话保护仍拒绝。不得用虚拟子路径探测或跳过 safety 替代范围判定。
@@ -719,7 +719,7 @@ Paths: `internal/core/dev_env_storage.go`, `internal/platform/dev_env_storage_wi
 ## P43 Windows 非空目录不能触发整树 ACL 恢复与重复删除
 
 Note: `2026-10-07-windows-delete-retry-stall.md`
-Paths: `internal/core/cleaner_files.go`, `internal/platform/fileops_windows.go`, `internal/core/cleaner_targets.go`
+Paths: `internal/cleaner/cleaner_files.go`, `internal/platform/fileops_windows.go`, `internal/core/cleaner_targets.go`
 
 - **症状**：永久删除接近完成后长时间停顿，已有占用失败；停止后还会重扫剩余目标。
 - **根因**：锁住叶子使祖先目录非空，每层无条件修复整树 ACL 并重试子树，失败与遍历次数随深度倍增；权限工具无超时。
@@ -744,7 +744,7 @@ Paths: `internal/app/residuals.go`, `internal/app/apps.go`, `internal/core/apps_
 ## P45 venv 整树删除必须逐节点保护并绑定扫描期目录身份
 
 Note: `2026-10-07-pip-package-and-venv-removal.md`
-Paths: `internal/core/dev_env_remove.go`, `internal/core/cleaner_files.go`
+Paths: `internal/core/dev_env_remove.go`, `internal/cleaner/cleaner_files.go`
 
 - **症状**：父目录不受保护，但白名单子目录被删；根 Junction 的目标文件被删；同名 cfg 的重建环境被旧扫描结果删掉。
 - **根因**：局部递归只检查根保护，read_dir 穿透根重定向，cfg 存在不能证明对象没被替换。
@@ -782,7 +782,7 @@ Paths: `tools/regression-notes/tests/test_date_timezone.py`, `tools/regression-n
 ## P48 Windows Deny Delete 也可能阻断目录枚举
 
 Note: `2026-10-07-deny-acl-directory-enumeration.md`
-Paths: `internal/core/cleaner_files.go`, `internal/platform/fileops_windows.go`
+Paths: `internal/cleaner/cleaner_files.go`, `internal/platform/fileops_windows.go`
 
 - **症状**：直接拆 ACL 能删目录，但 cleaner 清理仍失败，子文件完整保留。
 - **根因**：目录 metadata 成功而 read_dir 返回 error 5，原枚举失败出口先于删除阶段的 ACL 恢复。
@@ -961,7 +961,7 @@ Paths: `internal/core/apps_cask_uninstall.go`, `internal/core/cask.go`, `interna
 ## P66 全局工具和应用内置依赖不能因目录名像构建产物就整目录清理
 
 Note: `2026-10-20-build-installation-boundary.md`
-Paths: `internal/core/safety.go`, `internal/core/devscan.go`
+Paths: `internal/cleaner/safety.go`, `internal/core/devscan.go`
 
 - **症状**：nvm 的全局 node_modules（含 npm 与 CLI）进入构建垃圾列表；正在运行的 OpenCode 使其暂时被占用保护拦下。
 - **根因**：只按 node_modules 名字识别，没有区分项目依赖与安装资产；停止占用者后原本不该删除的安装目录就可能被整删。
@@ -1597,7 +1597,7 @@ Paths: `internal/platform/inuse_windows.go`, `internal/platform/occupancy_window
 
 
 Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
-Paths: `internal/core/cleaner_targets.go`, `internal/core/cleaner.go`, `internal/app/junk.go`, `internal/cli/junk_execute.go`
+Paths: `internal/core/cleaner_targets.go`, `internal/cleaner/progress.go`, `internal/app/junk.go`, `internal/cli/junk_execute.go`
 
 
 
@@ -1639,7 +1639,7 @@ Paths: `internal/core/inuse.go`, `internal/platform/inuse_windows.go`, `rules/wi
 
 
 Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
-Paths: `internal/platform/remove_windows.go`, `internal/core/cleaner_targets.go`, `internal/core/cleaner.go`, `internal/core/cleaner_files.go`
+Paths: `internal/platform/remove_windows.go`, `internal/core/cleaner_targets.go`, `internal/cleaner/progress.go`, `internal/cleaner/cleaner_files.go`
 
 
 
@@ -1702,7 +1702,7 @@ Paths: `internal/platform/cache_ancestry_windows.go`, `internal/platform/cache_r
 
 
 Note: `2026-11-01-bounded-parallel-cleaner.md`
-Paths: `internal/core/cleaner.go`, `internal/core/cleaner_files.go`, `internal/platform/remove_windows.go`
+Paths: `internal/cleaner/progress.go`, `internal/cleaner/cleaner_files.go`, `internal/platform/remove_windows.go`
 
 
 
@@ -1744,7 +1744,7 @@ Paths: `internal/app/junk.go`, `internal/cli/cli.go`
 
 
 Note: `2026-11-01-windows-active-cache-churn-false-failures.md`
-Paths: `internal/core/identity_windows.go`, `internal/platform/remove_windows.go`
+Paths: `internal/cleaner/identity_windows.go`, `internal/platform/remove_windows.go`
 
 
 
@@ -1828,7 +1828,7 @@ Paths: `internal/app/declutter.go`, `internal/app/root.go`
 ## P131 磁盘透镜的勾选动作只刷新选择状态，不能重建全部行
 
 Note: `2026-11-01-disk-selection-refresh.md`
-Paths: `internal/app/root.go`, `internal/diskindex/disk_selection.go`, `internal/core/safety.go`
+Paths: `internal/app/root.go`, `internal/diskindex/disk_selection.go`, `internal/cleaner/safety.go`
 
 - **症状**：7400 项的目录里每点一次复选框约 55 ms，全选约 60 ms，连续点击发黏。
 - **根因**：勾选后调用 `rebuildDisk`，对每一行重跑保护、白名单、覆盖检查和祖先遍历，而勾选不会改变这些结果。
@@ -1893,7 +1893,7 @@ Paths: `internal/app/apps.go`
 ## P136 磁盘透镜全盘大文件不能展示系统保护项；walk 不能跨进 APFS 辅助卷
 
 Note: `2026-11-05-disk-lens-system-volumes.md`
-Paths: `internal/app/root.go`, `internal/diskindex/disk_tree.go`, `internal/core/safety.go`, `internal/platform/disk_walk.go`
+Paths: `internal/app/root.go`, `internal/diskindex/disk_tree.go`, `internal/cleaner/safety.go`, `internal/platform/disk_walk.go`
 
 - **症状**：全盘大文件榜被 Preboot、swap、sleepimage 占满，全是「系统保护项目」；`/Volumes/Recovery/...` 甚至带删除按钮。
 - **根因**：根卷 walk 只跳过 `/System/Volumes/Data` 和伪根，Preboot/VM 和 `/Volumes` 下的其它挂载被收进 Macintosh HD 树。大文件榜没有 macOS 对等的 `hiddenNTFSMetadata`，保护判断只关删除。`/Volumes/Recovery` 不在 `macPrefixes` 里。
@@ -1906,7 +1906,7 @@ Paths: `internal/app/root.go`, `internal/diskindex/disk_tree.go`, `internal/core
 ## P137 Windows 大文件榜不能把安装/ servicing 目录当普通可删大文件
 
 Note: `2026-11-28-windows-ui-polish.md`
-Paths: `internal/core/safety.go`, `internal/diskindex/disk_tree.go`, `internal/app/disk.go`
+Paths: `internal/cleaner/safety.go`, `internal/diskindex/disk_tree.go`, `internal/app/disk.go`
 
 - **症状**：Windows「全盘大文件」把 `Program Files` 下的应用资源、`Windows\Installer` 补丁缓存、`Windows\SoftwareDistribution` 更新缓存列成普通大文件，并给出同样的 Delete 按钮；窄窗口还会把密集布局挤坏。
 - **根因**：中央保护位只保护若干精确系统根和 `Windows` 的关键子树，安装/ servicing 目录的子文件没有单独的「系统管理位置」分类；大文件榜的 Windows 隐藏目录也只覆盖部分 `Windows` 子树。
@@ -2045,7 +2045,7 @@ Paths: `internal/diskindex/disk_tree.go`, `internal/app/disk.go`
 ## P149 服务退出证据只能放宽它自己的数据库保护
 
 Note: `2026-11-02-btm-agent-bootout-relaxes-database-guard.md`
-Paths: `internal/core/apps_residual_clean_darwin.go`, `internal/core/apps_residual_clean_macos.go`, `internal/core/apps_residual_scan_macos.go`, `internal/core/database_guard.go`
+Paths: `internal/core/apps_residual_clean_darwin.go`, `internal/core/apps_residual_clean_macos.go`, `internal/core/apps_residual_scan_macos.go`, `internal/cleaner/database_guard.go`
 
 - **症状**：按应用扫描中只停止 A 的后台服务，却连带放宽厂商前缀匹配到的 B 的新鲜数据库保护。
 - **根因**：按应用残留没有逐项 owner，批次中任意 bootout 被误当成所有写入者都已退出。
@@ -2063,7 +2063,7 @@ Paths: `internal/core/apps_residual_windows_registry.go`, `internal/platform/app
 ## P151 Windows 残留不得整项删除共享环境变量、系统注册表根键或共享容器目录
 
 Note: `2026-12-02-windows-residual-shared-infrastructure.md`
-Paths: `internal/core/safety.go`, `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_files.go`, `internal/core/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`, `rules/residual-windows.toml`
+Paths: `internal/cleaner/safety.go`, `internal/core/apps_residual_windows_registry.go`, `internal/core/apps_residual_windows_files.go`, `internal/core/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows_policy.go`, `internal/platform/apps_residual_clean_windows.go`, `rules/residual-windows.toml`
 
 - **规则**：`HKCU\Environment` 中的系统/共享变量（`Path`/`TEMP`/`PATHEXT` 等）及含外部段的分号列表变量绝不能整条删除；`SOFTWARE` 直接与模糊配置匹配均须过 `windowsResidualBlockedVendorNamespace`，删除层硬拒绝系统根键/共享锚点键与 `\Microsoft\Windows\` 任务；`safety.go` 保护 `Local\Programs`、`Local\Packages`、`Common Files`、`WindowsApps`、`Windows\Installer` 本身及系统内置 `Program Files` 目录；`ResidualUninstallerLeftover` 须确认父目录归属且尊重 `suiteFamilyInstalled`；`App Paths` 默认值非空指向外部目录时绝不凭 exe 名抢删。
 - **禁止回退**：不能用 EXE 同名认领环境变量中的外部段，或跳过删除前的注册表值复核。不能用 Run 参数认领自启动项。不能把 `IsProtectedWindowsRegistryKey` / `IsProtectedWindowsRegistryValue` / `IsProtectedWindowsTask` 从平台删除层撤掉。不能仅凭卸载器父目录的名称或 GUID 认领整个目录，或把选中文件的进程终止范围扩大到父目录。不能把 `App Paths` 改回无条件 `|| contains(c.exes)`。

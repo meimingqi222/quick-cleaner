@@ -1,6 +1,6 @@
 //go:build !windows
 
-package core
+package cleaner
 
 import (
 	"os"
@@ -8,6 +8,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
-func ruleEvidenceLink(md os.FileInfo) bool {
+// IsLink reports whether md represents a link or reparse point.
+func IsLink(md os.FileInfo) bool {
 	return platform.DevEnvStorageIsReparse(md)
 }

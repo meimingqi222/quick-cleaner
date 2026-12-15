@@ -8,14 +8,14 @@ Status: implemented
 
 1. **共享用户环境变量整条清空（实机已发生）**：卸载 `Ollama` 等写入 `HKCU\Environment\Path` 的应用时，`scanWindowsResidualRegistry` 的 `user_environment_keys` 分支因 `c.mentions(text)` 命中整个 `Path` 值而标成 `Certain`（默认勾选）；清理层 `DeleteValue("Path")` 把用户全部 `PATH` 条目连根清零。同类还有 `PATHEXT`、`TEMP`、`TMP`、`PSModulePath`、`PYTHONPATH`、以及任意分号分隔的多程序路径变量。
 2. **`SOFTWARE` 一级配置键缺少系统/共享命名空间过滤**：`windowsResidualBlockedVendorNamespace` 仅保护了 `ResidualVendorRegKey`，未覆盖 `ResidualConfigRegKey` / `ResidualLikelyConfigRegKey`；卸载名称含 `Classes`、`Policies`、`Clients`、`OpenSSH`、`ODBC` 等词的应用会直接命中 `HKLM\SOFTWARE\Classes`、`HKCU\Software\Classes`、`HKLM\SOFTWARE\Policies` 等系统根键，且平台层 `DeleteRegistry` 无系统根键硬拒绝。
-3. **共享容器根目录与卸载器父目录误删**：`internal/core/safety.go` 缺少 `%LOCALAPPDATA%\Programs`、`%LOCALAPPDATA%\Packages`、`Program Files\Common Files`、`Program Files\WindowsApps`、`Program Files\Windows Defender` / `WindowsPowerShell` 等系统内置程序目录、`Windows\Installer`、`Windows\SystemApps`、`ProgramData\Microsoft` / `Package Cache` 与用户 `Start Menu\Programs` 根目录保护；同时 `ResidualUninstallerLeftover` 未验证卸载器父目录归属且绕过 `suiteFamilyInstalled`，可直接以 `Certain` 整目录删除共享父目录。
+3. **共享容器根目录与卸载器父目录误删**：`internal/cleaner/safety.go` 缺少 `%LOCALAPPDATA%\Programs`、`%LOCALAPPDATA%\Packages`、`Program Files\Common Files`、`Program Files\WindowsApps`、`Program Files\Windows Defender` / `WindowsPowerShell` 等系统内置程序目录、`Windows\Installer`、`Windows\SystemApps`、`ProgramData\Microsoft` / `Package Cache` 与用户 `Start Menu\Programs` 根目录保护；同时 `ResidualUninstallerLeftover` 未验证卸载器父目录归属且绕过 `suiteFamilyInstalled`，可直接以 `Certain` 整目录删除共享父目录。
 4. **通用可执行文件名与系统项弱归属**：`App Paths` 在默认值明确指向其他目录时仍因 `c.exes` 同名被标 `Certain`；`generic_executable_names` 未覆盖 `python.exe`、`node.exe`、`msedge.exe`、`powershell.exe` 等常见捆绑运行时；`Run` 键未过滤系统二进制；计划任务 `windowsResidualSystemFile` 未识别未展开的 `%SystemRoot%\` 且 `DeleteTask` 无 `\Microsoft\Windows\` 守卫；`RegisteredApplications` 未排除指向 `SOFTWARE\Microsoft\` / `SOFTWARE\Windows\` 的系统内置项。
 
 ## Decision
 
 1. **共享环境变量双层保护**：在 `internal/platform/apps_residual_clean_windows_policy.go` 新增 `IsProtectedWindowsUserEnvVar` 与 `IsProtectedWindowsRegistryValue`，在扫描层（`apps_residual_windows_registry.go`）与删除层（`apps_residual_clean_windows.go`）共同禁止整条删除 `Path`、`PATHEXT`、`TEMP`、`TMP`、`PSModulePath`、`COMSPEC`、`OneDrive*`、`PYTHONPATH`、`NODE_PATH`、`CLASSPATH`、`INCLUDE`、`LIB` 等系统/共享环境变量；扫描层检查展开后的分号列表，每一段均须归一化后位于应用安装目录。执行层在删除前读取当前字符串并与扫描时保存的摘要比对，缺少摘要、读取失败或内容不符时均拒绝删除。
 2. **系统注册表根键双层保护**：`ResidualConfigRegKey` / `ResidualLikelyConfigRegKey` 统一经过 `windowsResidualBlockedVendorNamespace` 过滤；平台层新增 `IsProtectedWindowsRegistryKey`，在 `DeleteRegistry` 执行前硬拒绝整键删除系统根键与公共锚点键本身（放行单条值删除及锚点下的应用子键）。
-3. **中央安全目录补齐与卸载器残骸收紧**：在 `internal/core/safety.go` 补齐 Windows 共享容器根目录（仅保护目录自身，不阻断其下合法应用子项）及 Windows 内置 `Program Files` 系统组件目录子树（含 `WindowsApps`、`Windows Defender`、`WindowsPowerShell` 等）与 `Windows\Installer` 目录本身、`Windows\SystemApps` 子树；`apps_residual_windows_files.go` 的 `ResidualUninstallerLeftover` 只有父目录位于应用安装目录内时才按目录列出，套件家族仍在时降为「可能」。外部父目录只以「可能」列出卸载器文件本身。文件清理只授权终止镜像路径等于选中文件的进程。
+3. **中央安全目录补齐与卸载器残骸收紧**：在 `internal/cleaner/safety.go` 补齐 Windows 共享容器根目录（仅保护目录自身，不阻断其下合法应用子项）及 Windows 内置 `Program Files` 系统组件目录子树（含 `WindowsApps`、`Windows Defender`、`WindowsPowerShell` 等）与 `Windows\Installer` 目录本身、`Windows\SystemApps` 子树；`apps_residual_windows_files.go` 的 `ResidualUninstallerLeftover` 只有父目录位于应用安装目录内时才按目录列出，套件家族仍在时降为「可能」。外部父目录只以「可能」列出卸载器文件本身。文件清理只授权终止镜像路径等于选中文件的进程。
 4. **`App Paths`、`Run`、通用 EXE、计划任务与 `RegisteredApplications` 收紧**：
    - `App Paths` 仅在默认值命中 `c.install` 或默认值为空且命中 `c.exes` 时认领，绝不覆盖明确指向其他目录的登记；
    - `Run` 跳过 `platform.IsProtectedWindowsServiceImage` 命中的系统二进制，以展开后的可执行文件路径作为确定归属证据；
@@ -36,7 +36,7 @@ Status: implemented
 
 ## Verification
 
-- `internal/core/safety_test.go::TestWindowsSafetyPolicy`
+- `internal/cleaner/safety_test.go::TestWindowsSafetyPolicy`
 - `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps`
 - `internal/core/apps_residual_windows_policy_test.go::TestWindowsResidualUninstallerLeftoverAndSystemTasksGuards`
 - `internal/platform/apps_residual_clean_windows_policy_test.go::TestWindowsResidualCleanProtectsSystemRegistryEnvAndTasks`

@@ -5,17 +5,17 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 )
 
 const snapshotPrefix = "tmutil://snapshot/"
 const dockerPrefix = "docker://image/"
 
 // Virtual paths carry opaque command arguments, not filesystem paths.
-func SnapshotPath(name string) string   { return snapshotPrefix + name }
-func DockerImagePath(ref string) string { return dockerPrefix + ref }
-func IsVirtualPath(path string) bool {
-	return strings.HasPrefix(path, snapshotPrefix) || strings.HasPrefix(path, dockerPrefix) || path == "brew://cleanup"
-}
+func SnapshotPath(name string) string         { return snapshotPrefix + name }
+func DockerImagePath(ref string) string       { return dockerPrefix + ref }
+func IsVirtualPath(path string) bool          { return cleaner.IsVirtualPath(path) }
 func SnapshotName(path string) (string, bool) { return strings.CutPrefix(path, snapshotPrefix) }
 func DockerRmiRef(path string) (string, bool) { return strings.CutPrefix(path, dockerPrefix) }
 
