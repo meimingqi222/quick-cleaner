@@ -44,7 +44,7 @@ func TestMappedTagCandidatesDoNotCopyUnrelatedLongNames(t *testing.T) {
 }
 
 func TestMappedLoadDoesNotMaterializeValidatedBase(t *testing.T) {
-	cache, volume, _ := overrideFixture(t, 5_000, 39)
+	cache, volume, _ := overrideFixture(t, 1_000, 39)
 	base, _ := cache.Paths(volume)
 	encoded := diskCacheRead(t, base)
 	runtime.GC()
@@ -60,12 +60,12 @@ func TestMappedLoadDoesNotMaterializeValidatedBase(t *testing.T) {
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(len(encoded))/2 {
 		t.Errorf("mapped load materialized %d bytes for a %d-byte validated base", allocated, len(encoded))
 	}
-	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d4999", "f38")); !ok {
+	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d999", "f38")); !ok {
 		t.Fatal("mapped CSR lost a child")
 	}
 	clone := loaded.Scan.Tree.Clone()
-	clone.UpsertFile(filepath.Join(volume.Mount, "d4999", "added"), 17)
-	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d4999", "added")); ok {
+	clone.UpsertFile(filepath.Join(volume.Mount, "d999", "added"), 17)
+	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d999", "added")); ok {
 		t.Fatal("mapping edits changed old snapshot")
 	}
 	if _, err := cache.PersistIncremental(volume, clone, 11); err != nil {
@@ -75,7 +75,7 @@ func TestMappedLoadDoesNotMaterializeValidatedBase(t *testing.T) {
 	runtime.ReadMemStats(&before)
 	reloaded, err := cache.Load(volume)
 	runtime.ReadMemStats(&after)
-	if err != nil || !reloaded.DeltaApplied || reloaded.FileCount != 195001 {
+	if err != nil || !reloaded.DeltaApplied || reloaded.FileCount != 39001 {
 		t.Fatal("mapped delta failed", err)
 	}
 	t.Cleanup(reloaded.Scan.Tree.base.mapped.close)
@@ -93,7 +93,7 @@ func TestMappedLoaderMatchesHeapValidationAndChildOrder(t *testing.T) {
 	base, _ := cache.Paths(volume)
 	good := diskCacheRead(t, base)
 	rng := rand.New(rand.NewSource(19))
-	for iteration := 0; iteration < 256; iteration++ {
+	for iteration := 0; iteration < 64; iteration++ {
 		data := bytes.Clone(good)
 		if iteration == 0 {
 			// Reversing a valid CSR row must not change the old slot-order

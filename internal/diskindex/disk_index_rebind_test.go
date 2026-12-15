@@ -32,8 +32,10 @@ func TestMacDiskIndexCompactionRebindsMappedBase(t *testing.T) {
 	if _, err := cache.Save(volume, tree, 1); err != nil {
 		t.Fatal(err)
 	}
+	const threshold = 200
+	withCompactThreshold(t, threshold)
 	entries := []TreeIndexEntry{{Name: "project", Used: true, IsDir: true}}
-	for i := 0; i <= DiskIndexDeltaCompactThreshold/2; i++ {
+	for i := 0; i <= threshold/2; i++ {
 		entries = append(entries, TreeIndexEntry{Parent: 0, Name: fmt.Sprintf("file-%d", i), Used: true, Size: 1})
 	}
 	source := &compactingIndexSource{macIndexFixture: &macIndexFixture{current: 2, changes: &IndexChanges{Paths: []string{project}, Watermark: IndexWatermark{Position: 2}}}, subtree: NewSizeTree(VolumeFromMountPoint(project), entries)}

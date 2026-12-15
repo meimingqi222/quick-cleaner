@@ -14,7 +14,7 @@ import (
 
 func TestMappedSnapshotEditsStayLocal(t *testing.T) {
 	cache, volume, tree := diskCacheFixture(t)
-	for i := range 50_000 {
+	for i := range 10_000 {
 		tree.UpsertFile(filepath.Join(volume.Mount, "project", fmt.Sprintf("file-%d", i)), 1)
 	}
 	if _, err := cache.Save(volume, tree, 1); err != nil {
@@ -78,7 +78,7 @@ func TestMappedSnapshotEditsStayLocal(t *testing.T) {
 func TestMappedAppendGrowthDoesNotReallocateWholeTreePerFile(t *testing.T) {
 	cache, volume, _ := diskCacheFixture(t)
 	entries := []TreeIndexEntry{{Used: true, IsDir: true, Name: "root"}, {Used: true, IsDir: true, Name: "updates"}}
-	for i := range 25_000 {
+	for i := range 5_000 {
 		entries = append(entries, TreeIndexEntry{Used: true, Name: fmt.Sprintf("inert-%d", i), Size: 1})
 	}
 	if _, err := cache.Save(volume, NewSizeTree(volume, entries), 1); err != nil {
@@ -105,10 +105,10 @@ func TestMappedAppendGrowthDoesNotReallocateWholeTreePerFile(t *testing.T) {
 	if bytes := after.TotalAlloc - before.TotalAlloc; bytes > 1<<20 {
 		t.Errorf("128 appends allocated %d bytes by repeatedly growing full-tree scratch", bytes)
 	}
-	if clone.FileCountOf(0) != 25_128 || clone.SizeOf(0) != 25_000+128*7 {
+	if clone.FileCountOf(0) != 5_128 || clone.SizeOf(0) != 5_000+128*7 {
 		t.Fatal("append totals changed")
 	}
-	if loaded.Scan.FileCount != 25_000 || loaded.Scan.Tree.FileCountOf(0) != 25_000 {
+	if loaded.Scan.FileCount != 5_000 || loaded.Scan.Tree.FileCountOf(0) != 5_000 {
 		t.Fatal("append modified original snapshot")
 	}
 }

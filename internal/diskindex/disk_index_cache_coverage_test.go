@@ -66,8 +66,10 @@ func TestDiskIndexCacheCoverageSurvivesReloadDeltaAndCompaction(t *testing.T) {
 		t.Fatal("full compaction retained delta")
 	}
 	// Force automatic threshold compaction with heap-appended slots.
+	const threshold = 200
+	withCompactThreshold(t, threshold)
 	l, _ = c.Load(v)
-	for i := 0; i < DiskIndexDeltaCompactThreshold/2+1; i++ {
+	for i := 0; i < threshold/2+1; i++ {
 		l.Scan.Tree.entries = append(l.Scan.Tree.entries, treeSlot{TreeIndexEntry: TreeIndexEntry{Parent: 0, Name: "extra", Used: true, Size: 1}})
 	}
 	l.Scan.Tree.RebuildChildArrays()

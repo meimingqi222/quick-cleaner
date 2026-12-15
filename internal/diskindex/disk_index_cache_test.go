@@ -35,6 +35,13 @@ func diskCacheFixture(t *testing.T) (*DiskIndexCache, VolumeID, *SizeTree) {
 	return c, v, tree
 }
 
+func withCompactThreshold(t *testing.T, threshold int) {
+	t.Helper()
+	prev := diskIndexDeltaCompactThreshold
+	diskIndexDeltaCompactThreshold = threshold
+	t.Cleanup(func() { diskIndexDeltaCompactThreshold = prev })
+}
+
 func diskCacheVolumeDir(t *testing.T) string {
 	t.Helper()
 	// Hex mount keys must fit a filesystem filename even under macOS's long
@@ -464,6 +471,8 @@ func TestDiskIndexCacheDefaultUsesTrustedUserDataDirectory(t *testing.T) {
 }
 
 func TestDiskIndexCacheCompactsLargeDeltaAndForwardParents(t *testing.T) {
+	const threshold = 200
+	withCompactThreshold(t, threshold)
 	c, v, _ := diskCacheFixture(t)
 	tree := NewSizeTree(v, []TreeIndexEntry{{Name: "/", Used: true, IsDir: true}, {Parent: 2, Name: "child", Used: true, Size: 1}, {Parent: 0, Name: "parent", Used: true, IsDir: true}})
 	if _, e := c.Save(v, tree, 1); e != nil {
@@ -476,7 +485,7 @@ func TestDiskIndexCacheCompactsLargeDeltaAndForwardParents(t *testing.T) {
 	if _, ok := l.Scan.Tree.FindNodeByPath(filepath.Join(v.Mount, "parent", "child")); !ok {
 		t.Fatal("forward-parent acquisition lost")
 	}
-	for i := 0; i < DiskIndexDeltaCompactThreshold/2+1; i++ {
+	for i := 0; i < threshold/2+1; i++ {
 		l.Scan.Tree.entries = append(l.Scan.Tree.entries, treeSlot{TreeIndexEntry: TreeIndexEntry{Parent: 0, Name: "extra", Used: true, Size: 1}})
 	}
 	l.Scan.Tree.RebuildChildArrays()
@@ -486,7 +495,7 @@ func TestDiskIndexCacheCompactsLargeDeltaAndForwardParents(t *testing.T) {
 		t.Fatalf("large overlay not compacted %+v %v", r, e)
 	}
 	l, e = c.Load(v)
-	if e != nil || l.LastEventID != 2 || l.FileCount != uint64(DiskIndexDeltaCompactThreshold/2+2) {
+	if e != nil || l.LastEventID != 2 || l.FileCount != uint64(threshold/2+2) {
 		t.Fatalf("large compact load %+v %v", l, e)
 	}
 }

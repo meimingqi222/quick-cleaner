@@ -9,7 +9,7 @@ import (
 )
 
 func TestOrderedBaseEncodingDoesNotBuildAChildMatrix(t *testing.T) {
-	_, volume, tree := overrideFixture(t, 5_000, 39)
+	_, volume, tree := overrideFixture(t, 1_000, 39)
 	meta := DiskIndexMetadata{LastEventID: 11, ScannedAt: 17, FileCount: tree.CountUsedFiles(), DirCount: tree.CountUsedDirs(), TotalSize: tree.SizeOf(0)}
 	runtime.GC()
 	var before, after runtime.MemStats

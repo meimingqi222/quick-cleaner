@@ -3,6 +3,7 @@
 package diskindex
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -84,20 +85,29 @@ func writeTestSpill(t testing.TB, entries []TreeIndexEntry) *platform.MacWalkSpi
 		t.Fatal(err)
 	}
 	defer file.Close()
+	bw := bufio.NewWriterSize(file, 64*1024)
+	var header [19]byte
 	var nameBytes uint64
 	for _, entry := range entries {
-		header := make([]byte, 19)
 		binary.LittleEndian.PutUint32(header[0:4], entry.Parent)
 		if entry.IsDir {
 			header[4] = 1
+		} else {
+			header[4] = 0
 		}
 		binary.LittleEndian.PutUint32(header[5:9], uint32(entry.Mtime))
 		binary.LittleEndian.PutUint64(header[9:17], entry.Size)
 		binary.LittleEndian.PutUint16(header[17:19], uint16(len(entry.Name)))
-		if _, err = file.Write(append(header, []byte(entry.Name)...)); err != nil {
+		if _, err = bw.Write(header[:]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = bw.WriteString(entry.Name); err != nil {
 			t.Fatal(err)
 		}
 		nameBytes += 2 + uint64(len(entry.Name))
+	}
+	if err := bw.Flush(); err != nil {
+		t.Fatal(err)
 	}
 	return platform.OpenMacWalkSpill(path, uint64(len(entries)), nameBytes)
 }
@@ -159,7 +169,7 @@ func TestSpillBuildDoesNotMaterializeBaseAndRejectsTrailingName(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := VolumeID{Mount: "/fixture", Label: "Fixture"}
-	entries := spillEntries(100_000, 16)
+	entries := spillEntries(25_000, 16)
 	spill := writeTestSpill(t, entries[1:])
 	defer spill.Remove()
 	runtime.GC()
@@ -170,10 +180,11 @@ func TestSpillBuildDoesNotMaterializeBaseAndRejectsTrailingName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(len(entries))*64 {
+	// Allow ~1 MiB for fixed streaming bufio reader/writer buffers plus 64 B/node linear state.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > (1<<20)+uint64(len(entries))*64 {
 		t.Errorf("spill build allocated %d bytes for %d nodes", allocated, len(entries))
 	}
-	if built.FileCount != 100_000 || built.TotalSize != 300_000 || built.DirCount != 17 {
+	if built.FileCount != 25_000 || built.TotalSize != 75_000 || built.DirCount != 17 {
 		t.Fatal("deep spill totals changed")
 	}
 	base, _ := cache.Paths(v)

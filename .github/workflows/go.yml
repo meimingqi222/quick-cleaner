@@ -2,9 +2,14 @@ name: Go migration
 
 on:
   push:
+    branches: [master, main]
     paths: ["go.mod", "go.sum", "cmd/**", "internal/**", "assets/**", "rules/**", "tools/**", ".github/workflows/go.yml"]
   pull_request:
     paths: ["go.mod", "go.sum", "cmd/**", "internal/**", "assets/**", "rules/**", "tools/**", ".github/workflows/go.yml"]
+
+concurrency:
+  group: go-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
@@ -18,7 +23,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
       - name: Formatting
+        if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           unformatted=$(gofmt -l cmd internal assets rules tools)
@@ -26,8 +33,32 @@ jobs:
             printf '%s\n' "$unformatted"
             exit 1
           fi
-      - run: go vet ./...
-      - run: go test -race ./...
-      - run: go build ./...
+
       - name: Windows resources are current
+        if: matrix.os == 'ubuntu-latest'
         run: go run ./tools/winres -check
+
+      - name: Exclude Go build/test paths from Windows Defender
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $goTmp = Join-Path $env:RUNNER_TEMP "gotmp"
+          New-Item -ItemType Directory -Force -Path $goTmp | Out-Null
+          "GOTMPDIR=$goTmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (go env GOCACHE), (go env GOMODCACHE)) | Where-Object { $_ }
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+          }
+
+      - run: go vet ./...
+
+      - name: Test (race detector on Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -race ./...
+
+      - name: Test
+        if: matrix.os != 'ubuntu-latest'
+        run: go test ./...
+
+      - name: Build binaries
+        run: go build ./cmd/...

@@ -82,7 +82,7 @@ func TestOverrideDeltaMatchesFullEncoderByteForByte(t *testing.T) {
 }
 
 func TestIncrementalPersistDoesNotCopyTheBase(t *testing.T) {
-	cache, volume, tree := overrideFixture(t, 25_000, 7)
+	cache, volume, tree := overrideFixture(t, 5_000, 7)
 	for i := range 20 {
 		if !tree.UpsertFile(filepath.Join(volume.Mount, "d"+strconv.Itoa(i), "new"), 4096) {
 			t.Fatal("upsert")
@@ -105,9 +105,11 @@ func TestIncrementalPersistDoesNotCopyTheBase(t *testing.T) {
 }
 
 func TestValidatedLargeOverlayCompactsWithoutRedecodingBase(t *testing.T) {
-	cache, volume, tree := overrideFixture(t, 5_000, 39)
+	const threshold = 4_000
+	withCompactThreshold(t, threshold)
+	cache, volume, tree := overrideFixture(t, 1_000, 39)
 	entries := []TreeIndexEntry{{Used: true, IsDir: true, Name: "large"}}
-	for i := 0; i <= DiskIndexDeltaCompactThreshold/2; i++ {
+	for i := 0; i <= threshold/2; i++ {
 		entries = append(entries, TreeIndexEntry{Used: true, Name: "added-" + strconv.Itoa(i), Size: 3})
 	}
 	tree.AppendSubtree(mustNode(t, tree, filepath.Join(volume.Mount, "d0")), NewSizeTree(VolumeFromMountPoint("/large"), entries), "large")
@@ -122,7 +124,7 @@ func TestValidatedLargeOverlayCompactsWithoutRedecodingBase(t *testing.T) {
 	if err != nil || !result.Compacted || result.Delta {
 		t.Fatalf("large valid overlay did not compact: %+v %v", result, err)
 	}
-	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 80<<20 {
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 16<<20 {
 		t.Errorf("validated compaction allocated %d bytes by decoding the old base again", allocated)
 	}
 	loaded, err := cache.Load(volume)
@@ -130,7 +132,7 @@ func TestValidatedLargeOverlayCompactsWithoutRedecodingBase(t *testing.T) {
 		t.Fatal("compacted snapshot or watermark changed", err)
 	}
 	t.Cleanup(loaded.Scan.Tree.base.mapped.close)
-	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d0", "large", "added-100000")); !ok {
+	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d0", "large", "added-2000")); !ok {
 		t.Fatal("appended subtree lost")
 	}
 	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d1", "f0")); ok {
@@ -142,7 +144,9 @@ func TestValidatedLargeOverlayCompactsWithoutRedecodingBase(t *testing.T) {
 }
 
 func TestCompactedBaseStreamsViaMappingWithoutMaterializingIndex(t *testing.T) {
-	cache, volume, tree := overrideFixture(t, 5_000, 39)
+	const threshold = 4_000
+	withCompactThreshold(t, threshold)
+	cache, volume, tree := overrideFixture(t, 1_000, 39)
 	// Add a uniquely named deleted directory to verify dead names are dropped
 	// when the compacted base streams directly into a mapped output file.
 	tree.UpsertFile(filepath.Join(volume.Mount, "d1", "transient-dead-name-xyz"), 12)
@@ -150,7 +154,7 @@ func TestCompactedBaseStreamsViaMappingWithoutMaterializingIndex(t *testing.T) {
 		tree.RemoveSubtreeInplace(idx)
 	}
 	entries := []TreeIndexEntry{{Used: true, IsDir: true, Name: "large"}}
-	for i := 0; i <= DiskIndexDeltaCompactThreshold/2; i++ {
+	for i := 0; i <= threshold/2; i++ {
 		entries = append(entries, TreeIndexEntry{Used: true, Name: "added-" + strconv.Itoa(i), Size: 3})
 	}
 	tree.AppendSubtree(mustNode(t, tree, filepath.Join(volume.Mount, "d0")), NewSizeTree(VolumeFromMountPoint("/large"), entries), "large")
@@ -186,7 +190,7 @@ func TestCompactedBaseStreamsViaMappingWithoutMaterializingIndex(t *testing.T) {
 		t.Fatalf("reloaded compacted base mismatch: %+v %v", loaded, err)
 	}
 	t.Cleanup(loaded.Scan.Tree.base.mapped.close)
-	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d0", "large", "added-100000")); !ok {
+	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d0", "large", "added-2000")); !ok {
 		t.Fatal("appended subtree lost after streamed compaction")
 	}
 	if _, ok := loaded.Scan.Tree.FindNodeByPath(filepath.Join(volume.Mount, "d1", "f0")); ok {

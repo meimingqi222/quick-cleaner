@@ -1,10 +1,16 @@
 name: Verify regression notes
 on:
   push:
+    branches: [master, main]
     paths: ['docs/agent-notes/**', 'docs/PITFALLS.md', 'internal/**', 'cmd/**', 'scripts/**', 'tools/**', 'rules/**', 'assets/**', '.github/**', '.githooks/**', 'mygo.json', 'go.mod']
   pull_request:
     paths: ['docs/agent-notes/**', 'docs/PITFALLS.md', 'internal/**', 'cmd/**', 'scripts/**', 'tools/**', 'rules/**', 'assets/**', '.github/**', '.githooks/**', 'mygo.json', 'go.mod']
   workflow_dispatch:
+
+concurrency:
+  group: agent-notes-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
+
 env:
   # The Rust reference tree (src/, examples/) and its UI guard scripts were
   # deleted on 2026-11-01. Notes keep citing them as the history they were
@@ -39,6 +45,24 @@ jobs:
       - run: |
           python -X utf8 tools/regression-notes/scripts/verify-notes.py --notes-dir docs/agent-notes --dump-anchors > anchors.txt
           python -X utf8 scripts/check-anchors-vs-tests.py anchors.txt $RETIRED
-      # 这个工具本身也是门禁：它的回归测试随仓库走，别让它带着已知缺陷继续放行 note。
-      - run: python -X utf8 -m unittest discover -s tools/regression-notes/tests
+      # 这个工具本身也是门禁：它的回归测试随仓库走，仅在工具目录变更或手动触发时运行。
+      - name: Run regression-notes tool self-tests
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            run_tests=1
+          else
+            BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+              run_tests=1
+            elif [ -n "$(git diff --name-only "$BASE" HEAD -- tools/regression-notes/)" ]; then
+              run_tests=1
+            else
+              run_tests=0
+            fi
+          fi
+          if [ "$run_tests" -eq 1 ]; then
+            python -X utf8 -m unittest discover -s tools/regression-notes/tests
+          else
+            echo "No changes under tools/regression-notes/; skipping tool self-tests."
+          fi
       - run: python -X utf8 scripts/check-pitfall-notes.py

@@ -26,12 +26,14 @@ const (
 	diskIndexDeltaCompactMaxThreshold = 1_000_000
 )
 
+var diskIndexDeltaCompactThreshold = DiskIndexDeltaCompactThreshold
+
 // diskIndexCompactThreshold scales the delta budget with base size (up to 10%
 // of base nodes, capped at 1M) while keeping DiskIndexDeltaCompactThreshold as
 // the floor for small bases. This prevents a multi-million-node base (~330 MiB)
 // from rewriting completely on every ~3–5 MiB incremental delta.
 func diskIndexCompactThreshold(baseNodes int) int {
-	return min(diskIndexDeltaCompactMaxThreshold, max(DiskIndexDeltaCompactThreshold, baseNodes/10))
+	return min(diskIndexDeltaCompactMaxThreshold, max(diskIndexDeltaCompactThreshold, baseNodes/10))
 }
 
 // DiskIndexCache owns paths, not trees. Callers must serialize tree mutation
