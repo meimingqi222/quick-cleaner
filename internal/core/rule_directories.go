@@ -1,6 +1,8 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,7 +14,7 @@ type rulePathExpansion struct {
 	bindings map[string]Text
 }
 
-func expandDirectoryPaths(rule RuleDefinition, template string) []rulePathExpansion {
+func expandDirectoryPaths(rule rules.RuleDefinition, template string) []rulePathExpansion {
 	expanded := []rulePathExpansion{{bindings: map[string]Text{}}}
 	for _, segment := range strings.Split(strings.ReplaceAll(template, `\`, "/"), "/") {
 		values := []rulePathExpansion{{path: segment}}
@@ -54,7 +56,7 @@ func expandDirectoryPaths(rule RuleDefinition, template string) []rulePathExpans
 	return expanded
 }
 
-func directoryRuleRoot(root DirectoryRoot, roots map[string]string) string {
+func directoryRuleRoot(root rules.DirectoryRoot, roots map[string]string) string {
 	if root == "user_temp_parent" {
 		if temp := roots["user_temp"]; temp != "" {
 			return filepath.Dir(temp)
@@ -64,7 +66,7 @@ func directoryRuleRoot(root DirectoryRoot, roots map[string]string) string {
 	return roots[string(root)]
 }
 
-func RuleDirectoryTargets(snapshot *RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
+func RuleDirectoryTargets(snapshot *rules.RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
 	var out []ScanTarget
 	enumeration := &ruleEnumeration{}
 	for _, rule := range snapshot.Bundle.Rules {
@@ -85,7 +87,7 @@ func RuleDirectoryTargets(snapshot *RuleSnapshot, roots map[string]string, osNam
 				ref = NewRuleRef(snapshot, rule.ID, anchor)
 				observed[anchor] = ref
 			}
-			if ref.observation.Detected != Confirmed {
+			if ref.observation.Detected != rules.Confirmed {
 				continue
 			}
 			expected := "directory"
@@ -146,7 +148,7 @@ func RuleDirectoryTargets(snapshot *RuleSnapshot, roots map[string]string, osNam
 								break
 							}
 							selected, ok := rows[key].(bool)
-							if ok && selected == s.SelectedValue && ruleName(key) {
+							if ok && selected == s.SelectedValue && rules.ValidRuleName(key) {
 								emit(filepath.Join(root, key), key, relative+"/"+key, nil, true, op)
 							}
 						}
@@ -225,7 +227,7 @@ func RuleDirectoryTargets(snapshot *RuleSnapshot, roots map[string]string, osNam
 										recommended = false
 									}
 								}
-								if child.directory && HoldsLiveDatabase(child.path) {
+								if child.directory && cleaner.HoldsLiveDatabase(child.path) {
 									recommended = false
 								}
 							}
@@ -249,7 +251,7 @@ func RuleDirectoryTargets(snapshot *RuleSnapshot, roots map[string]string, osNam
 								continue
 							}
 							rows := enumeration.manifest(anchor, filepath.Join(child.path, s.Manifest))
-							value, ok := jsonPointer(rows, s.Pointer)
+							value, ok := rules.JSONPointer(rows, s.Pointer)
 							if !ok {
 								continue
 							}

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 const antigravityActiveCooldown = 24 * time.Hour
@@ -38,23 +40,23 @@ var antigravityBrainLeaves = []antigravityBrainLeaf{
 	{rel: "browser_sandbox/screenshots", zh: "浏览器截图缓存", en: "browser screenshots"},
 }
 
-func antigravityTempTargets(s *RuleSnapshot, home string) []ScanTarget {
+func antigravityTempTargets(s *rules.RuleSnapshot, home string) []ScanTarget {
 	return antigravityTempTargetsWith(s, home, time.Now(), antigravityActiveCooldown, platform.IsFileLocked)
 }
 
-func antigravityTempTargetsWith(s *RuleSnapshot, home string, now time.Time, cooldown time.Duration, isLocked func(string) bool) []ScanTarget {
+func antigravityTempTargetsWith(s *rules.RuleSnapshot, home string, now time.Time, cooldown time.Duration, isLocked func(string) bool) []ScanTarget {
 	if home == "" {
 		return nil
 	}
 	gemini := filepath.Join(home, ".gemini")
-	if info, err := os.Lstat(gemini); err != nil || !info.IsDir() || ruleEvidenceLink(info) {
+	if info, err := os.Lstat(gemini); err != nil || !info.IsDir() || cleaner.IsLink(info) {
 		return nil
 	}
 	var targets []ScanTarget
 	for _, spec := range antigravityRoots {
 		root := filepath.Join(gemini, spec.dir)
 		info, err := os.Lstat(root)
-		if err != nil || !info.IsDir() || ruleEvidenceLink(info) {
+		if err != nil || !info.IsDir() || cleaner.IsLink(info) {
 			continue
 		}
 		targets = append(targets, antigravityBrainTargets(s, spec, root, now, cooldown, isLocked)...)
@@ -63,10 +65,10 @@ func antigravityTempTargetsWith(s *RuleSnapshot, home string, now time.Time, coo
 	return targets
 }
 
-func antigravityBrainTargets(s *RuleSnapshot, spec antigravityRootSpec, root string, now time.Time, cooldown time.Duration, isLocked func(string) bool) []ScanTarget {
+func antigravityBrainTargets(s *rules.RuleSnapshot, spec antigravityRootSpec, root string, now time.Time, cooldown time.Duration, isLocked func(string) bool) []ScanTarget {
 	brain := filepath.Join(root, "brain")
 	info, err := os.Lstat(brain)
-	if err != nil || !info.IsDir() || ruleEvidenceLink(info) {
+	if err != nil || !info.IsDir() || cleaner.IsLink(info) {
 		return nil
 	}
 	entries, err := os.ReadDir(brain)
@@ -81,7 +83,7 @@ func antigravityBrainTargets(s *RuleSnapshot, spec antigravityRootSpec, root str
 		}
 		convDir := filepath.Join(brain, convID)
 		cInfo, err := os.Lstat(convDir)
-		if err != nil || !cInfo.IsDir() || ruleEvidenceLink(cInfo) {
+		if err != nil || !cInfo.IsDir() || cleaner.IsLink(cInfo) {
 			continue
 		}
 		// Fast conversation-level check before probing individual leaves.
@@ -92,7 +94,7 @@ func antigravityBrainTargets(s *RuleSnapshot, spec antigravityRootSpec, root str
 		for _, leaf := range antigravityBrainLeaves {
 			targetPath := filepath.Join(convDir, filepath.FromSlash(leaf.rel))
 			lInfo, err := os.Lstat(targetPath)
-			if err != nil || !lInfo.IsDir() || ruleEvidenceLink(lInfo) {
+			if err != nil || !lInfo.IsDir() || cleaner.IsLink(lInfo) {
 				continue
 			}
 			if !dirHasEntries(targetPath) || antigravityTargetRecent(targetPath, now, cooldown) {
@@ -108,10 +110,10 @@ func antigravityBrainTargets(s *RuleSnapshot, spec antigravityRootSpec, root str
 	return targets
 }
 
-func antigravityRecordingTargets(s *RuleSnapshot, spec antigravityRootSpec, root string, now time.Time, cooldown time.Duration, isLocked func(string) bool) []ScanTarget {
+func antigravityRecordingTargets(s *rules.RuleSnapshot, spec antigravityRootSpec, root string, now time.Time, cooldown time.Duration, isLocked func(string) bool) []ScanTarget {
 	recordings := filepath.Join(root, "browser_recordings")
 	info, err := os.Lstat(recordings)
-	if err != nil || !info.IsDir() || ruleEvidenceLink(info) {
+	if err != nil || !info.IsDir() || cleaner.IsLink(info) {
 		return nil
 	}
 	entries, err := os.ReadDir(recordings)
@@ -126,7 +128,7 @@ func antigravityRecordingTargets(s *RuleSnapshot, spec antigravityRootSpec, root
 		}
 		targetPath := filepath.Join(recordings, convID)
 		rInfo, err := os.Lstat(targetPath)
-		if err != nil || !rInfo.IsDir() || ruleEvidenceLink(rInfo) {
+		if err != nil || !rInfo.IsDir() || cleaner.IsLink(rInfo) {
 			continue
 		}
 		if !dirHasEntries(targetPath) {

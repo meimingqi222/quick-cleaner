@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -22,9 +23,9 @@ const (
 
 // SortSearchResults orders a controller-owned result slice, never the index.
 // Kind grouping stays ascending regardless of the selected column's direction.
-func SortSearchResults(hits []core.SearchHit, group bool, column SearchSortColumn, ascending bool) {
+func SortSearchResults(hits []diskindex.SearchHit, group bool, column SearchSortColumn, ascending bool) {
 	lower := cases.Lower(language.Und)
-	slices.SortStableFunc(hits, func(a, b core.SearchHit) int {
+	slices.SortStableFunc(hits, func(a, b diskindex.SearchHit) int {
 		if group {
 			if order := cmp.Compare(FileKind(a.Name, a.IsDir), FileKind(b.Name, b.IsDir)); order != 0 {
 				return order
@@ -58,7 +59,7 @@ type SearchPage struct {
 	Language                          Language
 	Ready, Indexing, Searching, Stale bool
 	Query                             string
-	Results                           []core.SearchHit
+	Results                           []diskindex.SearchHit
 	GroupByKind                       bool
 	SortColumn                        SearchSortColumn
 	Ascending                         bool
@@ -205,7 +206,7 @@ func searchColumn(c *ui.Context, i int) ui.Element {
 	}
 }
 
-func (s SearchPage) resultRow(c *ui.Context, hit core.SearchHit, t searchPageCopy, a SearchPageActions) {
+func (s SearchPage) resultRow(c *ui.Context, hit diskindex.SearchHit, t searchPageCopy, a SearchPageActions) {
 	row := ui.Row(c.Key(hit.Path)).FillWidth().Height(34).Shrink(0).Padding(0, 20).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(outlineVariant.Alpha(.2))
 	interactiveRow(row, ui.Transparent, surfaceLow)
 	row.Children(func() {

@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,7 +13,7 @@ import (
 )
 
 func TestFilesystemTargetsShareFrozenRulesAndKeepCaptureIdentity(t *testing.T) {
-	bundled, err := CurrentRules()
+	bundled, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +93,7 @@ func TestFilesystemTargetsShareFrozenRulesAndKeepCaptureIdentity(t *testing.T) {
 func TestTargetNormalizationDoesNotAllocatePerTargetPair(t *testing.T) {
 	targets := make([]ScanTarget, 512)
 	for i := range targets {
-		targets[i] = ScanTarget{Path: fmt.Sprintf("/Fixture/Cache/Target-%04d", i), Operation: Operation{Kind: OpContents}, Disposal: Permanent}
+		targets[i] = ScanTarget{Path: fmt.Sprintf("/Fixture/Cache/Target-%04d", i), Operation: Operation{Kind: OpContents}, Disposal: cleaner.Permanent}
 	}
 	runtime.GC()
 	var before, after runtime.MemStats
@@ -112,7 +114,7 @@ func TestTargetNormalizationDoesNotAllocatePerTargetPair(t *testing.T) {
 }
 
 func TestCapturedRuleScopesKeepIndependentEvidence(t *testing.T) {
-	source := &RuleSnapshot{Bundle: RuleBundle{Schema: RuleSchema, Sequence: 1, Rules: []RuleDefinition{{ID: "scope-fixture", Version: 1, Facts: map[string]Probe{"marker": {Kind: "file", Path: "marker"}}, Detect: &Condition{Kind: "fact", Name: "marker"}}}}}
+	source := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Schema: rules.RuleSchema, Sequence: 1, Rules: []rules.RuleDefinition{{ID: "scope-fixture", Version: 1, Facts: map[string]rules.Probe{"marker": {Kind: "file", Path: "marker"}}, Detect: &rules.Condition{Kind: "fact", Name: "marker"}}}}}
 	present, absent := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(present, "marker"), []byte("evidence"), 0600); err != nil {
 		t.Fatal(err)
@@ -122,19 +124,19 @@ func TestCapturedRuleScopesKeepIndependentEvidence(t *testing.T) {
 	if a.snapshot != b.snapshot || a.origin != source || b.origin != source {
 		t.Fatal("scope capture did not share the frozen bundle and original identity")
 	}
-	if a.Observation().Detected != Confirmed || b.Observation().Detected != Absent || a.Observation().Scope != present || b.Observation().Scope != absent {
+	if a.Observation().Detected != rules.Confirmed || b.Observation().Detected != rules.Absent || a.Observation().Scope != present || b.Observation().Scope != absent {
 		t.Fatal("different scopes shared evidence")
 	}
-	a.observation.Facts["marker"] = Unknown
-	if b.Observation().Facts["marker"] != Absent {
+	a.observation.Facts["marker"] = rules.Unknown
+	if b.Observation().Facts["marker"] != rules.Absent {
 		t.Fatal("scope fact maps were shared")
 	}
-	source.Definition("scope-fixture").Facts["marker"] = Probe{Kind: "file", Path: "replacement"}
-	if NewRuleRef(captured, "scope-fixture", present).Observation().Detected != Confirmed {
+	source.Definition("scope-fixture").Facts["marker"] = rules.Probe{Kind: "file", Path: "replacement"}
+	if NewRuleRef(captured, "scope-fixture", present).Observation().Detected != rules.Confirmed {
 		t.Fatal("source mutation changed captured scope evidence")
 	}
 	next := NewRuleRef(captureRuleSnapshot(source), "scope-fixture", present)
-	if next.Observation().Detected != Absent {
+	if next.Observation().Detected != rules.Absent {
 		t.Fatal("next capture ignored source changes")
 	}
 }

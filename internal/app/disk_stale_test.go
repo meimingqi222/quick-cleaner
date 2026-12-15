@@ -10,15 +10,16 @@ import (
 	"testing"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
 type stubDiskOwner struct {
 	mu          sync.Mutex
-	results     map[string]*core.ScanResult
+	results     map[string]*diskindex.ScanResult
 	errs        map[string]error
-	cached      map[string]*core.ScanResult
-	peeked      map[string]*core.ScanResult
+	cached      map[string]*diskindex.ScanResult
+	peeked      map[string]*diskindex.ScanResult
 	loadCalls   []string
 	cachedCalls []string
 	peekCalls   []string
@@ -26,7 +27,7 @@ type stubDiskOwner struct {
 
 func (s *stubDiskOwner) Close() {}
 
-func (s *stubDiskOwner) Load(_ context.Context, v core.VolumeID) (*core.ScanResult, error) {
+func (s *stubDiskOwner) Load(_ context.Context, v diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadCalls = append(s.loadCalls, v.Mount)
@@ -36,14 +37,14 @@ func (s *stubDiskOwner) Load(_ context.Context, v core.VolumeID) (*core.ScanResu
 	return s.results[v.Mount], nil
 }
 
-func (s *stubDiskOwner) Cached(_ context.Context, v core.VolumeID) (*core.ScanResult, error) {
+func (s *stubDiskOwner) Cached(_ context.Context, v diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cachedCalls = append(s.cachedCalls, v.Mount)
 	return s.cached[v.Mount], nil
 }
 
-func (s *stubDiskOwner) Peek(v core.VolumeID) *core.ScanResult {
+func (s *stubDiskOwner) Peek(v diskindex.VolumeID) *diskindex.ScanResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.peekCalls = append(s.peekCalls, v.Mount)
@@ -54,17 +55,17 @@ func TestScanDiskStaleSetsFlagsAndDoesNotLeakToSmartClean(t *testing.T) {
 	r, q := testRoot(t)
 	r.settings.Language = core.English
 	dir := t.TempDir()
-	vol := core.VolumeFromMountPoint(dir)
-	staleTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	vol := diskindex.VolumeFromMountPoint(dir)
+	staleTree := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: filepath.Join(dir, "cached.bin"), Size: 4096},
 	})
-	freshTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	freshTree := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: filepath.Join(dir, "fresh.bin"), Size: 8192},
 	})
 	owner := &stubDiskOwner{
-		results: map[string]*core.ScanResult{
+		results: map[string]*diskindex.ScanResult{
 			vol.Mount: {Volume: vol, Tree: staleTree, TotalSize: 4096, FileCount: 1, Stale: true},
 		},
 	}
@@ -90,7 +91,7 @@ func TestScanDiskStaleSetsFlagsAndDoesNotLeakToSmartClean(t *testing.T) {
 
 	// Refreshing with a fresh snapshot clears stale flags and re-enables index reuse.
 	owner.mu.Lock()
-	owner.results[vol.Mount] = &core.ScanResult{Volume: vol, Tree: freshTree, TotalSize: 8192, FileCount: 1, Stale: false}
+	owner.results[vol.Mount] = &diskindex.ScanResult{Volume: vol, Tree: freshTree, TotalSize: 8192, FileCount: 1, Stale: false}
 	owner.mu.Unlock()
 	r.scanDisk()
 	dispatchNext(t, q)
@@ -120,11 +121,11 @@ func TestScanDiskSourceUnavailableReportsLocalizedError(t *testing.T) {
 		t.Run(fmt.Sprintf("lang=%v", lang), func(t *testing.T) {
 			r, q := testRoot(t)
 			r.settings.Language = lang
-			vol := core.VolumeFromMountPoint(t.TempDir())
+			vol := diskindex.VolumeFromMountPoint(t.TempDir())
 			r.disk.Volume = vol
 			r.diskOwner = &stubDiskOwner{
 				errs: map[string]error{
-					vol.Mount: fmt.Errorf("usn open: %w", core.ErrSourceUnavailable),
+					vol.Mount: fmt.Errorf("usn open: %w", diskindex.ErrSourceUnavailable),
 				},
 			}
 			r.scanDisk()
@@ -132,7 +133,7 @@ func TestScanDiskSourceUnavailableReportsLocalizedError(t *testing.T) {
 			if r.disk.Loaded || r.disk.Error == "" {
 				t.Fatalf("expected error without loaded tree: loaded=%v err=%q", r.disk.Loaded, r.disk.Error)
 			}
-			if strings.Contains(r.disk.Error, core.ErrSourceUnavailable.Error()) {
+			if strings.Contains(r.disk.Error, diskindex.ErrSourceUnavailable.Error()) {
 				t.Fatalf("raw sentinel leaked into user-facing disk error: %q", r.disk.Error)
 			}
 			if lang == core.Chinese && !strings.Contains(r.dashboard.StatusText, "磁盘分析失败") {
@@ -150,17 +151,17 @@ func TestScanSearchStaleSourceUnavailableAndForceReplay(t *testing.T) {
 		r, q := testRoot(t)
 		r.settings.Language = core.English
 		d1, d2 := t.TempDir(), t.TempDir()
-		v1, v2 := core.VolumeFromMountPoint(d1), core.VolumeFromMountPoint(d2)
-		t1 := core.SizeTreeFromSnapshot(v1, []core.TreeSnapshotEntry{
+		v1, v2 := diskindex.VolumeFromMountPoint(d1), diskindex.VolumeFromMountPoint(d2)
+		t1 := diskindex.SizeTreeFromSnapshot(v1, []diskindex.TreeSnapshotEntry{
 			{Path: d1, IsDir: true},
 			{Path: filepath.Join(d1, "report.pdf"), Size: 1024},
 		})
 		owner := &stubDiskOwner{
-			results: map[string]*core.ScanResult{
+			results: map[string]*diskindex.ScanResult{
 				v1.Mount: {Volume: v1, Tree: t1, Stale: true},
 			},
 			errs: map[string]error{
-				v2.Mount: fmt.Errorf("no cache: %w", core.ErrSourceUnavailable),
+				v2.Mount: fmt.Errorf("no cache: %w", diskindex.ErrSourceUnavailable),
 			},
 		}
 		r.diskOwner = owner
@@ -188,10 +189,10 @@ func TestScanSearchStaleSourceUnavailableAndForceReplay(t *testing.T) {
 	t.Run("all ErrSourceUnavailable without cache reports clean admin message", func(t *testing.T) {
 		r, q := testRoot(t)
 		r.settings.Language = core.English
-		v1 := core.VolumeFromMountPoint(t.TempDir())
+		v1 := diskindex.VolumeFromMountPoint(t.TempDir())
 		r.diskOwner = &stubDiskOwner{
 			errs: map[string]error{
-				v1.Mount: fmt.Errorf("mft denied: %w", core.ErrSourceUnavailable),
+				v1.Mount: fmt.Errorf("mft denied: %w", diskindex.ErrSourceUnavailable),
 			},
 		}
 		r.disk.Volumes = []view.DiskPageVolume{{ID: v1}}
@@ -210,14 +211,14 @@ func TestScanSearchStaleSourceUnavailableAndForceReplay(t *testing.T) {
 	t.Run("force replay reloads through owner on every platform", func(t *testing.T) {
 		r, q := testRoot(t)
 		d1 := t.TempDir()
-		v1 := core.VolumeFromMountPoint(d1)
-		oldTree := core.SizeTreeFromSnapshot(v1, []core.TreeSnapshotEntry{{Path: d1, IsDir: true}})
-		newTree := core.SizeTreeFromSnapshot(v1, []core.TreeSnapshotEntry{
+		v1 := diskindex.VolumeFromMountPoint(d1)
+		oldTree := diskindex.SizeTreeFromSnapshot(v1, []diskindex.TreeSnapshotEntry{{Path: d1, IsDir: true}})
+		newTree := diskindex.SizeTreeFromSnapshot(v1, []diskindex.TreeSnapshotEntry{
 			{Path: d1, IsDir: true},
 			{Path: filepath.Join(d1, "new.txt"), Size: 42},
 		})
 		owner := &stubDiskOwner{
-			results: map[string]*core.ScanResult{
+			results: map[string]*diskindex.ScanResult{
 				v1.Mount: {Volume: v1, Tree: newTree, Stale: false},
 			},
 		}
@@ -246,27 +247,27 @@ func TestScanSearchStaleSourceUnavailableAndForceReplay(t *testing.T) {
 
 func TestScanSizesMultiVolumeCachedAndAvailable(t *testing.T) {
 	d1, d2 := t.TempDir(), t.TempDir()
-	v1, v2 := core.VolumeFromMountPoint(d1), core.VolumeFromMountPoint(d2)
-	rootVol := core.VolumeFromMountPoint("/")
-	existingV1 := core.SizeTreeFromSnapshot(v1, []core.TreeSnapshotEntry{{Path: d1, IsDir: true}})
-	cachedV2 := core.SizeTreeFromSnapshot(v2, []core.TreeSnapshotEntry{{Path: d2, IsDir: true}})
-	peekedV2 := core.SizeTreeFromSnapshot(v2, []core.TreeSnapshotEntry{{Path: d2, IsDir: true}})
-	rootTree := core.SizeTreeFromSnapshot(rootVol, []core.TreeSnapshotEntry{{Path: rootVol.MountPoint(), IsDir: true}})
+	v1, v2 := diskindex.VolumeFromMountPoint(d1), diskindex.VolumeFromMountPoint(d2)
+	rootVol := diskindex.VolumeFromMountPoint("/")
+	existingV1 := diskindex.SizeTreeFromSnapshot(v1, []diskindex.TreeSnapshotEntry{{Path: d1, IsDir: true}})
+	cachedV2 := diskindex.SizeTreeFromSnapshot(v2, []diskindex.TreeSnapshotEntry{{Path: d2, IsDir: true}})
+	peekedV2 := diskindex.SizeTreeFromSnapshot(v2, []diskindex.TreeSnapshotEntry{{Path: d2, IsDir: true}})
+	rootTree := diskindex.SizeTreeFromSnapshot(rootVol, []diskindex.TreeSnapshotEntry{{Path: rootVol.MountPoint(), IsDir: true}})
 
 	owner := &stubDiskOwner{
-		cached: map[string]*core.ScanResult{
+		cached: map[string]*diskindex.ScanResult{
 			v1.Mount:      {Volume: v1, Tree: existingV1},
 			v2.Mount:      {Volume: v2, Tree: cachedV2},
 			rootVol.Mount: {Volume: rootVol, Tree: rootTree},
 		},
-		peeked: map[string]*core.ScanResult{
+		peeked: map[string]*diskindex.ScanResult{
 			v1.Mount:      {Volume: v1, Tree: existingV1},
 			v2.Mount:      {Volume: v2, Tree: peekedV2},
 			rootVol.Mount: {Volume: rootVol, Tree: rootTree},
 		},
 	}
 
-	gotCached := collectCachedSizeTrees(context.Background(), owner, []*core.SizeTree{existingV1}, []core.VolumeID{v1, v2})
+	gotCached := collectCachedSizeTrees(context.Background(), owner, []*diskindex.SizeTree{existingV1}, []diskindex.VolumeID{v1, v2})
 	if len(gotCached) != 2 || !slices.Contains(gotCached, existingV1) || !slices.Contains(gotCached, cachedV2) {
 		t.Fatalf("collectCachedSizeTrees mismatch: %d trees", len(gotCached))
 	}
@@ -275,7 +276,7 @@ func TestScanSizesMultiVolumeCachedAndAvailable(t *testing.T) {
 	}
 
 	owner.cachedCalls = nil
-	gotAvailable := collectAvailableSizeTrees(owner, []*core.SizeTree{existingV1}, []core.VolumeID{v1, v2})
+	gotAvailable := collectAvailableSizeTrees(owner, []*diskindex.SizeTree{existingV1}, []diskindex.VolumeID{v1, v2})
 	if len(gotAvailable) != 2 || !slices.Contains(gotAvailable, existingV1) || !slices.Contains(gotAvailable, peekedV2) {
 		t.Fatalf("collectAvailableSizeTrees mismatch: %d trees", len(gotAvailable))
 	}
@@ -298,16 +299,16 @@ func TestIncompleteReplayTreatedAsStaleAndRejectedByConsumers(t *testing.T) {
 	r, q := testRoot(t)
 	r.settings.Language = core.English
 	dir := t.TempDir()
-	vol := core.VolumeFromMountPoint(dir)
-	partialTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	vol := diskindex.VolumeFromMountPoint(dir)
+	partialTree := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: filepath.Join(dir, "partial.bin"), Size: 1024},
 	})
 	owner := &stubDiskOwner{
-		results: map[string]*core.ScanResult{
+		results: map[string]*diskindex.ScanResult{
 			vol.Mount: {Volume: vol, Tree: partialTree, TotalSize: 1024, FileCount: 1, Incomplete: true},
 		},
-		peeked: map[string]*core.ScanResult{
+		peeked: map[string]*diskindex.ScanResult{
 			vol.Mount: {Volume: vol, Tree: partialTree, TotalSize: 1024, FileCount: 1, Incomplete: true},
 		},
 	}
@@ -330,7 +331,7 @@ func TestIncompleteReplayTreatedAsStaleAndRejectedByConsumers(t *testing.T) {
 	if tree, err := acquireFreshVolumeIndex(context.Background(), owner, vol); err != nil || tree != nil {
 		t.Fatalf("acquireFreshVolumeIndex accepted incomplete snapshot: tree=%v err=%v", tree, err)
 	}
-	if tree := resolveDeclutterTree(filepath.Join(dir, "sub"), nil, owner, []core.VolumeID{vol}, nil); tree != nil {
+	if tree := resolveDeclutterTree(filepath.Join(dir, "sub"), nil, owner, []diskindex.VolumeID{vol}, nil); tree != nil {
 		t.Fatalf("resolveDeclutterTree accepted incomplete snapshot: %v", tree)
 	}
 }

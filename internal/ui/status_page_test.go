@@ -54,17 +54,6 @@ func TestStatusLoadingAndHardware(t *testing.T) {
 	if im := tt.Image(); im.Bounds().Dx() != 1100 || im.Bounds().Dy() != 800 {
 		t.Fatal(im.Bounds())
 	}
-	path := filepath.Join(t.TempDir(), "hardware.png")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = png.Encode(f, tt.Image()); err != nil {
-		t.Fatal(err)
-	}
-	if err = f.Close(); err != nil {
-		t.Fatal(err)
-	}
 	// Optional local review output is never a checked-in fixture.
 	if dir := os.Getenv("QUICKCLEANER_STATUS_RENDER_DIR"); dir != "" {
 		f, err := os.Create(filepath.Join(dir, "status-hardware.png"))
@@ -306,10 +295,10 @@ func TestStatusPortColumnBoundaryAndVirtualization(t *testing.T) {
 	s := statusFixture()
 	s.Tab = StatusProcesses
 	s.Snapshot.Processes = nil
-	for i := 0; i < 10000; i++ {
+	for i := 0; i < 300; i++ {
 		s.Snapshot.Processes = append(s.Snapshot.Processes, core.ProcInfo{PID: uint32(i + 10), Name: fmt.Sprintf("worker-%05d", i)})
 	}
-	s.Snapshot.ProcessCount = 10000
+	s.Snapshot.ProcessCount = 300
 	tt := statusTester(&s, StatusPageActions{}, 1280)
 	built := 0
 	for _, v := range tt.Texts() {

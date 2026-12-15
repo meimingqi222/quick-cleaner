@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,7 +118,7 @@ func TestAntigravityTempTargetsSkipActiveAndRecentConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +160,7 @@ func TestCleanTargetsRefusesAntigravityTempActivatedAfterScan(t *testing.T) {
 	sourceFixtureFile(t, payload, "compiled-output")
 	ageTree(t, filepath.Join(home, ".gemini"), old)
 
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +182,7 @@ func TestCleanTargetsRefusesAntigravityTempActivatedAfterScan(t *testing.T) {
 	// Conversation resumes between scan and clean: WAL file updated now.
 	sourceFixtureFile(t, filepath.Join(root, "conversations", convID+".db-wal"), "active-turn")
 
-	progress := NewCleanProgress(1, 0)
+	progress := cleaner.NewCleanProgress(1, 0)
 	report := CleanTargets(clean, progress)
 	failed, skipped := progress.SplitFailures(report.Failed)
 	if report.OK != 0 || len(failed) != 0 || len(skipped) != 1 || skipped[0].Path != scratch {

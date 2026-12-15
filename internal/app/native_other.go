@@ -5,7 +5,9 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
 
@@ -21,10 +23,10 @@ func appResidualsAllowed(context.Context, residuals.InstalledApp, []residuals.Re
 func verifyResiduals(context.Context, []residuals.ResidualItem) ([]residuals.ResidualItem, error) {
 	return nil, errors.New("native residual verification unavailable")
 }
-func cleanResiduals(_ context.Context, items []residuals.ResidualItem, _ *core.CleanProgress, _ ...string) core.CleanReport {
+func cleanResiduals(_ context.Context, items []residuals.ResidualItem, _ *cleaner.CleanProgress, _ ...string) core.CleanReport {
 	var report core.CleanReport
 	for _, item := range items {
-		report.Record(item.Kind.DisplayLabel(), core.CleanFailed)
+		report.Record(item.Kind.DisplayLabel(), cleaner.CleanFailed)
 	}
 	return report
 }
@@ -33,6 +35,6 @@ func scanOrphans(context.Context) (*residuals.ResidualScanResult, error) {
 }
 func orphanAbsent(context.Context, []residuals.ResidualItem) bool { return false }
 func newDiskOwner(context.Context) (diskOwner, error)             { return nil, nil }
-func scanNativeVolume(context.Context, core.VolumeID) (*core.ScanResult, error) {
+func scanNativeVolume(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	return nil, errors.New("native volume indexing is supported on Windows and macOS only")
 }

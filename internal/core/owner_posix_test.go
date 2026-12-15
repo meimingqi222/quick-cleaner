@@ -3,6 +3,7 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,9 +55,9 @@ exit 0
 			t.Setenv("QC_OWNER_TARGET", target)
 			t.Setenv("QC_OWNER_OTHER", other)
 			id := identityCapture(t, target)
-			plan := NewCleanupPlan(EngineRuleRef(), []PlannedTarget{{Path: target, Operation: Operation{Kind: OpGo}, Identity: &id, Disposal: Permanent}})
-			p := &CleanProgress{}
-			report := ExecuteOwnerPlan(plan, 0, p, SpotClear, 37)
+			plan := NewCleanupPlan(EngineRuleRef(), []PlannedTarget{{Path: target, Operation: Operation{Kind: OpGo}, Identity: &id, Disposal: cleaner.Permanent}})
+			p := &cleaner.CleanProgress{}
+			report := ExecuteOwnerPlan(plan, 0, p, cleaner.SpotClear, 37)
 			succeeded := mode == "success" || mode == "scope-mismatch"
 			if (ExecutionResult(report) == nil) != succeeded {
 				t.Fatalf("mode %s report=%+v", mode, report)

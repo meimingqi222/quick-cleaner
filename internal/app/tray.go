@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/assets"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
@@ -469,7 +470,7 @@ func (r *Root) requestLeftoverClean(id string) {
 	leftover.cleaning = true
 	r.refreshTrayLeftovers()
 
-	p := core.NewCleanProgress(uint64(len(items)), totalBytes)
+	p := cleaner.NewCleanProgress(uint64(len(items)), totalBytes)
 	r.start(true, p, func(ctx context.Context) func() {
 		allowed := false
 		if scope == residuals.ResidualScopeOrphanLeftovers {

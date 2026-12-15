@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 )
 
@@ -82,7 +83,7 @@ func testConfigPersistence(t *testing.T) {
 		t.Fatalf("save/load: %+v != %+v", got, s)
 	}
 	home := os.Getenv("HOME")
-	if !core.IsProtected(filepath.Join(home, "KeepCase", "child")) || core.IsWhitelisted(filepath.Join(home, "KeepCaseExtra")) {
+	if !cleaner.IsProtected(filepath.Join(home, "KeepCase", "child")) || cleaner.IsWhitelisted(filepath.Join(home, "KeepCaseExtra")) {
 		t.Fatal("loading settings must install the whitelist in central safety")
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
@@ -107,7 +108,7 @@ func testConfigPersistence(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := core.LoadSettings(); !reflect.DeepEqual(got, core.DefaultSettings()) || len(core.CurrentWhitelist()) != 0 {
+	if got := core.LoadSettings(); !reflect.DeepEqual(got, core.DefaultSettings()) || len(cleaner.CurrentWhitelist()) != 0 {
 		t.Fatal("corrupt settings must default and reload the resulting whitelist")
 	}
 

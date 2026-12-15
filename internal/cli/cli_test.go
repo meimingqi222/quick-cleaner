@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -206,7 +207,7 @@ func TestJunkScanPlanAndExplicitExecution(t *testing.T) {
 		return
 	}
 	base := t.TempDir()
-	if core.IsDevelopmentInstallationPath(base) {
+	if cleaner.IsDevelopmentInstallationPath(base) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			t.Fatal(err)

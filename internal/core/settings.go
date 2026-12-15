@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -154,7 +155,7 @@ func LoadSettings() Settings {
 		return DefaultSettings()
 	}
 	s := MergeSettingsJSON(string(data))
-	if !ReloadWhitelist(s.Whitelist) {
+	if !cleaner.ReloadWhitelist(s.Whitelist) {
 		fmt.Fprintln(os.Stderr, "QuickCleaner: whitelist was only partially loaded")
 	}
 	return s

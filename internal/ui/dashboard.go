@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/assets"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 )
 
@@ -38,7 +39,7 @@ type Dashboard struct {
 	ProcessCount                         int
 	MonitoringPaused                     bool
 	// CleanProgress is the live mutation snapshot. Nil means no docked bar.
-	CleanProgress *core.CleanSnapshot
+	CleanProgress *cleaner.CleanSnapshot
 	Stop          func()
 }
 

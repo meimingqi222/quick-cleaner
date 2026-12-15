@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"image"
 	"image/color"
 	"image/png"
@@ -30,11 +31,11 @@ func writeDeclutterFile(t *testing.T, root, relative string, data []byte, mtime 
 }
 
 func TestDeclutterDownloadsAndLargeFilePolicies(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
+	s := &rules.RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
 	root := t.TempDir()
 	now := time.Now()
 	writeDeclutterFile(t, root, "installer.EXE", bytes.Repeat([]byte("a"), 200), now.Add(-90*24*time.Hour))
@@ -83,7 +84,7 @@ func TestDeclutterAgeBoundaryCopyMatchesRust(t *testing.T) {
 }
 
 func TestDuplicateScanMatchesRustGroupIdentityAndKeepsOldestCopy(t *testing.T) {
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,11 +125,11 @@ func TestDuplicateScanMatchesRustGroupIdentityAndKeepsOldestCopy(t *testing.T) {
 }
 
 func TestSimilarPhotosDecodedGroupingAndBestShot(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
+	s := &rules.RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
 	s.Definition("engine").Numbers["photo_min_size"] = 1
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -185,7 +186,7 @@ func TestSimilarPhotosDecodedGroupingAndBestShot(t *testing.T) {
 }
 
 func TestDuplicateScanTwoMiBBoundaryMatchesRust(t *testing.T) {
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,11 +211,11 @@ func TestDuplicateScanTwoMiBBoundaryMatchesRust(t *testing.T) {
 }
 
 func TestSimilarPhotosUndecodableBurstUsesCompleteLinkage(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
+	s := &rules.RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +242,7 @@ func TestSimilarPhotosUndecodableBurstUsesCompleteLinkage(t *testing.T) {
 // that differ elsewhere collide. They are candidates, not duplicates: every
 // copy that would be pre-selected for Trash must match byte for byte.
 func TestDuplicateScanVerifiesFullContentAboveTwoMiB(t *testing.T) {
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

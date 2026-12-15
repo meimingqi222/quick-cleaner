@@ -10,8 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -47,7 +50,7 @@ func (r *Root) scanJunk() {
 	r.junk.Scanning = true
 	r.message("正在扫描可清理内容…", "Scanning for cleanable content…")
 	r.start(false, nil, func(ctx context.Context) func() {
-		rules, err := core.CurrentRules()
+		rules, err := rules.CurrentRules()
 		if err != nil {
 			return func() { r.junk.Scanning = false; r.failure(err) }
 		}
@@ -190,14 +193,14 @@ func prepareJunkIndexPlan(
 	elevated bool,
 	owner diskOwner,
 	home string,
-	volumes []core.VolumeID,
-	cachedIndexes []*core.SizeTree,
+	volumes []diskindex.VolumeID,
+	cachedIndexes []*diskindex.SizeTree,
 	targets []core.ScanTarget,
-) (core.JunkIndex, func() []*core.SizeTree) {
+) (core.JunkIndex, func() []*diskindex.SizeTree) {
 	indexes := cachedIndexes
 	var acquiredMu sync.Mutex
-	var acquiredTrees []*core.SizeTree
-	recordAcquired := func(tree *core.SizeTree) {
+	var acquiredTrees []*diskindex.SizeTree
+	recordAcquired := func(tree *diskindex.SizeTree) {
 		if tree == nil {
 			return
 		}
@@ -205,9 +208,9 @@ func prepareJunkIndexPlan(
 		acquiredTrees = append(acquiredTrees, tree)
 		acquiredMu.Unlock()
 	}
-	var acquiredTree *core.SizeTree
+	var acquiredTree *diskindex.SizeTree
 	if goos == "darwin" && owner != nil {
-		root := core.VolumeFromMountPoint("/")
+		root := diskindex.VolumeFromMountPoint("/")
 		for _, v := range volumes {
 			if v.MountPoint() == "/" {
 				root = v
@@ -220,12 +223,12 @@ func prepareJunkIndexPlan(
 	// Every tree acquire parses is recorded so the scan's finish can share it
 	// with the disk lens and file search instead of letting it die inside the
 	// plan. Acquires run in parallel during discovery.
-	var acquire func(context.Context, core.VolumeID) (*core.SizeTree, error)
+	var acquire func(context.Context, diskindex.VolumeID) (*diskindex.SizeTree, error)
 	if elevated {
 		if owner != nil {
 			indexes = nil
 		}
-		acquire = func(ctx context.Context, v core.VolumeID) (*core.SizeTree, error) {
+		acquire = func(ctx context.Context, v diskindex.VolumeID) (*diskindex.SizeTree, error) {
 			tree, err := acquireFreshVolumeIndex(ctx, owner, v)
 			if err != nil || tree == nil {
 				return nil, err
@@ -238,14 +241,14 @@ func prepareJunkIndexPlan(
 	if plan.Acquired == nil && acquiredTree != nil {
 		plan.Acquired = acquiredTree
 	}
-	return plan, func() []*core.SizeTree {
+	return plan, func() []*diskindex.SizeTree {
 		acquiredMu.Lock()
 		defer acquiredMu.Unlock()
-		return append([]*core.SizeTree(nil), acquiredTrees...)
+		return append([]*diskindex.SizeTree(nil), acquiredTrees...)
 	}
 }
 
-func refreshJunkVolumeIndex(ctx context.Context, owner diskOwner, root core.VolumeID, indexes []*core.SizeTree) ([]*core.SizeTree, *core.SizeTree) {
+func refreshJunkVolumeIndex(ctx context.Context, owner diskOwner, root diskindex.VolumeID, indexes []*diskindex.SizeTree) ([]*diskindex.SizeTree, *diskindex.SizeTree) {
 	start := time.Now()
 	tree, err := acquireFreshVolumeIndex(ctx, owner, root)
 	if err != nil {
@@ -261,8 +264,8 @@ func refreshJunkVolumeIndex(ctx context.Context, owner diskOwner, root core.Volu
 // acquireFreshVolumeIndex loads a volume snapshot for Smart Clean and rejects
 // stale caches so cleanup discovery falls back to live traversal instead of
 // trusting an outdated snapshot.
-func acquireFreshVolumeIndex(ctx context.Context, owner diskOwner, v core.VolumeID) (*core.SizeTree, error) {
-	var result *core.ScanResult
+func acquireFreshVolumeIndex(ctx context.Context, owner diskOwner, v diskindex.VolumeID) (*diskindex.SizeTree, error) {
+	var result *diskindex.ScanResult
 	var err error
 	if owner != nil {
 		result, err = owner.Load(ctx, v)
@@ -275,10 +278,10 @@ func acquireFreshVolumeIndex(ctx context.Context, owner diskOwner, v core.Volume
 	return result.Tree, nil
 }
 
-func volumeIndexes(r *Root) []*core.SizeTree {
-	seen := map[*core.SizeTree]bool{}
-	var out []*core.SizeTree
-	add := func(tree *core.SizeTree) {
+func volumeIndexes(r *Root) []*diskindex.SizeTree {
+	seen := map[*diskindex.SizeTree]bool{}
+	var out []*diskindex.SizeTree
+	add := func(tree *diskindex.SizeTree) {
 		if tree == nil || seen[tree] {
 			return
 		}
@@ -298,7 +301,7 @@ func volumeIndexes(r *Root) []*core.SizeTree {
 }
 
 func pathUnder(path, root string) bool {
-	return core.AtOrUnder(core.Norm(path), core.Norm(root))
+	return cleaner.AtOrUnder(cleaner.Norm(path), cleaner.Norm(root))
 }
 
 func (r *Root) dropExcludedJunk(path string) int {
@@ -433,7 +436,7 @@ func (r *Root) junkActions() view.JunkPageActions {
 			}
 			if !slices.Contains(r.settings.Whitelist, path) {
 				r.settings.Whitelist = append(r.settings.Whitelist, path)
-				core.ReloadWhitelist(r.settings.Whitelist)
+				cleaner.ReloadWhitelist(r.settings.Whitelist)
 				r.save(r.settings)
 				r.junk.Exclusions = append([]string(nil), r.settings.Whitelist...)
 				removed := r.dropExcludedJunk(path)
@@ -447,7 +450,7 @@ func (r *Root) junkActions() view.JunkPageActions {
 				return
 			}
 			r.settings.Whitelist = slices.DeleteFunc(r.settings.Whitelist, func(p string) bool { return p == path })
-			core.ReloadWhitelist(r.settings.Whitelist)
+			cleaner.ReloadWhitelist(r.settings.Whitelist)
 			r.save(r.settings)
 			r.junk.Exclusions = append([]string(nil), r.settings.Whitelist...)
 			r.message("已移除该排除项，此路径将在下次扫描后按普通路径处理", "Removed from exclusions — this path will be scanned again next time")
@@ -611,7 +614,7 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 	r.junk.CleanBanner = nil
 	r.junk.FailedDetails = nil
 	r.junk.ShowFailedDetails = false
-	p := core.NewCleanProgress(files, bytes)
+	p := cleaner.NewCleanProgress(files, bytes)
 	r.junk.Cleaning = true
 	r.message(fmt.Sprintf("正在清理 %d 项…", len(paths)), fmt.Sprintf("Cleaning %d items…", len(paths)))
 	if len(closing) > 0 {
@@ -641,7 +644,7 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 		var report core.CleanReport
 		for _, target := range targets {
 			if leftOut[target.Path] {
-				report.Record(target.Path, core.CleanSkipped)
+				report.Record(target.Path, cleaner.CleanSkipped)
 			} else {
 				ready = append(ready, target)
 				readyPaths = append(readyPaths, target.Path)
@@ -657,7 +660,7 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 			})
 		}
 		report.Merge(core.CleanTargets(ready, p))
-		var prunedTrees map[*core.SizeTree]*core.ScanResult
+		var prunedTrees map[*diskindex.SizeTree]*diskindex.ScanResult
 		var volTotal, volFree uint64
 		volSpaceOK := false
 		if !p.Cancelled() && len(treeSnapshots) > 0 {
@@ -717,14 +720,14 @@ func (r *Root) runJunkClean(items []core.ScanItem, apps []core.RunningApp, skipA
 func (r *Root) applyJunkCleanResult(attempted []string, report core.CleanReport) {
 	attemptedSet := make(map[string]bool, len(attempted))
 	for _, path := range attempted {
-		attemptedSet[core.Norm(path)] = true
+		attemptedSet[cleaner.Norm(path)] = true
 	}
 	hasInfo := map[string]bool{}
 	keepTargets := map[string]bool{}
 	for _, info := range report.FailInfo {
-		norm := core.Norm(info.Path)
+		norm := cleaner.Norm(info.Path)
 		hasInfo[norm] = true
-		if info.Reason != core.FailInUse && info.Reason != core.FailUnverified {
+		if info.Reason != cleaner.FailInUse && info.Reason != cleaner.FailUnverified {
 			keepTargets[norm] = true
 		}
 	}
@@ -732,17 +735,17 @@ func (r *Root) applyJunkCleanResult(attempted []string, report core.CleanReport)
 		if failurePath == "" {
 			return
 		}
-		normFail := core.Norm(failurePath)
+		normFail := cleaner.Norm(failurePath)
 		for targetNorm := range attemptedSet {
 			if onlyWithoutInfo && hasInfo[targetNorm] {
 				continue
 			}
-			if core.AtOrUnder(normFail, targetNorm) {
+			if cleaner.AtOrUnder(normFail, targetNorm) {
 				keepTargets[targetNorm] = true
 			}
 		}
 	}
-	for _, f := range append(append([]core.CleanFailure{}, report.Manual...), report.SkippedItems...) {
+	for _, f := range append(append([]cleaner.CleanFailure{}, report.Manual...), report.SkippedItems...) {
 		markMatchingTarget(f.Path, false)
 	}
 	if len(report.FailInfo) == 0 {
@@ -750,15 +753,15 @@ func (r *Root) applyJunkCleanResult(attempted []string, report core.CleanReport)
 			markMatchingTarget(f.Path, true)
 		}
 	}
-	liveByTarget := make(map[string]core.RemainingLive, len(report.RemainingLive))
+	liveByTarget := make(map[string]cleaner.RemainingLive, len(report.RemainingLive))
 	for _, live := range report.RemainingLive {
-		liveByTarget[core.Norm(live.Path)] = live
+		liveByTarget[cleaner.Norm(live.Path)] = live
 	}
 	for i := range r.junk.Categories {
 		cat := &r.junk.Categories[i]
 		kept := cat.Items[:0]
 		for _, item := range cat.Items {
-			norm := core.Norm(item.Path)
+			norm := cleaner.Norm(item.Path)
 			if attemptedSet[norm] {
 				delete(r.junk.Selected, item.Path)
 				// Targets that succeeded or left only active lock-file tails are
@@ -782,24 +785,24 @@ func (r *Root) applyJunkCleanResult(attempted []string, report core.CleanReport)
 	}
 }
 
-func (r *Root) finishCleanup(action string, paths []string, report core.CleanReport, p *core.CleanProgress) {
+func (r *Root) finishCleanup(action string, paths []string, report core.CleanReport, p *cleaner.CleanProgress) {
 	snapshot := p.Snapshot()
 	r.freed += snapshot.Bytes
 	r.dashboard.Freed = core.FmtSize(r.freed)
 	r.dashboard.FreedAny = r.freed > 0
 	r.junk.FailedDetails = nil
 	r.junk.ShowFailedDetails = false
-	live := map[string]core.RemainingLive{}
+	live := map[string]cleaner.RemainingLive{}
 	for _, item := range report.RemainingLive {
-		live[core.Norm(item.Path)] = item
+		live[cleaner.Norm(item.Path)] = item
 	}
 	skippedTargets := 0
 	for _, info := range report.FailInfo {
-		if info.Reason == core.FailInUse || info.Reason == core.FailUnverified {
+		if info.Reason == cleaner.FailInUse || info.Reason == cleaner.FailUnverified {
 			skippedTargets++
 			continue
 		}
-		r.junk.FailedDetails = append(r.junk.FailedDetails, r.junkFailedDetail(info, live[core.Norm(info.Path)]))
+		r.junk.FailedDetails = append(r.junk.FailedDetails, r.junkFailedDetail(info, live[cleaner.Norm(info.Path)]))
 	}
 	for _, f := range report.Manual {
 		r.junk.FailedDetails = append(r.junk.FailedDetails, view.JunkDetail{Text: f.Label(), Path: f.Path})
@@ -869,7 +872,7 @@ func (r *Root) finishCleanup(action string, paths []string, report core.CleanRep
 	}
 }
 
-func (r *Root) junkFailedDetail(info core.TargetFailInfo, remain core.RemainingLive) view.JunkDetail {
+func (r *Root) junkFailedDetail(info cleaner.TargetFailInfo, remain cleaner.RemainingLive) view.JunkDetail {
 	zhLabel := failReason(core.Chinese, info.Reason)
 	enLabel := failReason(core.English, info.Reason)
 	zhText := fmt.Sprintf("%s · %s（%d 个文件） · %s", zhLabel, core.FmtSize(remain.Bytes), remain.FileCount, info.Path)
@@ -877,16 +880,16 @@ func (r *Root) junkFailedDetail(info core.TargetFailInfo, remain core.RemainingL
 	return view.JunkDetail{Text: r.tr(zhText, enText), Path: info.Path}
 }
 
-func failReason(lang core.Language, reason core.FailReason) string {
-	zh := map[core.FailReason]string{
-		core.FailInUse: "被占用", core.FailAccessDenied: "权限不足", core.FailUnverified: "占用状态未知", core.FailChanged: "扫描后已变更",
-		core.FailWorktreeDirty: "保留：含未提交改动或未跟踪/忽略文件", core.FailWorktreeLocked: "保留：worktree 已锁定",
-		core.FailWorktreeManaged: "保留：应用会话管理的 worktree，请在所属应用中清理", core.FailWorktreeUnverified: "Git 登记或清理状态无法核验", core.FailOther: "未能删除",
+func failReason(lang core.Language, reason cleaner.FailReason) string {
+	zh := map[cleaner.FailReason]string{
+		cleaner.FailInUse: "被占用", cleaner.FailAccessDenied: "权限不足", cleaner.FailUnverified: "占用状态未知", cleaner.FailChanged: "扫描后已变更",
+		cleaner.FailWorktreeDirty: "保留：含未提交改动或未跟踪/忽略文件", cleaner.FailWorktreeLocked: "保留：worktree 已锁定",
+		cleaner.FailWorktreeManaged: "保留：应用会话管理的 worktree，请在所属应用中清理", cleaner.FailWorktreeUnverified: "Git 登记或清理状态无法核验", cleaner.FailOther: "未能删除",
 	}
-	en := map[core.FailReason]string{
-		core.FailInUse: "in use", core.FailAccessDenied: "access denied", core.FailUnverified: "in-use check inconclusive", core.FailChanged: "changed since scan",
-		core.FailWorktreeDirty: "kept: uncommitted changes or untracked/ignored files", core.FailWorktreeLocked: "kept: worktree is locked",
-		core.FailWorktreeManaged: "kept: application-managed worktree; remove through its app", core.FailWorktreeUnverified: "Git registration or cleanup could not be verified", core.FailOther: "not removed",
+	en := map[cleaner.FailReason]string{
+		cleaner.FailInUse: "in use", cleaner.FailAccessDenied: "access denied", cleaner.FailUnverified: "in-use check inconclusive", cleaner.FailChanged: "changed since scan",
+		cleaner.FailWorktreeDirty: "kept: uncommitted changes or untracked/ignored files", cleaner.FailWorktreeLocked: "kept: worktree is locked",
+		cleaner.FailWorktreeManaged: "kept: application-managed worktree; remove through its app", cleaner.FailWorktreeUnverified: "Git registration or cleanup could not be verified", cleaner.FailOther: "not removed",
 	}
 	table := en
 	if lang == core.Chinese {

@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
@@ -185,7 +187,7 @@ func (r *Root) dropAppFromList(id string) {
 	r.rebuildApps()
 	r.tree = nil
 	r.treeStale = false
-	r.searchTrees = map[string]*core.SizeTree{}
+	r.searchTrees = map[string]*diskindex.SizeTree{}
 	r.searchTreeStale = map[string]bool{}
 	r.disk.Loaded = false
 	r.disk.Stale = false
@@ -257,9 +259,9 @@ func (r *Root) requestUninstall(id string) {
 		return
 	}
 	// A replaced bundle must not inherit the reviewed app's removal request.
-	var identity *core.TargetIdentity
+	var identity *cleaner.TargetIdentity
 	if a.InstallLocation != nil {
-		if v, ok := core.CaptureIdentity(*a.InstallLocation); ok {
+		if v, ok := cleaner.CaptureIdentity(*a.InstallLocation); ok {
 			identity = &v
 		}
 	}
@@ -490,9 +492,9 @@ func (r *Root) selectDev(id string) {
 			for i := range packages {
 				paths[i] = packages[i].Path
 			}
-			occupancy := core.SpotCheckInUse(paths)
+			occupancy := cleaner.SpotCheckInUse(paths)
 			for i := range packages {
-				packages[i].InUse = core.SpotUnknown
+				packages[i].InUse = cleaner.SpotUnknown
 				if state, known := occupancy[packages[i].Path]; known {
 					packages[i].InUse = state
 				}
@@ -799,8 +801,8 @@ func (r *Root) requestDevRemoval(selected map[string]bool) {
 				if ctx.Err() != nil {
 					break
 				}
-				i.InUse = core.SpotUnknown
-				if state, known := core.SpotCheckInUse([]string{i.Path})[i.Path]; known {
+				i.InUse = cleaner.SpotUnknown
+				if state, known := cleaner.SpotCheckInUse([]string{i.Path})[i.Path]; known {
 					i.InUse = state
 				}
 				outcomes = append(outcomes, core.RemoveDevAsset(i))

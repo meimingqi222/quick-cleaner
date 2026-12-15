@@ -4,6 +4,8 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -38,7 +40,7 @@ func TestMappedDiscoverBuildArtifactsMatchesHeapTree(t *testing.T) {
 	write("tagged/blob", "cached")
 	write("plain/ordinary.txt", "keep")
 
-	var snaps []TreeSnapshotEntry
+	var snaps []diskindex.TreeSnapshotEntry
 	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -49,16 +51,16 @@ func TestMappedDiscoverBuildArtifactsMatchesHeapTree(t *testing.T) {
 		}
 		size := uint64(0)
 		if !md.IsDir() {
-			size = allocatedBytes(md)
+			size = diskindex.AllocatedBytes(md)
 		}
-		snaps = append(snaps, TreeSnapshotEntry{Path: path, IsDir: md.IsDir(), Size: size})
+		snaps = append(snaps, diskindex.TreeSnapshotEntry{Path: path, IsDir: md.IsDir(), Size: size})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	volume := VolumeFromMountPoint(root)
-	heapTree := SizeTreeFromSnapshot(volume, snaps)
-	cache, err := NewDiskIndexCache(t.TempDir())
+	volume := diskindex.VolumeFromMountPoint(root)
+	heapTree := diskindex.SizeTreeFromSnapshot(volume, snaps)
+	cache, err := diskindex.NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,7 @@ func TestMappedDiscoverBuildArtifactsMatchesHeapTree(t *testing.T) {
 	mapped := loaded.Scan.Tree
 	t.Cleanup(mapped.CloseMapped)
 
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

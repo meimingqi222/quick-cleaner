@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -16,8 +18,8 @@ type CleanTarget struct {
 	Path      string
 	RemoveDir bool
 	SizeHint  *uint64
-	Identity  *TargetIdentity
-	Disposal  Disposal
+	Identity  *cleaner.TargetIdentity
+	Disposal  cleaner.Disposal
 }
 
 // Selection only carries authority captured during scanning, never new stat data.
@@ -76,7 +78,7 @@ func MergeCleanTargets(targets []CleanTarget) []CleanTarget {
 	return merged
 }
 
-func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
+func CleanTargets(selected []CleanTarget, p *cleaner.CleanProgress) CleanReport {
 	targets := MergeCleanTargets(selected)
 	paths := make([]string, len(targets))
 	var probe []string
@@ -87,7 +89,7 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 		}
 	}
 	log.Printf("[删除] 分类清理，共 %d 个目标：%q", len(paths), paths)
-	spot := SpotCheckInUse(probe)
+	spot := cleaner.SpotCheckInUse(probe)
 	var report CleanReport
 	trashDone := false
 	for _, t := range targets {
@@ -95,17 +97,17 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			break
 		}
 		p.Note(t.Path)
-		if IsManagedAgentWorktree(t.Path) {
-			report.Record(t.Path, p.Fail(t.Path, FailWorktreeManaged))
+		if cleaner.IsManagedAgentWorktree(t.Path) {
+			report.Record(t.Path, p.Fail(t.Path, cleaner.FailWorktreeManaged))
 			continue
 		}
 		if IsActiveAntigravityTemp(t.Path) {
-			report.Record(t.Path, p.Fail(t.Path, FailInUse))
+			report.Record(t.Path, p.Fail(t.Path, cleaner.FailInUse))
 			continue
 		}
 		if t.Rule != nil {
 			if err := t.Rule.Revalidate(); err != nil {
-				report.Record(t.Path, p.Fail(t.Path, FailUnverified))
+				report.Record(t.Path, p.Fail(t.Path, cleaner.FailUnverified))
 				continue
 			}
 		}
@@ -117,7 +119,7 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			}
 		}
 		if !valid {
-			report.Record(t.Path, p.Fail(t.Path, FailUnverified))
+			report.Record(t.Path, p.Fail(t.Path, cleaner.FailUnverified))
 			continue
 		}
 		occupancy, known := spot[t.Path]
@@ -125,14 +127,14 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 		case leafOccupancyGate(t):
 			// Every file is deleted through an exclusive open that refuses a
 			// held file; a whole-target verdict would only forfeit the rest.
-			occupancy = SpotClear
+			occupancy = cleaner.SpotClear
 		case !known:
-			occupancy = SpotUnknown
+			occupancy = cleaner.SpotUnknown
 		}
-		if !t.Operation.IsNativeResource() && occupancy != SpotClear {
-			reason := FailUnverified
-			if occupancy == SpotBusy {
-				reason = FailInUse
+		if !t.Operation.IsNativeResource() && occupancy != cleaner.SpotClear {
+			reason := cleaner.FailUnverified
+			if occupancy == cleaner.SpotBusy {
+				reason = cleaner.FailInUse
 			}
 			report.Record(t.Path, p.Fail(t.Path, reason))
 			continue
@@ -154,11 +156,11 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 		if runtime.GOOS == "darwin" {
 			home, _ := platform.UserHome()
 			if launchAgentPlist(t.Path, home) {
-				if !RootIdentityHolds(t.Path, t.Identity) {
-					report.Record(t.Path, p.Fail(t.Path, FailChanged))
+				if !cleaner.RootIdentityHolds(t.Path, t.Identity) {
+					report.Record(t.Path, p.Fail(t.Path, cleaner.FailChanged))
 					continue
 				}
-				report.Record(t.Path, recyclePathWith(t.Path, p, platform.MoveToTrash))
+				report.Record(t.Path, cleaner.RecyclePathWith(t.Path, p, platform.MoveToTrash))
 				continue
 			}
 		}
@@ -178,7 +180,7 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			}
 		}
 		if index < 0 {
-			report.Record(t.Path, p.Fail(t.Path, FailUnverified))
+			report.Record(t.Path, p.Fail(t.Path, cleaner.FailUnverified))
 			continue
 		}
 		switch t.Operation.Route() {
@@ -199,11 +201,11 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			}
 			report.Merge(ExecuteNativePlan(plan, index, p, size))
 		default:
-			report.Record(t.Path, p.Fail(t.Path, FailUnverified))
+			report.Record(t.Path, p.Fail(t.Path, cleaner.FailUnverified))
 		}
 	}
 	reasons := p.Reasons()
-	query := NewFSIndexEngine(nil)
+	query := diskindex.NewFSIndexEngine(nil)
 	for _, t := range targets {
 		info := targetFailInfo(t.Path, report.Failed, reasons)
 		if info.FailedLeaves > 0 {
@@ -213,16 +215,16 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			continue
 		}
 		still := false
-		for _, list := range [][]CleanFailure{report.Failed, report.SkippedItems, report.Manual} {
+		for _, list := range [][]cleaner.CleanFailure{report.Failed, report.SkippedItems, report.Manual} {
 			for _, f := range list {
-				if f.Path == t.Path || f.Path != "" && !t.RemoveDir && atOrUnder(Norm(f.Path), Norm(t.Path)) {
+				if f.Path == t.Path || f.Path != "" && !t.RemoveDir && cleaner.AtOrUnder(cleaner.Norm(f.Path), cleaner.Norm(t.Path)) {
 					still = true
 				}
 			}
 		}
 		if still {
 			if m, ok := query.MeasurePath(context.Background(), t.Path); ok {
-				report.RemainingLive = append(report.RemainingLive, RemainingLive{Path: t.Path, Bytes: m.Size, FileCount: m.Files})
+				report.RemainingLive = append(report.RemainingLive, cleaner.RemainingLive{Path: t.Path, Bytes: m.Size, FileCount: m.Files})
 			}
 		}
 	}
@@ -237,22 +239,22 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 // cache is still valid, while a partly deleted dependency tree (OpTree) under
 // a running project is broken, so trees keep the all-or-nothing gate.
 func leafOccupancyGate(t CleanTarget) bool {
-	return runtime.GOOS == "windows" && t.Disposal == Permanent &&
+	return runtime.GOOS == "windows" && t.Disposal == cleaner.Permanent &&
 		(t.Operation.Kind == OpContents || t.Operation.Kind == OpFile)
 }
 
-func targetFailInfo(path string, failures []CleanFailure, reasons map[string]FailReason) TargetFailInfo {
-	info := TargetFailInfo{Path: path}
-	counts := map[FailReason]uint{}
-	var errorReason FailReason
+func targetFailInfo(path string, failures []cleaner.CleanFailure, reasons map[string]cleaner.FailReason) cleaner.TargetFailInfo {
+	info := cleaner.TargetFailInfo{Path: path}
+	counts := map[cleaner.FailReason]uint{}
+	var errorReason cleaner.FailReason
 	for _, failure := range failures {
-		if failure.Path == "" || !atOrUnder(Norm(failure.Path), Norm(path)) {
+		if failure.Path == "" || !cleaner.AtOrUnder(cleaner.Norm(failure.Path), cleaner.Norm(path)) {
 			continue
 		}
 		info.FailedLeaves++
 		reason, ok := reasons[failure.Path]
 		if !ok {
-			reason = FailOther
+			reason = cleaner.FailOther
 		}
 		counts[reason]++
 		if reason.IsSkipped() {

@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
-func newNativeOwner(ctx context.Context, cache *core.DiskIndexCache) (indexOwner, error) {
-	return core.NewMacDiskIndexWithCache(ctx, cache), nil
+func newNativeOwner(ctx context.Context, cache *diskindex.DiskIndexCache) (indexOwner, error) {
+	return diskindex.NewMacDiskIndexWithCache(ctx, cache), nil
 }

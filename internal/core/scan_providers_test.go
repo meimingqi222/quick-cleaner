@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,7 +33,7 @@ func TestFilesystemProvidersMatchUnchangedLibraryClaimsBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestFilesystemProvidersMatchUnchangedLibraryClaimsBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 		operation := map[OperationKind]string{OpContents: "Contents", OpTree: "Tree", OpFile: "File"}[target.Operation.Kind]
-		disposal := map[Disposal]string{Permanent: "Permanent", RecycleBin: "RecycleBin"}[target.Disposal]
+		disposal := map[cleaner.Disposal]string{cleaner.Permanent: "Permanent", cleaner.RecycleBin: "RecycleBin"}[target.Disposal]
 		actual = append(actual, row{filepath.ToSlash(rel), target.Label.Get(Chinese), target.Label.Get(English), target.Category, target.Recommended, operation, disposal})
 	}
 	sort.Slice(actual, func(i, j int) bool { return actual[i].Path < actual[j].Path })
@@ -71,7 +73,7 @@ func TestFilesystemProvidersMatchUnchangedLibraryClaimsBaseline(t *testing.T) {
 }
 
 func TestFilesystemProvidersPreserveMixedCachesAndWindowsPrivateState(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +160,7 @@ func TestFilesystemProvidersPreserveMixedCachesAndWindowsPrivateState(t *testing
 }
 
 func TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +204,7 @@ func TestWindowsDiagnosticTargetsAreManualAndShaderCacheIsUserCache(t *testing.T
 // sign-in state. Smart Clean may take only the named cache leaves; anything
 // else under these roots is user data.
 func TestWindowsChatAppTargetsAreOnlyCacheLeaves(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +274,7 @@ func TestWindowsChatAppTargetsAreOnlyCacheLeaves(t *testing.T) {
 // Disk Access makes macOS prompt for "data from other apps", so its targets
 // exist only when the container root does, and even then only cache leaves.
 func TestMacWeChatContainerTargetsNeedFullDiskAccessAndStayOnCaches(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

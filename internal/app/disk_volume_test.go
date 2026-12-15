@@ -4,15 +4,16 @@ import (
 	"testing"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
 func TestStatusDiskOverviewPrefersSystemVolumeOverLargerExternal(t *testing.T) {
 	r, q := testRoot(t)
-	external := core.VolumeFromMountPointWithLabel("/Volumes/External", "External")
-	internal := core.VolumeFromMountPointWithLabel("/", "Macintosh HD")
+	external := diskindex.VolumeFromMountPointWithLabel("/Volumes/External", "External")
+	internal := diskindex.VolumeFromMountPointWithLabel("/", "Macintosh HD")
 	r.systemMount = func() string { return "/" }
-	r.listVolumes = func() []core.VolumeID { return []core.VolumeID{external, internal} }
-	r.volumeSpace = func(v core.VolumeID) (uint64, uint64, bool) {
+	r.listVolumes = func() []diskindex.VolumeID { return []diskindex.VolumeID{external, internal} }
+	r.volumeSpace = func(v diskindex.VolumeID) (uint64, uint64, bool) {
 		switch v {
 		case external:
 			return 2_000_000_000_000, 10_000_000_000, true
@@ -51,11 +52,11 @@ func TestStatusDiskOverviewPrefersSystemVolumeOverLargerExternal(t *testing.T) {
 
 func TestStatusDiskOverviewMatchesNonFirstSystemDrive(t *testing.T) {
 	r, q := testRoot(t)
-	driveC := core.VolumeFromDriveLetter('C')
-	driveD := core.VolumeFromDriveLetter('D')
+	driveC := diskindex.VolumeFromDriveLetter('C')
+	driveD := diskindex.VolumeFromDriveLetter('D')
 	r.systemMount = func() string { return `D:\` }
-	r.listVolumes = func() []core.VolumeID { return []core.VolumeID{driveC, driveD} }
-	r.volumeSpace = func(v core.VolumeID) (uint64, uint64, bool) {
+	r.listVolumes = func() []diskindex.VolumeID { return []diskindex.VolumeID{driveC, driveD} }
+	r.volumeSpace = func(v diskindex.VolumeID) (uint64, uint64, bool) {
 		switch v {
 		case driveC:
 			return 2_000_000_000_000, 50_000_000_000, true

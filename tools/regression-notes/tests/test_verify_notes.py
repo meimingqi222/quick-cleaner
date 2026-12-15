@@ -1,11 +1,48 @@
+import contextlib
+import importlib.util
+import io
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from datetime import date
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_script(name, filename):
+    spec = importlib.util.spec_from_file_location(name, SKILL_DIR / "scripts" / filename)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_VERIFIER_MOD = _load_script("verify_notes_inproc", "verify-notes.py")
+_NEW_NOTE_MOD = _load_script("new_note_inproc", "new-note.py")
+
+
+def _run_inproc(mod, argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = mod.main(list(argv))
+            if rc is None:
+                rc = 0
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+    return types.SimpleNamespace(returncode=rc, stdout=out.getvalue(), stderr=err.getvalue())
+
+
+def _run_cli(cmd, **kwargs):
+    if len(cmd) >= 2 and cmd[0] == sys.executable:
+        script = Path(cmd[1]).name
+        if script == "verify-notes.py":
+            return _run_inproc(_VERIFIER_MOD, cmd[2:])
+        if script == "new-note.py":
+            return _run_inproc(_NEW_NOTE_MOD, cmd[2:])
+    return _run_cli(cmd, **kwargs)
 
 GOOD = """# Agent Note: Fix login retry race
 
@@ -57,7 +94,7 @@ class TestVerifyNotes(unittest.TestCase):
                 p.write_text("x", encoding="utf-8")
             notes = root / "notes"
             write_tree(notes, files)
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)] + (extra or []),
                 capture_output=True, text=True)
@@ -111,7 +148,7 @@ class TestVerifyNotes(unittest.TestCase):
     def test_missing_notes_dir_allow_missing_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(root / "nonexistent"), "--allow-missing"],
                 capture_output=True, text=True)
@@ -129,14 +166,14 @@ class TestVerifyNotes(unittest.TestCase):
             (root / "tests").mkdir()
             (root / "tests" / "test_login.py").write_text("x", encoding="utf-8")
             notes = root / "notes"
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "login-retry-race", "--status", "proposed",
                  "--test", "tests/test_login.py",
                  "--notes-dir", str(notes)],
                 capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -146,7 +183,7 @@ class TestVerifyNotes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             notes = root / "notes"
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "cache-policy", "--class", "architecture", "--status", "proposed",
                  "--test", "tests/test_cache.py::test_policy",
@@ -161,14 +198,14 @@ class TestVerifyNotes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             notes = root / "notes"
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "login-retry-race", "--status", "rejected",
                  "--reason", "duplicates the existing retry policy",
                  "--notes-dir", str(notes)],
                 capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -177,7 +214,7 @@ class TestVerifyNotes(unittest.TestCase):
     def test_new_note_rejected_requires_reason(self):
         with tempfile.TemporaryDirectory() as tmp:
             notes = Path(tmp) / "notes"
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "login-retry-race", "--status", "rejected",
                  "--notes-dir", str(notes)],
@@ -201,13 +238,13 @@ class TestVerifyNotes(unittest.TestCase):
                     (root / "tests").mkdir()
                     (root / "tests" / "test_login.py").write_text("x", encoding="utf-8")
                     notes = root / "notes"
-                    r = subprocess.run(
+                    r = _run_cli(
                         [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                          "some-topic", "--class", cls, "--status", "proposed",
                          "--notes-dir", str(notes)],
                         capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                    r = subprocess.run(
+                    r = _run_cli(
                         [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                          "--notes-dir", str(notes), "--repo-root", str(root)],
                         capture_output=True, text=True)
@@ -215,7 +252,7 @@ class TestVerifyNotes(unittest.TestCase):
 
     def test_new_note_rejects_unknown_class(self):
         with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "some-idea", "--class", "not-a-class",
                  "--notes-dir", str(Path(tmp) / "notes")],
@@ -228,7 +265,7 @@ class TestVerifyNotes(unittest.TestCase):
             root = Path(tmp)
             notes = root / "notes"
             write_tree(notes, {"implemented/bug-fix/2026-09-01-old-decision.md": GOOD})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "new-decision", "--class", "bug-fix", "--status", "implemented",
                  "--partly-supersedes", "2026-09-01-old-decision.md",
@@ -243,7 +280,7 @@ class TestVerifyNotes(unittest.TestCase):
 
     def test_new_note_supersedes_requires_archived_status(self):
         with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "new-decision", "--status", "implemented",
                  "--supersedes", "2026-09-01-old-decision.md",
@@ -261,7 +298,7 @@ class TestVerifyNotes(unittest.TestCase):
             (root / "tests" / "test_login.py").write_text("x", encoding="utf-8")
             notes = root / "notes"
             write_tree(notes, {"implemented/bug-fix/2026-09-01-old-decision.md": GOOD})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "new-decision", "--class", "bug-fix", "--status", "archived",
                  "--supersedes", "2026-09-01-old-decision.md",
@@ -273,7 +310,7 @@ class TestVerifyNotes(unittest.TestCase):
             self.assertEqual(body.count("Archived: "), 1, body[:200])
             self.assertEqual(body.count("Superseded-by: "), 1, body[:200])
 
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root), "--seal"],
                 capture_output=True, text=True)
@@ -284,7 +321,7 @@ class TestVerifyNotes(unittest.TestCase):
 
     def test_new_note_supersedes_and_partly_are_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "new-decision", "--partly-supersedes", "a.md", "--supersedes", "b.md",
                  "--status", "archived", "--notes-dir", str(Path(tmp) / "notes")],
@@ -442,7 +479,7 @@ Add exponential backoff to the login retry path.
 
     def test_new_note_rejects_empty_slug(self):
         with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "登录重试", "--notes-dir", str(Path(tmp) / "notes")],
                 capture_output=True, text=True)
@@ -458,7 +495,7 @@ Add exponential backoff to the login retry path.
             write_tree(notes, {"archived/bug-fix/2026-09-01-login-retry-race.md": ARCHIVED_GOOD})
 
             def run(*extra):
-                return subprocess.run(
+                return _run_cli(
                     [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                      "--notes-dir", str(notes), "--repo-root", str(root), *extra],
                     capture_output=True, text=True)
@@ -490,7 +527,7 @@ Add exponential backoff to the login retry path.
             write_tree(notes, {"archived/bug-fix/2026-09-01-login-retry-race.md": ARCHIVED_GOOD})
             (root / "tests").mkdir()
             (root / "tests" / "test_login.py").write_text("x", encoding="utf-8")
-            run = lambda *extra: subprocess.run(
+            run = lambda *extra: _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root), *extra],
                 capture_output=True, text=True)
@@ -506,7 +543,7 @@ Add exponential backoff to the login retry path.
             notes = root / "notes"
             write_tree(notes, {"archived/bug-fix/2026-09-01-login-retry-race.md": ARCHIVED_GOOD})
             (notes / "archived" / "manifest.json").write_text("not json", encoding="utf-8")
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -526,7 +563,7 @@ class TestBindingChecks(unittest.TestCase):
                 p.write_text("x", encoding="utf-8")
             notes = root / "notes"
             write_tree(notes, files)
-            return subprocess.run(
+            return _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)] + (extra or []),
                 capture_output=True, text=True)
@@ -548,7 +585,7 @@ class TestBindingChecks(unittest.TestCase):
                                self.note_with_verification(
                                    "Bound to `tests/test_login.py::test_retry_after_lockout`.\n\n"
                                    "Proved: disabled the latch → that test failed, then reverted.")})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--strict-anchors"], capture_output=True, text=True)
@@ -577,7 +614,7 @@ class TestBindingChecks(unittest.TestCase):
                                        f"Bound to `tests/login.test.ts::{anchor}`.\n\n"
                                        "Command example: `python tests/not-a-binding.py`.\n\n"
                                        "Proved: pre-fix assertion expected 60, received 0; fixed run passed.")})
-                r = subprocess.run(
+                r = _run_cli(
                     [sys.executable, str(SKILL_DIR / "scripts/verify-notes.py"),
                      "--notes-dir", str(notes), "--repo-root", str(root),
                      "--strict-anchors"], capture_output=True, text=True, encoding="utf-8")
@@ -659,7 +696,7 @@ class TestBindingChecks(unittest.TestCase):
                                self.note_with_verification(
                                    "`tests/test_login.py` — `test_retry_after_lockout`.\n\n"
                                    "Proved: disabled the latch → that test failed, then reverted.")})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -710,7 +747,7 @@ class TestSupersedeChain(unittest.TestCase):
             (root / "tests" / "test_login.py").write_text("x", encoding="utf-8")
             notes = root / "notes"
             write_tree(notes, files)
-            return subprocess.run(
+            return _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)] + (extra or []),
                 capture_output=True, text=True)
@@ -823,7 +860,7 @@ class TestCrossClassBindingsAndHotFiles(unittest.TestCase):
                 p.write_text("x", encoding="utf-8")
             notes = root / "notes"
             write_tree(notes, files)
-            return subprocess.run(
+            return _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)] + (extra or []),
                 capture_output=True, text=True)
@@ -963,7 +1000,7 @@ class TestFindNotes(unittest.TestCase):
                         .replace("Serialize retries behind a latch.", "Unrelated decision.")
                         .replace("disabled the latch", "disabled the unrelated guard"),
             })
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--find", "latch"],
                 capture_output=True, text=True)
@@ -976,7 +1013,7 @@ class TestFindNotes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             notes = Path(tmp) / "notes"
             write_tree(notes, {"implemented/bug-fix/2026-09-08-login-retry-race.md": GOOD})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--find", "nothing-matches-this"],
                 capture_output=True, text=True)
@@ -996,7 +1033,7 @@ class TestGenericOptimizations(unittest.TestCase):
                 p.write_text("x", encoding="utf-8")
             notes = root / "notes"
             write_tree(notes, files)
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)] + (extra or []),
                 capture_output=True, text=True)
@@ -1008,7 +1045,7 @@ class TestGenericOptimizations(unittest.TestCase):
             (root / "tests").mkdir()
             (root / "tests" / "test_login.py").write_text("x", encoding="utf-8")
             notes = root / "notes"
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "arch-topic", "--class", "bug-fix", "--status", "archived",
                  "--test", "tests/test_login.py",
@@ -1047,7 +1084,7 @@ class TestGenericOptimizations(unittest.TestCase):
                 "implemented/bug-fix/2026-09-08-login-retry-race.md":
                     GOOD + "\nSee `2026-09-01-renamed-away.md`.\n"})
             base = root / "baseline.json"
-            r1 = subprocess.run(
+            r1 = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--baseline", str(base), "--update-baseline"],
@@ -1058,7 +1095,7 @@ class TestGenericOptimizations(unittest.TestCase):
             self.assertTrue(data["warnings"])
             # Portable keys: no absolute temp path leaks into the baseline.
             self.assertNotIn(str(root), json.dumps(data))
-            r2 = subprocess.run(
+            r2 = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--baseline", str(base)],
@@ -1094,7 +1131,7 @@ class TestGenericOptimizations(unittest.TestCase):
                 GOOD + "\nSee `2026-09-02-gone-b.md`.\n", encoding="utf-8")
             subprocess.run(["git", "add", "."], cwd=root, check=True,
                            capture_output=True)
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--changed-only", "--base", "HEAD"],
@@ -1131,7 +1168,7 @@ class TestGenericOptimizations(unittest.TestCase):
             # Untracked note in the same subdir: must stay visible too.
             (notes / "implemented" / "bug-fix" / "2026-09-08-c.md").write_text(
                 GOOD + "\nSee `2026-09-02-gone-new.md`.\n", encoding="utf-8")
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(sub),
                  "--changed-only", "--base", "HEAD"],
@@ -1161,7 +1198,7 @@ class TestGenericOptimizations(unittest.TestCase):
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-08-a.md":
                     GOOD + "\nSee `2026-09-01-gone-ignored.md`.\n"})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--changed-only", "--base", "HEAD"],
@@ -1182,13 +1219,13 @@ class TestGenericOptimizations(unittest.TestCase):
             body += "\n<!-- verify-disable: anchor -->\n"
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-08-login-retry-race.md": body})
-            plain = subprocess.run(
+            plain = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
             self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
             self.assertNotIn("anchor", plain.stdout)
-            strict = subprocess.run(
+            strict = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--strict-anchors"],
@@ -1209,7 +1246,7 @@ class TestGenericOptimizations(unittest.TestCase):
             notes = root / "notes"
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-08-login-retry-race.md": GOOD})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--baseline", str(root / "b.json"), "--update-baseline",
@@ -1230,7 +1267,7 @@ class TestGenericOptimizations(unittest.TestCase):
             bad = root / "bad.json"
             bad.write_text(json.dumps({"version": 999, "warnings": []}),
                            encoding="utf-8")
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--baseline", str(bad)],
@@ -1239,7 +1276,7 @@ class TestGenericOptimizations(unittest.TestCase):
             self.assertIn("baseline", r.stdout)
             legacy = root / "legacy.json"
             legacy.write_text(json.dumps({"warnings": []}), encoding="utf-8")
-            r2 = subprocess.run(
+            r2 = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--baseline", str(legacy)],
@@ -1288,7 +1325,7 @@ class TestArchiveFlow(unittest.TestCase):
                 "implemented/bug-fix/2026-09-01-old-decision.md": GOOD,
                 "implemented/bug-fix/2026-09-09-new-decision.md": GOOD,
             })
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "--archive", "2026-09-01-old-decision.md",
                  "--by", "2026-09-09-new-decision.md",
@@ -1303,7 +1340,7 @@ class TestArchiveFlow(unittest.TestCase):
             self.assertTrue(lines[3].startswith("Archived: "))
             self.assertEqual(lines[4], "Superseded-by: 2026-09-09-new-decision.md")
             self.assertTrue((notes / "archived" / "manifest.json").exists())
-            v = subprocess.run(
+            v = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -1315,7 +1352,7 @@ class TestArchiveFlow(unittest.TestCase):
             notes = root / "notes"
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-09-new-decision.md": GOOD})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "--archive", "2026-09-01-nope.md",
                  "--successor", "2026-09-09-new-decision.md",
@@ -1336,7 +1373,7 @@ class TestArchiveFlow(unittest.TestCase):
             })
             old = notes / "implemented" / "bug-fix" / "2026-09-01-old-decision.md"
             before = old.read_text(encoding="utf-8")
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "--archive", "2026-09-01-old-decision.md",
                  "--successor", "2026-09-09-new-decision.md",
@@ -1353,7 +1390,7 @@ class TestArchiveFlow(unittest.TestCase):
             notes = root / "notes"
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-01-old-decision.md": GOOD})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "new-note.py"),
                  "--archive", "2026-09-01-old-decision.md",
                  "--successor", "2026-09-09-gone.md",
@@ -1378,7 +1415,7 @@ class TestArchiveFlow(unittest.TestCase):
                 "implemented/bug-fix/2026-09-08-same-name.md": GOOD,
                 "implemented/feature/2026-09-08-same-name.md": feature,
             })
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -1396,7 +1433,7 @@ class TestArchiveFlow(unittest.TestCase):
                 "implemented/bug-fix/2026-09-08-login-retry-race.zh.md":
                     "garbage, not a note at all\n",
             })
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -1413,7 +1450,7 @@ class TestArchiveFlow(unittest.TestCase):
             hook.write_text(
                 "#!/bin/sh\npython3 regression-notes/scripts/verify-notes.py "
                 "--notes-dir .agents/notes || exit 1\n", encoding="utf-8")
-            run = lambda: subprocess.run(
+            run = lambda: _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--check-install"],
@@ -1441,7 +1478,7 @@ class TestArchiveFlow(unittest.TestCase):
                 "          python3 regression-notes/scripts/verify-notes.py "
                 "--notes-dir .agents/notes\n"
                 "          --suggest\n", encoding="utf-8")
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--check-install"], capture_output=True, text=True)
@@ -1462,7 +1499,7 @@ class TestArchiveFlow(unittest.TestCase):
                 "        run: |\n"
                 "          python3 regression-notes/scripts/verify-notes.py "
                 "--notes-dir .agents/notes\n", encoding="utf-8")
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--check-install"], capture_output=True, text=True)
@@ -1477,7 +1514,7 @@ class TestArchiveFlow(unittest.TestCase):
             notes = root / "notes"
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-08-login-retry-race.md": GOOD})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root),
                  "--base", "HEAD"],
@@ -1495,7 +1532,7 @@ class TestArchiveFlow(unittest.TestCase):
             notes = root / "notes"
             write_tree(notes, {
                 "implemented/bug-fix/2026-09-08-login-retry-race.md": good})
-            r = subprocess.run(
+            r = _run_cli(
                 [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
                  "--notes-dir", str(notes), "--repo-root", str(root)],
                 capture_output=True, text=True)
@@ -1517,7 +1554,7 @@ class TestSealDigestAndArchivedAnchors(unittest.TestCase):
         return root, notes
 
     def run_verifier(self, notes, root, *extra):
-        return subprocess.run(
+        return _run_cli(
             [sys.executable, str(SKILL_DIR / "scripts" / "verify-notes.py"),
              "--notes-dir", str(notes), "--repo-root", str(root), *extra],
             capture_output=True, text=True)

@@ -12,7 +12,9 @@ import (
 	"sort"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -61,8 +63,8 @@ func cleanRoot(path string) (string, error) {
 
 // The live acquisition adapter records coverage gaps instead of treating an
 // unreadable subtree as empty. Aggregation and name matching stay in SizeTree.
-func scanDirectory(ctx context.Context, root string, maxEntries int) (*core.SizeTree, error) {
-	entries := []core.TreeIndexEntry{{Name: filepath.Base(root), IsDir: true, Used: true}}
+func scanDirectory(ctx context.Context, root string, maxEntries int) (*diskindex.SizeTree, error) {
+	entries := []diskindex.TreeIndexEntry{{Name: filepath.Base(root), IsDir: true, Used: true}}
 	parents := map[string]uint32{root: 0}
 	var blocked []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
@@ -100,7 +102,7 @@ func scanDirectory(ctx context.Context, root string, maxEntries int) (*core.Size
 			blocked = append(blocked, path)
 			return nil
 		}
-		entry := core.TreeIndexEntry{Parent: parent, Name: d.Name(), IsDir: md.IsDir(), Used: true}
+		entry := diskindex.TreeIndexEntry{Parent: parent, Name: d.Name(), IsDir: md.IsDir(), Used: true}
 		if !entry.IsDir {
 			entry.Size = platform.AllocatedFileSize(md)
 		} else {
@@ -112,7 +114,7 @@ func scanDirectory(ctx context.Context, root string, maxEntries int) (*core.Size
 		entries = append(entries, entry)
 		return nil
 	})
-	tree := core.NewSizeTree(core.VolumeFromMountPoint(root), entries)
+	tree := diskindex.NewSizeTree(diskindex.VolumeFromMountPoint(root), entries)
 	tree.SetBlockedSubtrees(blocked)
 	return tree, err
 }
@@ -151,13 +153,13 @@ func runTree(parent context.Context, search bool, args []string, out, errOut io.
 	ctx, cancel := context.WithTimeout(parent, common.timeout)
 	defer cancel()
 	started := time.Now()
-	var tree *core.SizeTree
+	var tree *diskindex.SizeTree
 	source := "live-directory"
 	if *volume != "" {
 		source = "native-volume"
 		found := false
 		for _, v := range platform.ListVolumes() {
-			if core.Norm(v.MountPoint()) == core.Norm(path) {
+			if cleaner.Norm(v.MountPoint()) == cleaner.Norm(path) {
 				found = true
 				break
 			}
@@ -165,7 +167,7 @@ func runTree(parent context.Context, search bool, args []string, out, errOut io.
 		if !found {
 			return ExitUsage, errors.New("--volume must name a mounted volume root; use --root for a directory")
 		}
-		tree, err = scanNative(ctx, core.VolumeFromMountPoint(path))
+		tree, err = scanNative(ctx, diskindex.VolumeFromMountPoint(path))
 	} else {
 		tree, err = scanDirectory(ctx, path, *maxEntries)
 	}
@@ -173,7 +175,7 @@ func runTree(parent context.Context, search bool, args []string, out, errOut io.
 		return ExitError, err
 	}
 	if tree == nil {
-		tree = core.NewSizeTree(core.VolumeFromMountPoint(path), nil)
+		tree = diskindex.NewSizeTree(diskindex.VolumeFromMountPoint(path), nil)
 		tree.SetBlockedSubtrees([]string{path})
 	}
 	r := treeReport{Schema: 1, Command: name, Source: source, Root: path, Blocked: tree.BlockedSubtrees(), Rows: []fileRow{}, Bytes: tree.SizeOf(tree.Root()), Files: tree.CountUsedFiles(), Directories: tree.CountUsedDirs()}

@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,7 +11,7 @@ import (
 
 func leafFixtureTarget(t *testing.T, dir string, op Operation) CleanTarget {
 	t.Helper()
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +52,7 @@ func TestContentsCleanupSkipsOnlyLockedLeaves(t *testing.T) {
 	}
 	defer f.Close()
 
-	p := NewCleanProgress(4, 0)
+	p := cleaner.NewCleanProgress(4, 0)
 	report := CleanTargets([]CleanTarget{target}, p)
 
 	for _, path := range free {
@@ -65,7 +67,7 @@ func TestContentsCleanupSkipsOnlyLockedLeaves(t *testing.T) {
 		t.Fatalf("fail info = %+v", report.FailInfo)
 	}
 	info := report.FailInfo[0]
-	if info.Reason != FailInUse || info.FailedLeaves == 0 || info.SkippedLeaves != info.FailedLeaves {
+	if info.Reason != cleaner.FailInUse || info.FailedLeaves == 0 || info.SkippedLeaves != info.FailedLeaves {
 		t.Fatalf("locked leaf not reported as a pure skip: %+v", info)
 	}
 	if failed, _ := p.SplitFailures(report.Failed); len(failed) != 0 {
@@ -79,12 +81,12 @@ func TestContentsCleanupSkipsOnlyLockedLeaves(t *testing.T) {
 
 // A real error next to a locked file must still surface as a failure.
 func TestFailParentPrefersRealErrorsOverSkips(t *testing.T) {
-	p := NewCleanProgress(0, 0)
-	p.Fail("/d/locked", FailInUse)
-	p.Fail("/d/denied", FailAccessDenied)
+	p := cleaner.NewCleanProgress(0, 0)
+	p.Fail("/d/locked", cleaner.FailInUse)
+	p.Fail("/d/denied", cleaner.FailAccessDenied)
 	p.FailParent("/d", []string{"/d/locked", "/d/denied"})
 	p.FailParent("/e", []string{"/d/locked"})
-	failed, skipped := p.SplitFailures([]CleanFailure{{Path: "/d"}, {Path: "/e"}})
+	failed, skipped := p.SplitFailures([]cleaner.CleanFailure{{Path: "/d"}, {Path: "/e"}})
 	if len(failed) != 1 || failed[0].Path != "/d" || len(skipped) != 1 || skipped[0].Path != "/e" {
 		t.Fatalf("failed=%v skipped=%v", failed, skipped)
 	}
@@ -107,7 +109,7 @@ func TestTreeTargetsKeepWholeTargetOccupancyGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	CleanTargets([]CleanTarget{target}, NewCleanProgress(2, 0))
+	CleanTargets([]CleanTarget{target}, cleaner.NewCleanProgress(2, 0))
 	if _, err := os.Lstat(free); err != nil {
 		t.Fatalf("tree partially deleted around a lock: %v", err)
 	}

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -23,7 +25,7 @@ func TestWindowsThumbnailRulesSelectOnlyCacheDatabaseFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,16 +82,16 @@ func TestDirectoryLayoutsMatchUnchangedRustBaseline(t *testing.T) {
 	}
 	write(filepath.Join(home, "Library/Application Support/Firefox/Profiles/abc.default-release/cache2/data"))
 	mkdir(filepath.Join(home, "Library/Application Support/Firefox/Profiles/xyz.profile-no-cache"))
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &RuleSnapshot{Bundle: RuleBundle{Schema: RuleSchema, Sequence: 1, Rules: []RuleDefinition{clonePlanValue(*snapshot.Definition("macos"))}}}
+	s := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Schema: rules.RuleSchema, Sequence: 1, Rules: []rules.RuleDefinition{clonePlanValue(*snapshot.Definition("macos"))}}}
 	type row struct {
 		Path        string
 		Category    CategoryID
 		Operation   Operation
-		Disposal    Disposal
+		Disposal    cleaner.Disposal
 		Recommended bool
 	}
 	var actual, expected []row
@@ -134,7 +136,7 @@ func TestDirectoryManifestAndChromiumLeafSelection(t *testing.T) {
 		data, _ := json.Marshal(map[string]string{"folder": "file://" + project})
 		write("editors/projects/"+name+"/workspace.json", string(data))
 	}
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,12 +144,12 @@ func TestDirectoryManifestAndChromiumLeafSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fixture RuleDefinition
+	var fixture rules.RuleDefinition
 	if err := toml.Unmarshal(data, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	s := &RuleSnapshot{Bundle: RuleBundle{Schema: RuleSchema, Sequence: 1, Rules: []RuleDefinition{fixture, clonePlanValue(*snapshot.Definition("chromium"))}}}
-	s.Bundle.Rules[0].Directories = append(s.Bundle.Rules[0].Directories, DirectoryRule{ID: "leaves", Root: "home", Paths: []string{"browser"}, Select: Selection{Kind: "signature_leaves", Signature: "chromium"}, Zh: "浏览器 · {trail}", En: "Browser · {trail}", Category: "BrowserCache", Operation: "contents", Disposal: Permanent, Recommended: true})
+	s := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Schema: rules.RuleSchema, Sequence: 1, Rules: []rules.RuleDefinition{fixture, clonePlanValue(*snapshot.Definition("chromium"))}}}
+	s.Bundle.Rules[0].Directories = append(s.Bundle.Rules[0].Directories, rules.DirectoryRule{ID: "leaves", Root: "home", Paths: []string{"browser"}, Select: rules.Selection{Kind: "signature_leaves", Signature: "chromium"}, Zh: "浏览器 · {trail}", En: "Browser · {trail}", Category: "BrowserCache", Operation: "contents", Disposal: cleaner.Permanent, Recommended: true})
 	for _, path := range []string{"Cache/data", "GPUCache/data", "Default/Cache/data", "Default/blob_storage/data", "Default/IndexedDB/data", "Default/Local Storage/data", "Crashpad/completed/report", "Crashpad/pending/report"} {
 		write("browser/"+path, "data")
 	}
@@ -188,7 +190,7 @@ func TestDirectoryInventoryBudgetNeverAuthorizesPartialChildren(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := &RuleSnapshot{Bundle: RuleBundle{Schema: RuleSchema, Sequence: 1, Rules: []RuleDefinition{{ID: "fixture", Version: 1, Platform: "all", Directories: []DirectoryRule{{ID: "children", Root: "home", Paths: []string{"cache"}, Select: Selection{Kind: "children"}, Category: "UserCache", Operation: "file", Disposal: Permanent, Recommended: true}}}}}}
+	s := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Schema: rules.RuleSchema, Sequence: 1, Rules: []rules.RuleDefinition{{ID: "fixture", Version: 1, Platform: "all", Directories: []rules.DirectoryRule{{ID: "children", Root: "home", Paths: []string{"cache"}, Select: rules.Selection{Kind: "children"}, Category: "UserCache", Operation: "file", Disposal: cleaner.Permanent, Recommended: true}}}}}}
 	home := map[string]string{"home": root}
 	if targets := RuleDirectoryTargets(s, home, "macos"); len(targets) != ruleChildBudget {
 		t.Fatalf("inventory at the budget granted %d children, want %d", len(targets), ruleChildBudget)
@@ -220,11 +222,11 @@ func TestCacheCatalogMatchesUnchangedRustBaseline(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".cache/loose.txt"), []byte("file"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &RuleSnapshot{Bundle: RuleBundle{Rules: []RuleDefinition{*s.Definition("cache"), *s.Definition("chromium")}}}
+	fixture := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Rules: []rules.RuleDefinition{*s.Definition("cache"), *s.Definition("chromium")}}}
 	type row struct {
 		Relative, Label string
 		Category        CategoryID
@@ -239,7 +241,7 @@ func TestCacheCatalogMatchesUnchangedRustBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 		operation := map[OperationKind]string{OpContents: "Contents", OpTree: "Tree", OpFile: "File"}[target.Operation.Kind]
-		disposal := map[Disposal]string{Permanent: "Permanent", RecycleBin: "RecycleBin"}[target.Disposal]
+		disposal := map[cleaner.Disposal]string{cleaner.Permanent: "Permanent", cleaner.RecycleBin: "RecycleBin"}[target.Disposal]
 		actual = append(actual, row{filepath.ToSlash(rel), target.Label.Get(Chinese), target.Category, target.Recommended, operation, disposal})
 	}
 	sort.Slice(actual, func(i, j int) bool { return actual[i].Relative < actual[j].Relative })

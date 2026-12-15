@@ -13,12 +13,13 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // FilesystemScanTargets collects declarations and filesystem-only providers.
 // Native resources (trash, snapshots, Docker, brew) are separate inputs; this
 // is not the complete product scan until those providers are connected.
-func FilesystemScanTargets(s *RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
+func FilesystemScanTargets(s *rules.RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
 	s = captureRuleSnapshot(s)
 	claims := CollectRuleClaims(s, roots, osName)
 	var targets []ScanTarget
@@ -82,7 +83,7 @@ func FilesystemScanTargets(s *RuleSnapshot, roots map[string]string, osName stri
 // windowsRecycleTargets lists the original user's own recycle bin on every
 // drive letter. Rust does not scan another account's SID, and a missing bin is
 // not evidence of an empty one, so absent directories are skipped.
-func windowsRecycleTargets(s *RuleSnapshot) []ScanTarget {
+func windowsRecycleTargets(s *rules.RuleSnapshot) []ScanTarget {
 	sid, ok := platform.UserSID()
 	if !ok || !strings.HasPrefix(sid, "S-1-") {
 		return nil
@@ -103,7 +104,7 @@ func windowsRecycleTargets(s *RuleSnapshot) []ScanTarget {
 // volume. Files deleted on an external disk never appear in ~/.Trash; each
 // volume keeps its own .Trashes/<uid>. The root volume's trash is ~/.Trash and
 // is not repeated here.
-func externalVolumeTrashTargets(s *RuleSnapshot, volumesRoot string) []ScanTarget {
+func externalVolumeTrashTargets(s *rules.RuleSnapshot, volumesRoot string) []ScanTarget {
 	if volumesRoot == "" {
 		return nil
 	}
@@ -129,7 +130,7 @@ func externalVolumeTrashTargets(s *RuleSnapshot, volumesRoot string) []ScanTarge
 // oldIdeDataTargets lists superseded JetBrains version directories. A product
 // with one version, and anything whose name does not parse as a version, stays.
 // The newest version of each product stays too.
-func oldIdeDataTargets(s *RuleSnapshot, home string) []ScanTarget {
+func oldIdeDataTargets(s *rules.RuleSnapshot, home string) []ScanTarget {
 	def := s.Definition("macos")
 	if def == nil {
 		return nil
@@ -223,7 +224,7 @@ func foldIdeName(name string) string {
 // Parsing failure, a relative command, or a plist younger than the configured
 // minimum age is not evidence: an update can briefly disagree with its plist,
 // and a relative command may resolve through launchd's PATH.
-func brokenLoginItemTargets(s *RuleSnapshot, home string) []ScanTarget {
+func brokenLoginItemTargets(s *rules.RuleSnapshot, home string) []ScanTarget {
 	def := s.Definition("macos")
 	if def == nil {
 		return nil
@@ -306,7 +307,7 @@ func launchAgentExecutableMissing(path string, read func(string) ([]byte, error)
 	return os.IsNotExist(err)
 }
 
-func updaterDisplayStem(s *RuleSnapshot, name string) string {
+func updaterDisplayStem(s *rules.RuleSnapshot, name string) string {
 	for _, suffix := range s.List("cache", "updater_display_suffixes") {
 		if strings.HasSuffix(name, suffix) {
 			return strings.TrimSuffix(name, suffix)
@@ -315,7 +316,7 @@ func updaterDisplayStem(s *RuleSnapshot, name string) string {
 	return name
 }
 
-func isUpdaterArtifact(s *RuleSnapshot, child ruleChild) bool {
+func isUpdaterArtifact(s *rules.RuleSnapshot, child ruleChild) bool {
 	policy := "updater_files"
 	if child.directory {
 		policy = "updater_directories"
@@ -323,7 +324,7 @@ func isUpdaterArtifact(s *RuleSnapshot, child ruleChild) bool {
 	return s.MatchesName("cache", policy, child.name)
 }
 
-func updaterTargets(s *RuleSnapshot, e *ruleEnumeration, anchor, dir, stem string) ([]ScanTarget, bool) {
+func updaterTargets(s *rules.RuleSnapshot, e *ruleEnumeration, anchor, dir, stem string) ([]ScanTarget, bool) {
 	children, ok := e.children(anchor, dir)
 	if !ok {
 		return nil, false
@@ -343,7 +344,7 @@ func updaterTargets(s *RuleSnapshot, e *ruleEnumeration, anchor, dir, stem strin
 	return targets, len(targets) > 0
 }
 
-func userCacheTargets(s *RuleSnapshot, cache string, claims RuleClaims) []ScanTarget {
+func userCacheTargets(s *rules.RuleSnapshot, cache string, claims RuleClaims) []ScanTarget {
 	e := &ruleEnumeration{}
 	children, _ := e.children(cache, cache)
 	var targets []ScanTarget
@@ -375,7 +376,7 @@ func userCacheTargets(s *RuleSnapshot, cache string, claims RuleClaims) []ScanTa
 	return targets
 }
 
-func chromiumProviderTargets(s *RuleSnapshot, e *ruleEnumeration, anchor, dir string, owner Text, category CategoryID, policy, signature string) []ScanTarget {
+func chromiumProviderTargets(s *rules.RuleSnapshot, e *ruleEnumeration, anchor, dir string, owner Text, category CategoryID, policy, signature string) []ScanTarget {
 	var targets []ScanTarget
 	for _, leaf := range chromiumLeaves(s, e, anchor, dir, signature) {
 		label := NewText(owner.Get(Chinese)+" · "+leaf.trail, owner.Get(English)+" · "+leaf.trail)
@@ -384,7 +385,7 @@ func chromiumProviderTargets(s *RuleSnapshot, e *ruleEnumeration, anchor, dir st
 	return targets
 }
 
-func chromiumAppTargets(s *RuleSnapshot, roaming string, claims RuleClaims) []ScanTarget {
+func chromiumAppTargets(s *rules.RuleSnapshot, roaming string, claims RuleClaims) []ScanTarget {
 	e := &ruleEnumeration{}
 	children, _ := e.children(roaming, roaming)
 	var targets []ScanTarget

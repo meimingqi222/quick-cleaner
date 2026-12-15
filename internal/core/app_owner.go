@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
@@ -19,7 +20,7 @@ type AppOwner struct {
 }
 
 // browserOwner reads the declared process names for a browsers catalog row.
-func browserOwner(s *RuleSnapshot, row Layout) *AppOwner {
+func browserOwner(s *rules.RuleSnapshot, row rules.Layout) *AppOwner {
 	names := s.List("browsers", rules.OwnerProcessesKey(row.En))
 	if len(names) == 0 {
 		return nil
@@ -42,7 +43,7 @@ var runningOwnerProcesses = platform.RunningAppOwners
 var lockedCacheOwners = platform.FindLockedCacheOwners
 
 func dynamicLockProbeEligible(item ScanItem) bool {
-	return item.CleanupAvailable() && item.Disposal == Permanent &&
+	return item.CleanupAvailable() && item.Disposal == cleaner.Permanent &&
 		(item.Operation.Kind == OpContents || item.Operation.Kind == OpFile)
 }
 
@@ -60,7 +61,7 @@ func FindRunningApps(items []ScanItem) []RunningApp {
 	seenProbe := make(map[string]bool, len(items))
 
 	for _, item := range items {
-		norm := Norm(item.Path)
+		norm := cleaner.Norm(item.Path)
 		sizeByPath[norm] = item.Size
 		if dynamicLockProbeEligible(item) && !seenProbe[norm] {
 			seenProbe[norm] = true
@@ -109,7 +110,7 @@ func FindRunningApps(items []ScanItem) []RunningApp {
 				if procName == "" && hit.Owner.Executable != "" {
 					procName = filepath.Base(hit.Owner.Executable)
 				}
-				normTarget := Norm(hit.Target)
+				normTarget := cleaner.Norm(hit.Target)
 				mergedDeclared := false
 				for _, key := range declaredOrder {
 					app := declaredApps[key]

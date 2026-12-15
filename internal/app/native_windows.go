@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
@@ -65,17 +67,17 @@ func suiteResidualCleanupAllowed(suite *residuals.SuiteInstallation, familyRegis
 func verifyResiduals(ctx context.Context, items []residuals.ResidualItem) ([]residuals.ResidualItem, error) {
 	return residuals.VerifyAppResiduals(ctx, items)
 }
-func cleanResiduals(ctx context.Context, items []residuals.ResidualItem, p *core.CleanProgress, _ ...string) core.CleanReport {
+func cleanResiduals(ctx context.Context, items []residuals.ResidualItem, p *cleaner.CleanProgress, _ ...string) core.CleanReport {
 	return residuals.CleanAppResiduals(ctx, items, p)
 }
 func scanOrphans(context.Context) (*residuals.ResidualScanResult, error) {
 	return nil, fmt.Errorf("orphan residual inventory is implemented for macOS only")
 }
 func orphanAbsent(context.Context, []residuals.ResidualItem) bool { return false }
-func newDiskOwner(ctx context.Context) (diskOwner, error)         { return core.NewWindowsDiskIndex(ctx) }
-func scanNativeVolume(ctx context.Context, v core.VolumeID) (*core.ScanResult, error) {
+func newDiskOwner(ctx context.Context) (diskOwner, error)         { return diskindex.NewWindowsDiskIndex(ctx) }
+func scanNativeVolume(ctx context.Context, v diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	// The directory ranking is only the CLI top-N list. Junk, disk and search
 	// do not read it, matching the Rust GUI scans that pass top_n 0.
-	s, err := core.ScanVolume(ctx, v, 0)
+	s, err := diskindex.ScanVolume(ctx, v, 0)
 	return &s, err
 }

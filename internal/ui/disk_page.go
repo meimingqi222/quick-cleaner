@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
 type DiskTab uint8
@@ -16,7 +17,7 @@ const (
 
 type DiskPageSpace struct{ Total, Free uint64 }
 type DiskPageVolume struct {
-	ID    core.VolumeID
+	ID    diskindex.VolumeID
 	Space *DiskPageSpace
 }
 type DiskPageCrumb struct {
@@ -27,7 +28,7 @@ type DiskPageCrumb struct {
 // Selection includes inherited inclusions and local exclusions, resolved by the
 // controller. A missing capability is deliberately not deletion authority.
 type DiskPageRow struct {
-	Node                                                core.Node
+	Node                                                diskindex.Node
 	Path                                                string
 	Protected, Selected, CanSelect, CanDelete, CanEnter bool
 }
@@ -39,7 +40,7 @@ type DiskPage struct {
 	Language                                   Language
 	Windows, Scanning, Loaded, Cleaning, Stale bool
 	Error                                      string
-	Volume                                     core.VolumeID
+	Volume                                     diskindex.VolumeID
 	Volumes                                    []DiskPageVolume
 	Space                                      *DiskPageSpace
 	UniqueSize, CurrentSize                    uint64
@@ -61,7 +62,7 @@ type DiskPage struct {
 // Callback row values are frozen facts, not authorization to delete that path.
 type DiskPageActions struct {
 	StartScan, Up, ClearSelection, RequestDeleteSelected func()
-	SwitchVolume                                         func(core.VolumeID)
+	SwitchVolume                                         func(diskindex.VolumeID)
 	SetTab                                               func(DiskTab)
 	Navigate                                             func(uint32)
 	SetCrumbsExpanded                                    func(bool)

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,13 +77,13 @@ type preparedDevRemoval struct {
 
 func RemoveDevAsset(i DevAssetItem) RemovalOutcome {
 	return removeDevAssetWith(i, RunToolWithTimeout, func(path string) bool {
-		return DeleteTree(path, NewCleanProgress(0, 0)) == CleanOK
+		return cleaner.DeleteTree(path, cleaner.NewCleanProgress(0, 0)) == cleaner.CleanOK
 	})
 }
 
 func removeDevAssetWith(i DevAssetItem, run DevToolRunner, removeTree func(string) bool) RemovalOutcome {
 	refuse := func(r RemovalRefusal) RemovalOutcome { return RemovalOutcome{Status: AssetRefused, Refusal: r} }
-	if IsProtected(i.Path) {
+	if cleaner.IsProtected(i.Path) {
 		return refuse(RemovalProtected)
 	}
 	if i.IsProtected() {
@@ -95,7 +96,7 @@ func removeDevAssetWith(i DevAssetItem, run DevToolRunner, removeTree func(strin
 	if channel != "venv" && i.Source != AssetTool {
 		return refuse(RemovalUnverifiedSource)
 	}
-	if i.InUse != SpotClear {
+	if i.InUse != cleaner.SpotClear {
 		return refuse(RemovalBusy)
 	}
 	prepared, refusal := prepareDevRemoval(i, channel, run)
@@ -162,7 +163,7 @@ func prepareDevRemoval(i DevAssetItem, channel string, run DevToolRunner) (prepa
 		}
 		found := false
 		for _, env := range inventory.Envs {
-			if Norm(env) == Norm(i.Path) {
+			if cleaner.Norm(env) == cleaner.Norm(i.Path) {
 				found = true
 				break
 			}
@@ -170,7 +171,7 @@ func prepareDevRemoval(i DevAssetItem, channel string, run DevToolRunner) (prepa
 		if !found {
 			return p, RemovalNotRegistered
 		}
-		if inventory.RootPrefix != nil && Norm(*inventory.RootPrefix) == Norm(i.Path) {
+		if inventory.RootPrefix != nil && cleaner.Norm(*inventory.RootPrefix) == cleaner.Norm(i.Path) {
 			return p, RemovalProtectedEnvironment
 		}
 		p.args = []string{"remove", "--prefix", i.Path, "--all", "--yes"}
@@ -181,7 +182,7 @@ func prepareDevRemoval(i DevAssetItem, channel string, run DevToolRunner) (prepa
 		}
 		found := false
 		for _, pkg := range packages {
-			if pkg.Name == i.Kind.Name && Norm(pkg.Path) == Norm(i.Path) {
+			if pkg.Name == i.Kind.Name && cleaner.Norm(pkg.Path) == cleaner.Norm(i.Path) {
 				found = true
 				break
 			}
@@ -195,7 +196,7 @@ func prepareDevRemoval(i DevAssetItem, channel string, run DevToolRunner) (prepa
 		if err != "" {
 			return p, inventoryRemovalRefusal(err)
 		}
-		if Norm(filepath.Join(root, i.Kind.Name)) != Norm(i.Path) {
+		if cleaner.Norm(filepath.Join(root, i.Kind.Name)) != cleaner.Norm(i.Path) {
 			return p, RemovalNotRegistered
 		}
 		if channel == "pnpm" {
@@ -210,7 +211,7 @@ func prepareDevRemoval(i DevAssetItem, channel string, run DevToolRunner) (prepa
 		}
 		found := false
 		for _, tool := range tools {
-			if tool.Name == i.Kind.Name && (tool.Venv == nil || Norm(*tool.Venv) == Norm(i.Path)) {
+			if tool.Name == i.Kind.Name && (tool.Venv == nil || cleaner.Norm(*tool.Venv) == cleaner.Norm(i.Path)) {
 				found = true
 				break
 			}

@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
@@ -21,10 +23,10 @@ func systemVolumeMount() string {
 	if runtime.GOOS == "windows" {
 		if drive := strings.TrimSpace(os.Getenv("SystemDrive")); len(drive) >= 1 {
 			if c := drive[0]; (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
-				return core.VolumeFromDriveLetter(c).MountPoint()
+				return diskindex.VolumeFromDriveLetter(c).MountPoint()
 			}
 		}
-		return core.VolumeFromDriveLetter('C').MountPoint()
+		return diskindex.VolumeFromDriveLetter('C').MountPoint()
 	}
 	return "/"
 }
@@ -41,8 +43,8 @@ func sameVolumeMount(a, b string) bool {
 	if isRootMount(a) || isRootMount(b) {
 		return isRootMount(a) && isRootMount(b)
 	}
-	if da, okA := (core.VolumeID{Mount: a}).DriveLetter(); okA {
-		db, okB := (core.VolumeID{Mount: b}).DriveLetter()
+	if da, okA := (diskindex.VolumeID{Mount: a}).DriveLetter(); okA {
+		db, okB := (diskindex.VolumeID{Mount: b}).DriveLetter()
 		return okB && da == db
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
@@ -118,7 +120,7 @@ func (r *Root) scanDisk() {
 	r.message(fmt.Sprintf("正在深度分析磁盘 %s: 空间占用…", v.Display()), fmt.Sprintf("Analyzing space usage on %s:…", v.Display()))
 	r.start(false, nil, func(ctx context.Context) func() {
 		started := time.Now()
-		var result *core.ScanResult
+		var result *diskindex.ScanResult
 		var err error
 		if owner != nil {
 			result, err = owner.Load(ctx, v)
@@ -133,7 +135,7 @@ func (r *Root) scanDisk() {
 			r.disk.Scanning = false
 			r.search.Indexing = false
 			if err != nil {
-				if errors.Is(err, core.ErrSourceUnavailable) {
+				if errors.Is(err, diskindex.ErrSourceUnavailable) {
 					zh, en := diskSourceUnavailableCopy()
 					r.disk.Error = r.tr(zh, en)
 					r.message(fmt.Sprintf("磁盘分析失败：%s", zh), fmt.Sprintf("Disk analysis failed: %s", en))
@@ -208,7 +210,7 @@ func searchSourceUnavailableCopy() (string, string) {
 func (r *Root) attachDiskOwner(owner diskOwner) {
 	r.diskOwner = owner
 	if rb, ok := owner.(rebindableDiskOwner); ok {
-		rb.SetRebindHook(func(vol core.VolumeID, oldTree, newTree *core.SizeTree) {
+		rb.SetRebindHook(func(vol diskindex.VolumeID, oldTree, newTree *diskindex.SizeTree) {
 			r.publish(func() {
 				r.swapReboundTree(vol, oldTree, newTree)
 			})
@@ -218,7 +220,7 @@ func (r *Root) attachDiskOwner(owner diskOwner) {
 
 // preferMappedTree adopts a freshly rebound zero-heap mapped tree if background
 // persistence already finished before the UI callback arrived.
-func (r *Root) preferMappedTree(vol core.VolumeID, tree *core.SizeTree, stale bool) *core.SizeTree {
+func (r *Root) preferMappedTree(vol diskindex.VolumeID, tree *diskindex.SizeTree, stale bool) *diskindex.SizeTree {
 	if tree == nil || tree.IsMapped() {
 		return tree
 	}
@@ -238,7 +240,7 @@ func (r *Root) preferMappedTree(vol core.VolumeID, tree *core.SizeTree, stale bo
 
 // swapReboundTree replaces UI references to a heap-resident full-scan tree
 // with its newly mapped v7 view so hundreds of MB of Go heap can be freed.
-func (r *Root) swapReboundTree(_ core.VolumeID, oldTree, newTree *core.SizeTree) {
+func (r *Root) swapReboundTree(_ diskindex.VolumeID, oldTree, newTree *diskindex.SizeTree) {
 	if oldTree == nil || newTree == nil || oldTree == newTree {
 		return
 	}
@@ -304,7 +306,7 @@ func (r *Root) rebuildDisk() {
 		}
 		id = p
 	}
-	var nodes []core.Node
+	var nodes []diskindex.Node
 	if r.disk.Tab == view.DiskFiles {
 		nodes = t.LargestFiles(200)
 	} else {
@@ -313,8 +315,8 @@ func (r *Root) rebuildDisk() {
 	r.disk.Rows = make([]view.DiskPageRow, 0, len(nodes))
 	for _, n := range nodes {
 		path := t.PathOf(n.Idx)
-		managed := core.IsSystemManagedLocation(path)
-		protected := managed || core.IsProtected(path) || core.IsWhitelisted(path) || core.HasWhitelistEntryUnder(path)
+		managed := cleaner.IsSystemManagedLocation(path)
+		protected := managed || cleaner.IsProtected(path) || cleaner.IsWhitelisted(path) || cleaner.HasWhitelistEntryUnder(path)
 		allowed := !protected && n.Idx != t.Root() && t.CoversSubtree(path)
 		r.disk.Rows = append(r.disk.Rows, view.DiskPageRow{Node: n, Path: path, Protected: protected, CanSelect: allowed, CanDelete: allowed, CanEnter: n.IsDir})
 	}
@@ -322,7 +324,7 @@ func (r *Root) rebuildDisk() {
 }
 
 func (r *Root) diskActions() view.DiskPageActions {
-	return view.DiskPageActions{StartScan: r.scanDisk, SwitchVolume: func(v core.VolumeID) {
+	return view.DiskPageActions{StartScan: r.scanDisk, SwitchVolume: func(v diskindex.VolumeID) {
 		if r.busy() {
 			return
 		}
@@ -412,7 +414,7 @@ func (r *Root) requestDiskPathDelete(row view.DiskPageRow) {
 	if r.busy() || !row.CanDelete {
 		return
 	}
-	if core.IsProtected(row.Path) {
+	if cleaner.IsProtected(row.Path) {
 		r.message(fmt.Sprintf("「%s」是受保护的系统路径，不能删除", row.Path), fmt.Sprintf("\"%s\" is a protected system path and cannot be deleted", row.Path))
 		return
 	}
@@ -489,7 +491,7 @@ func (r *Root) requestDiskTargets(paths []string, targets []core.ArbitraryTarget
 	for _, target := range targets {
 		path := target.Path
 		id, ok := r.tree.FindNodeByPath(path)
-		if !ok || id == r.tree.Root() || !r.tree.CoversSubtree(path) || core.IsProtected(path) || core.IsWhitelisted(path) || core.HasWhitelistEntryUnder(path) {
+		if !ok || id == r.tree.Root() || !r.tree.CoversSubtree(path) || cleaner.IsProtected(path) || cleaner.IsWhitelisted(path) || cleaner.HasWhitelistEntryUnder(path) {
 			r.message("所选路径受保护或索引覆盖未知；未删除。", "Selected path is protected or index coverage is unknown; nothing was deleted.")
 			return
 		}
@@ -497,7 +499,7 @@ func (r *Root) requestDiskTargets(paths []string, targets []core.ArbitraryTarget
 	}
 	if len(targets) == 0 {
 		if len(gone) > 0 {
-			r.pruneDiskPaths(gone, core.PruneProofUnknown)
+			r.pruneDiskPaths(gone, diskindex.PruneProofUnknown)
 			r.message(fmt.Sprintf("所选 %d 项已不在磁盘上，已从列表移除。", len(gone)), fmt.Sprintf("%d selected items are no longer on disk and were removed from the list.", len(gone)))
 		}
 		return
@@ -518,7 +520,7 @@ func (r *Root) requestDiskTargets(paths []string, targets []core.ArbitraryTarget
 // edit is applied; otherwise reader and writer race on the tree slots.
 // Free space is re-read from the system: a path that left for the Trash still
 // occupies the volume, so pruned sizes say nothing about free space.
-func (r *Root) pruneDiskPaths(paths []string, proof core.PruneProof) {
+func (r *Root) pruneDiskPaths(paths []string, proof diskindex.PruneProof) {
 	if r.tree == nil || len(paths) == 0 {
 		return
 	}
@@ -589,7 +591,7 @@ func (r *Root) releaseSearch() {
 	}
 }
 
-func (r *Root) setVolumeSpace(volume core.VolumeID, total, free uint64) {
+func (r *Root) setVolumeSpace(volume diskindex.VolumeID, total, free uint64) {
 	space := &view.DiskPageSpace{Total: total, Free: free}
 	for i := range r.disk.Volumes {
 		if r.disk.Volumes[i].ID == volume {
@@ -608,7 +610,7 @@ func (r *Root) setVolumeSpace(volume core.VolumeID, total, free uint64) {
 
 // applyDiskPrune removes paths already confirmed gone from disk. Callers go
 // through pruneDiskPaths, which has already stopped every tree reader.
-func (r *Root) applyDiskPrune(gone []string, proof core.PruneProof) {
+func (r *Root) applyDiskPrune(gone []string, proof diskindex.PruneProof) {
 	orig := r.tree
 	if orig == nil {
 		return
@@ -634,7 +636,7 @@ func (r *Root) restoreCurrentDirectory(path string) {
 	}
 }
 
-func rememberPrunedScan(ctx context.Context, owner diskOwner, scan *core.ScanResult) {
+func rememberPrunedScan(ctx context.Context, owner diskOwner, scan *diskindex.ScanResult) {
 	if owner == nil || scan == nil || scan.Tree == nil {
 		return
 	}
@@ -651,7 +653,7 @@ func rememberPrunedScan(ctx context.Context, owner diskOwner, scan *core.ScanRes
 	_ = rem.Remember(bounded, scan)
 }
 
-func (r *Root) treeStaleFor(orig *core.SizeTree) bool {
+func (r *Root) treeStaleFor(orig *diskindex.SizeTree) bool {
 	if orig == nil {
 		return false
 	}
@@ -670,7 +672,7 @@ func (r *Root) treeStaleFor(orig *core.SizeTree) bool {
 	return false
 }
 
-func pruneOwnerOrClone(ctx context.Context, owner diskOwner, orig *core.SizeTree, origStale bool, gone []string, proof core.PruneProof) *core.ScanResult {
+func pruneOwnerOrClone(ctx context.Context, owner diskOwner, orig *diskindex.SizeTree, origStale bool, gone []string, proof diskindex.PruneProof) *diskindex.ScanResult {
 	if orig == nil || len(gone) == 0 {
 		return nil
 	}
@@ -687,7 +689,7 @@ func pruneOwnerOrClone(ctx context.Context, owner diskOwner, orig *core.SizeTree
 	return pruneLocalSnapshot(ctx, owner, orig, origStale, gone, proof)
 }
 
-func pruneOwnerPaths(ctx context.Context, owner pruneDiskOwner, volume core.VolumeID, gone []string, proof core.PruneProof) *core.ScanResult {
+func pruneOwnerPaths(ctx context.Context, owner pruneDiskOwner, volume diskindex.VolumeID, gone []string, proof diskindex.PruneProof) *diskindex.ScanResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -700,8 +702,8 @@ func pruneOwnerPaths(ctx context.Context, owner pruneDiskOwner, volume core.Volu
 	return res
 }
 
-func pruneLocalSnapshot(ctx context.Context, owner diskOwner, orig *core.SizeTree, stale bool, gone []string, proof core.PruneProof) *core.ScanResult {
-	scan := &core.ScanResult{Volume: orig.Volume(), Tree: orig, Stale: stale}
+func pruneLocalSnapshot(ctx context.Context, owner diskOwner, orig *diskindex.SizeTree, stale bool, gone []string, proof diskindex.PruneProof) *diskindex.ScanResult {
+	scan := &diskindex.ScanResult{Volume: orig.Volume(), Tree: orig, Stale: stale}
 	updated, needsRebuild := scan.PruneGonePaths(gone, proof)
 	if updated == scan {
 		return nil
@@ -712,7 +714,7 @@ func pruneLocalSnapshot(ctx context.Context, owner diskOwner, orig *core.SizeTre
 	return updated
 }
 
-func (r *Root) replacePrunedTree(orig *core.SizeTree, updated *core.ScanResult) (diskChanged, anyChanged bool) {
+func (r *Root) replacePrunedTree(orig *diskindex.SizeTree, updated *diskindex.ScanResult) (diskChanged, anyChanged bool) {
 	if orig == nil || updated == nil || updated.Tree == nil {
 		return false, false
 	}
@@ -758,7 +760,7 @@ func (r *Root) replacePrunedTree(orig *core.SizeTree, updated *core.ScanResult) 
 // pruneLoadedTrees prunes every loaded tree (r.tree and r.searchTrees) that
 // matches any path in gone, preferring DiskIndex.PrunePaths so newer
 // background-replayed snapshots and watermarks are never overwritten.
-func (r *Root) pruneLoadedTrees(gone []string, proof core.PruneProof) bool {
+func (r *Root) pruneLoadedTrees(gone []string, proof diskindex.PruneProof) bool {
 	if len(gone) == 0 {
 		return false
 	}
@@ -779,13 +781,13 @@ func pruneSnapshotSet(
 	owner diskOwner,
 	snapshots []loadedTreeSnapshot,
 	gone []string,
-	proof core.PruneProof,
-) map[*core.SizeTree]*core.ScanResult {
+	proof diskindex.PruneProof,
+) map[*diskindex.SizeTree]*diskindex.ScanResult {
 	if len(gone) == 0 || len(snapshots) == 0 {
 		return nil
 	}
-	perVolume := make(map[string]*core.ScanResult)
-	pruned := make(map[*core.SizeTree]*core.ScanResult)
+	perVolume := make(map[string]*diskindex.ScanResult)
+	pruned := make(map[*diskindex.SizeTree]*diskindex.ScanResult)
 	for _, snap := range snapshots {
 		if ctx != nil && ctx.Err() != nil || (cancelled != nil && cancelled()) {
 			break
@@ -819,16 +821,16 @@ func pruneSnapshotSet(
 }
 
 type loadedTreeSnapshot struct {
-	orig  *core.SizeTree
+	orig  *diskindex.SizeTree
 	stale bool
 }
 
 // snapshotLoadedTrees captures deduplicated immutable tree pointers and their
 // effective stale flags on the UI thread so workers never read Root maps.
 func (r *Root) snapshotLoadedTrees() []loadedTreeSnapshot {
-	seen := make(map[*core.SizeTree]bool)
+	seen := make(map[*diskindex.SizeTree]bool)
 	var out []loadedTreeSnapshot
-	add := func(t *core.SizeTree) {
+	add := func(t *diskindex.SizeTree) {
 		if t == nil || seen[t] {
 			return
 		}
@@ -856,7 +858,7 @@ func pruneSnapshotsForCleanedTargets(
 	owner diskOwner,
 	targets []core.CleanTarget,
 	snapshots []loadedTreeSnapshot,
-) map[*core.SizeTree]*core.ScanResult {
+) map[*diskindex.SizeTree]*diskindex.ScanResult {
 	if len(targets) == 0 || len(snapshots) == 0 {
 		return nil
 	}
@@ -864,10 +866,10 @@ func pruneSnapshotsForCleanedTargets(
 	if len(gone) == 0 {
 		return nil
 	}
-	return pruneSnapshotSet(ctx, cancelled, owner, snapshots, gone, core.PruneProofUnknown)
+	return pruneSnapshotSet(ctx, cancelled, owner, snapshots, gone, diskindex.PruneProofUnknown)
 }
 
-func (r *Root) applyPrunedTreeMap(pruned map[*core.SizeTree]*core.ScanResult) {
+func (r *Root) applyPrunedTreeMap(pruned map[*diskindex.SizeTree]*diskindex.ScanResult) {
 	if len(pruned) == 0 {
 		return
 	}
@@ -895,7 +897,7 @@ func collectGoneCleanedPaths(ctx context.Context, cancelled func() bool, targets
 	var gone []string
 	seenGone := make(map[string]bool)
 	addGone := func(path string) {
-		key := core.Norm(path)
+		key := cleaner.Norm(path)
 		if key == "" || seenGone[key] {
 			return
 		}
@@ -956,9 +958,9 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 	}
 	// Declutter always promises Trash ("restorable"), as the Rust reference
 	// did; only the disk lens follows the delete-to-recycle-bin setting.
-	disposal := core.Permanent
+	disposal := cleaner.Permanent
 	if r.settings.DeleteToRecycleBin || action == "declutter" {
-		disposal = core.RecycleBin
+		disposal = cleaner.RecycleBin
 	}
 	paths := make([]string, len(targets))
 	for i, t := range targets {
@@ -968,7 +970,7 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 	detail := r.tr(
 		fmt.Sprintf("将永久删除 %d 项，释放约 %s 磁盘空间。", len(targets), core.FmtSize(size)),
 		fmt.Sprintf("%d items will be permanently deleted, freeing about %s.", len(targets), core.FmtSize(size)),
-	) + "\n\n" + disposalDetail(r, disposal == core.RecycleBin) + "\n" + r.tr("请确认它不是正在使用的程序或数据；被占用或受保护的条目会跳过并如实报告。", "Make sure this is not data of a program that is currently running; protected or in-use items are skipped and reported.") + confirmScope(r, paths)
+	) + "\n\n" + disposalDetail(r, disposal == cleaner.RecycleBin) + "\n" + r.tr("请确认它不是正在使用的程序或数据；被占用或受保护的条目会跳过并如实报告。", "Make sure this is not data of a program that is currently running; protected or in-use items are skipped and reported.") + confirmScope(r, paths)
 	if action == "declutter" {
 		titleZh, titleEn = "确认移入废纸篓", "Confirm move to Trash"
 		detail = r.tr(fmt.Sprintf("将把 %d 项移入废纸篓。", len(targets)), fmt.Sprintf("%d items will be moved to the Trash.", len(targets))) + "\n\n" + r.tr("移入废纸篓不释放磁盘空间；需要真正释放时再清空废纸篓。移走的条目可从废纸篓恢复。", "Moving to the Trash does not free disk space; empty the Trash to reclaim it. Moved items can be restored from the Trash.") + confirmScope(r, paths)
@@ -977,7 +979,7 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 		detail = warning + "\n\n" + detail
 	}
 	r.ask(r.tr(titleZh, titleEn), detail, func() {
-		p := core.NewCleanProgress(0, 0)
+		p := cleaner.NewCleanProgress(0, 0)
 		if action == "disk" {
 			r.disk.Cleaning = true
 			if len(paths) == 1 {
@@ -1032,7 +1034,7 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 		})
 	})
 	for _, path := range paths {
-		if core.UnderHomeAppSupport(path) {
+		if cleaner.UnderHomeAppSupport(path) {
 			r.confirmation.AppData = true
 		}
 	}
@@ -1046,7 +1048,7 @@ func (r *Root) setSearchQuery(q string) {
 		r.search.Searching = q != ""
 		return
 	}
-	trees := make([]*core.SizeTree, 0, len(r.searchTrees))
+	trees := make([]*diskindex.SizeTree, 0, len(r.searchTrees))
 	keys := make([]string, 0, len(r.searchTrees))
 	for key := range r.searchTrees {
 		keys = append(keys, key)
@@ -1085,7 +1087,7 @@ func (r *Root) setSearchQuery(q string) {
 			return
 		case <-timer.C:
 		}
-		var hits []core.SearchHit
+		var hits []diskindex.SearchHit
 		for _, tree := range trees {
 			hits = append(hits, tree.SearchCancellable(ctx, q, 500-len(hits))...)
 			if len(hits) >= 500 || ctx.Err() != nil {
@@ -1137,7 +1139,7 @@ func (r *Root) scanSearch(force bool) {
 		r.setSearchQuery(r.search.Query)
 		return
 	}
-	var volumes []core.VolumeID
+	var volumes []diskindex.VolumeID
 	for _, row := range r.disk.Volumes {
 		if r.searchTrees[row.ID.Mount] == nil || (force && owner != nil) {
 			volumes = append(volumes, row.ID)
@@ -1151,7 +1153,7 @@ func (r *Root) scanSearch(force bool) {
 	}
 	r.search.Indexing = true
 	r.start(false, nil, func(ctx context.Context) func() {
-		loaded := map[string]*core.SizeTree{}
+		loaded := map[string]*diskindex.SizeTree{}
 		loadedStale := map[string]bool{}
 		var failures []string
 		unavailableCount := 0
@@ -1159,7 +1161,7 @@ func (r *Root) scanSearch(force bool) {
 			if ctx.Err() != nil {
 				break
 			}
-			var scan *core.ScanResult
+			var scan *diskindex.ScanResult
 			var err error
 			if owner != nil {
 				scan, err = owner.Load(ctx, volume)
@@ -1167,7 +1169,7 @@ func (r *Root) scanSearch(force bool) {
 				scan, err = scanNativeVolume(ctx, volume)
 			}
 			if err != nil {
-				if errors.Is(err, core.ErrSourceUnavailable) {
+				if errors.Is(err, diskindex.ErrSourceUnavailable) {
 					unavailableCount++
 				} else {
 					failures = append(failures, volume.Mount+": "+err.Error())
@@ -1258,15 +1260,15 @@ func (r *Root) refreshDiskSelection() {
 // diskDeletePruneProof probes standalone file targets for multi-link hard links
 // before deletion. Directory contents are not probed: the bounded accounting
 // error is accepted silently rather than costing a pre-deletion tree walk.
-func diskDeletePruneProof(tree *core.SizeTree, targets []core.ArbitraryTarget) core.PruneProof {
-	proof := core.PruneProofExact
+func diskDeletePruneProof(tree *diskindex.SizeTree, targets []core.ArbitraryTarget) diskindex.PruneProof {
+	proof := diskindex.PruneProofExact
 	for _, target := range targets {
 		id, ok := tree.FindNodeByPath(target.Path)
 		if !ok || tree.IsDir(id) {
 			continue
 		}
 		if multi, known := platform.FileHasMultipleLinks(target.Path); multi || !known {
-			return core.PruneProofMultiLink
+			return diskindex.PruneProofMultiLink
 		}
 	}
 	return proof

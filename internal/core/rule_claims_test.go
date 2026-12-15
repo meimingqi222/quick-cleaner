@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -8,17 +9,17 @@ import (
 
 func TestDeclarationClaimsKeepProviderSiblingsVisible(t *testing.T) {
 	home := t.TempDir()
-	rule := RuleDefinition{ID: "fixture", Platform: "macos",
-		Entries:  []PathRule{{Root: "home", Path: "Claimed/Dir"}, {Root: "home", Path: "{variable}/templated"}, {Root: "home", Path: "Deep/A/B/C"}},
-		Catalogs: map[string][]Layout{"roots": {{Path: "Browser"}}, "agents": {{Path: "Agent", Children: []LayoutChild{{Path: "Cache"}, {Path: "Logs"}}}}},
-		Directories: []DirectoryRule{
-			{Root: "home", Paths: []string{"{roots}"}, Select: Selection{Kind: "signature_leaves"}},
-			{Root: "home", Paths: []string{"{agents}"}, Select: Selection{Kind: "layout_children", Catalog: "agents"}},
-			{Root: "home", Paths: []string{"Workspaces"}, Select: Selection{Kind: "linked_worktrees"}},
-			{Root: "home", Paths: []string{"Unclaimed"}, Select: Selection{Kind: "children"}},
+	rule := rules.RuleDefinition{ID: "fixture", Platform: "macos",
+		Entries:  []rules.PathRule{{Root: "home", Path: "Claimed/Dir"}, {Root: "home", Path: "{variable}/templated"}, {Root: "home", Path: "Deep/A/B/C"}},
+		Catalogs: map[string][]rules.Layout{"roots": {{Path: "Browser"}}, "agents": {{Path: "Agent", Children: []rules.LayoutChild{{Path: "Cache"}, {Path: "Logs"}}}}},
+		Directories: []rules.DirectoryRule{
+			{Root: "home", Paths: []string{"{roots}"}, Select: rules.Selection{Kind: "signature_leaves"}},
+			{Root: "home", Paths: []string{"{agents}"}, Select: rules.Selection{Kind: "layout_children", Catalog: "agents"}},
+			{Root: "home", Paths: []string{"Workspaces"}, Select: rules.Selection{Kind: "linked_worktrees"}},
+			{Root: "home", Paths: []string{"Unclaimed"}, Select: rules.Selection{Kind: "children"}},
 		},
 	}
-	s := &RuleSnapshot{Bundle: RuleBundle{Rules: []RuleDefinition{rule}}}
+	s := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Rules: []rules.RuleDefinition{rule}}}
 	c := CollectRuleClaims(s, map[string]string{"home": home}, "macos")
 	for _, name := range []string{"Claimed", "Agent", "Workspaces", "Unclaimed", "Deep", "{variable}"} {
 		if c.Owns(home, name) {

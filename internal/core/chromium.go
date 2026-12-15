@@ -1,6 +1,8 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,17 +12,17 @@ type signedRuleLeaf struct{ path, name, trail string }
 
 // Vocabulary and display-only leaves come from the captured rule snapshot.
 // Profiles, session stores and Crashpad/pending are never whole-tree targets.
-func chromiumLeaves(s *RuleSnapshot, e *ruleEnumeration, anchor, dir, signature string) []signedRuleLeaf {
+func chromiumLeaves(s *rules.RuleSnapshot, e *ruleEnumeration, anchor, dir, signature string) []signedRuleLeaf {
 	if signature != "chromium" && signature != "chromium_declared" {
 		return nil
 	}
 	directory := func(path string) bool {
-		ok, err := ConfinedRulePath(anchor, path)
+		ok, err := rules.ConfinedRulePath(anchor, path)
 		if !ok || err != nil {
 			return false
 		}
 		md, err := os.Lstat(path)
-		return err == nil && md.IsDir() && !ruleEvidenceLink(md)
+		return err == nil && md.IsDir() && !cleaner.IsLink(md)
 	}
 	count := func(path string, names []string) int {
 		n := 0
@@ -90,6 +92,6 @@ func chromiumLeaves(s *RuleSnapshot, e *ruleEnumeration, anchor, dir, signature 
 	return out
 }
 
-func chromiumLeafRecommended(snapshot *RuleSnapshot, name string) bool {
+func chromiumLeafRecommended(snapshot *rules.RuleSnapshot, name string) bool {
 	return !member(name, snapshot.List("chromium", "shown_leaves"))
 }

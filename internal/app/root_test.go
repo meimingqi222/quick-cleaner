@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
@@ -96,7 +98,7 @@ func TestMainThreadPublicationAndSerialWork(t *testing.T) {
 func TestCancellationAndClosedRootRejectLatePublication(t *testing.T) {
 	r, q := testRoot(t)
 	stopped := make(chan struct{})
-	p := core.NewCleanProgress(0, 0)
+	p := cleaner.NewCleanProgress(0, 0)
 	r.start(true, p, func(ctx context.Context) func() {
 		<-ctx.Done()
 		close(stopped)
@@ -179,21 +181,21 @@ func TestCleanupCancellationDoesNotDeleteAndReplacementIsRetained(t *testing.T) 
 }
 
 type fixtureDiskOwner struct {
-	tree *core.SizeTree
+	tree *diskindex.SizeTree
 	err  error
 }
 
-func (f fixtureDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+func (f fixtureDiskOwner) Load(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &core.ScanResult{Tree: f.tree}, nil
+	return &diskindex.ScanResult{Tree: f.tree}, nil
 }
 func (fixtureDiskOwner) Close() {}
 
 func TestDiskErrorsAreNotEmptySuccessfulIndexes(t *testing.T) {
 	r, q := testRoot(t)
-	r.disk.Volume = core.VolumeFromMountPoint(t.TempDir())
+	r.disk.Volume = diskindex.VolumeFromMountPoint(t.TempDir())
 	r.diskOwner = fixtureDiskOwner{err: errors.New("inventory denied")}
 	r.scanDisk()
 	dispatchNext(t, q)
@@ -210,7 +212,7 @@ func TestDiskProtectionCoverageAndInheritedExclusion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r.tree = core.SizeTreeFromSnapshot(core.VolumeFromMountPoint(dir), []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "keep"), IsDir: true}, {Path: filepath.Join(dir, "remove"), IsDir: true}})
+	r.tree = diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(dir), []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "keep"), IsDir: true}, {Path: filepath.Join(dir, "remove"), IsDir: true}})
 	r.disk.Loaded = true
 	r.rebuildDisk()
 	r.diskSelected.Toggle(dir, 100)
@@ -239,7 +241,7 @@ func TestRebuildDiskLargestFilesOmitsProtected(t *testing.T) {
 	dir := t.TempDir()
 	movie := filepath.Join(dir, "movie.mp4")
 	page := filepath.Join(dir, "pagefile.sys")
-	r.tree = core.SizeTreeFromSnapshot(core.VolumeFromMountPoint(dir), []core.TreeSnapshotEntry{
+	r.tree = diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(dir), []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: movie, Size: 100},
 		{Path: page, Size: 9999},
@@ -259,7 +261,7 @@ func TestSelectedDiskDeleteResolvesTargetsOnWorkerBeforeConfirming(t *testing.T)
 	if err := os.Mkdir(target, 0700); err != nil {
 		t.Fatal(err)
 	}
-	r.tree = core.SizeTreeFromSnapshot(core.VolumeFromMountPoint(dir), []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: target, IsDir: true}})
+	r.tree = diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(dir), []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: target, IsDir: true}})
 	r.disk.Loaded = true
 	r.rebuildDisk()
 	r.diskSelected.Toggle(target, 10)
@@ -290,7 +292,7 @@ func TestSelectedDiskDeleteSkipsRowsAlreadyGoneFromDisk(t *testing.T) {
 				}
 			}
 			const keptSize, goneSize = 4 << 10, 1 << 20
-			r.tree = core.SizeTreeFromSnapshot(core.VolumeFromMountPoint(dir), []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: kept, Size: keptSize}, {Path: gone, Size: goneSize}})
+			r.tree = diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(dir), []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: kept, Size: keptSize}, {Path: gone, Size: goneSize}})
 			r.disk.Loaded = true
 			r.rebuildDisk()
 			r.diskSelected.SetMany([]string{kept, gone}, []uint64{keptSize, goneSize}, true)
@@ -310,17 +312,17 @@ func TestSelectedDiskDeleteSkipsRowsAlreadyGoneFromDisk(t *testing.T) {
 			// This test owns the app flow, not host-wide occupancy permissions.
 			// Linux CI cannot inspect every /proc PID and correctly fails closed.
 			called := false
-			r.cleanArbitrary = func(items []core.ArbitraryTarget, disposal core.Disposal, p *core.CleanProgress) core.CleanReport {
+			r.cleanArbitrary = func(items []core.ArbitraryTarget, disposal cleaner.Disposal, p *cleaner.CleanProgress) core.CleanReport {
 				called = true
-				if len(items) != 1 || items[0].Path != kept || items[0].Identity == nil || !items[0].Identity.Recheck(kept) || disposal != core.Permanent {
+				if len(items) != 1 || items[0].Path != kept || items[0].Identity == nil || !items[0].Identity.Recheck(kept) || disposal != cleaner.Permanent {
 					t.Errorf("unexpected authorized cleanup: items=%+v disposal=%s", items, disposal)
 					return core.CleanReport{}
 				}
 				var report core.CleanReport
 				if refused {
-					report.Record(kept, core.CleanFailed)
+					report.Record(kept, cleaner.CleanFailed)
 				} else {
-					report.Record(kept, core.CleanPath(kept, p))
+					report.Record(kept, cleaner.CleanPath(kept, p))
 				}
 				return report
 			}
@@ -351,7 +353,7 @@ func TestSelectedDiskDeleteSkipsRowsAlreadyGoneFromDisk(t *testing.T) {
 func TestSearchDebounceLatestGenerationAndClear(t *testing.T) {
 	r, q := testRoot(t)
 	dir := t.TempDir()
-	r.tree = core.SizeTreeFromSnapshot(core.VolumeFromMountPoint(dir), []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "alpha.txt"), Size: 2}, {Path: filepath.Join(dir, "beta.txt"), Size: 1}})
+	r.tree = diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(dir), []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "alpha.txt"), Size: 2}, {Path: filepath.Join(dir, "beta.txt"), Size: 1}})
 	r.setSearchQuery("alpha")
 	r.setSearchQuery("beta")
 	dispatchNext(t, q)
@@ -618,11 +620,11 @@ func TestDiskSelectionActionsRefreshRowsWithoutRebuilding(t *testing.T) {
 	r, _ := testRoot(t)
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
-	entries := []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: sub, IsDir: true}}
+	entries := []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: sub, IsDir: true}}
 	for i := 0; i < 4; i++ {
-		entries = append(entries, core.TreeSnapshotEntry{Path: filepath.Join(sub, fmt.Sprintf("f%d", i)), Size: uint64(i + 1)})
+		entries = append(entries, diskindex.TreeSnapshotEntry{Path: filepath.Join(sub, fmt.Sprintf("f%d", i)), Size: uint64(i + 1)})
 	}
-	r.tree = core.SizeTreeFromSnapshot(core.VolumeFromMountPoint(dir), entries)
+	r.tree = diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(dir), entries)
 	r.disk.Loaded = true
 	id, _ := r.tree.FindNodeByPath(sub)
 	r.currentNode = id
@@ -666,7 +668,7 @@ type flushingDiskOwner struct {
 	ctxErr      error
 }
 
-func (f *flushingDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+func (f *flushingDiskOwner) Load(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	return nil, nil
 }
 func (f *flushingDiskOwner) Flush(ctx context.Context) error {

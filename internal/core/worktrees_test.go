@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,21 +54,21 @@ func TestWorktreeCleanupKeepsDirtyLockedAndSiblingCheckouts(t *testing.T) {
 		t.Fatalf("scan operation = %+v", operation)
 	}
 	makePlan := func() *CleanupPlan {
-		id, ok := CaptureIdentity(selected)
+		id, ok := cleaner.CaptureIdentity(selected)
 		if !ok {
 			t.Fatal("identity unavailable")
 		}
-		return NewCleanupPlan(EngineRuleRef(), []PlannedTarget{{Path: selected, Operation: operation, Disposal: Permanent, Identity: &id}})
+		return NewCleanupPlan(EngineRuleRef(), []PlannedTarget{{Path: selected, Operation: operation, Disposal: cleaner.Permanent, Identity: &id}})
 	}
 	for _, name := range []string{"untracked.txt", "ignored.bin"} {
 		path := filepath.Join(selected, name)
 		if err := os.WriteFile(path, []byte("user data"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if reason := entry.CheckReady(); reason != FailWorktreeDirty {
+		if reason := entry.CheckReady(); reason != cleaner.FailWorktreeDirty {
 			t.Fatalf("%s readiness = %s", name, reason)
 		}
-		report := ExecuteWorktreePlan(makePlan(), 0, &CleanProgress{}, SpotClear)
+		report := ExecuteWorktreePlan(makePlan(), 0, &cleaner.CleanProgress{}, cleaner.SpotClear)
 		if len(report.Failed) != 1 {
 			t.Fatalf("dirty cleanup = %+v", report)
 		}
@@ -82,18 +83,18 @@ func TestWorktreeCleanupKeepsDirtyLockedAndSiblingCheckouts(t *testing.T) {
 	if err := os.WriteFile(lock, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if reason := entry.CheckReady(); reason != FailWorktreeLocked {
+	if reason := entry.CheckReady(); reason != cleaner.FailWorktreeLocked {
 		t.Fatalf("lock readiness = %s", reason)
 	}
-	if report := ExecuteWorktreePlan(makePlan(), 0, &CleanProgress{}, SpotClear); len(report.Failed) != 1 {
+	if report := ExecuteWorktreePlan(makePlan(), 0, &cleaner.CleanProgress{}, cleaner.SpotClear); len(report.Failed) != 1 {
 		t.Fatalf("locked cleanup = %+v", report)
 	}
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
 	plan := makePlan()
-	p := &CleanProgress{}
-	report := ExecuteWorktreePlan(plan, 0, p, SpotClear)
+	p := &cleaner.CleanProgress{}
+	report := ExecuteWorktreePlan(plan, 0, p, cleaner.SpotClear)
 	if len(report.Failed) != 0 || len(report.SkippedItems) != 0 || p.Files.Load() != 3 {
 		t.Fatalf("clean checkout cleanup = %+v, progress = %+v", report, p.Snapshot())
 	}

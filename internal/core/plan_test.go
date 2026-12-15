@@ -1,6 +1,8 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,24 +13,24 @@ func TestFrozenFilesystemPlanExecutesAndRejectsChangedSelection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "target")
 	identityWrite(t, path, "selected")
 	id := identityCapture(t, path)
-	target := PlannedTarget{Path: path, Operation: Operation{Kind: OpFile}, Identity: &id, Disposal: Permanent}
+	target := PlannedTarget{Path: path, Operation: Operation{Kind: OpFile}, Identity: &id, Disposal: cleaner.Permanent}
 	plan := NewCleanupPlan(EngineRuleRef(), []PlannedTarget{target})
 	if err := plan.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	changed := target.Operation
 	changed.Kind = OpTree
-	if err := plan.ValidateBinding(path, changed, Permanent, &id); err == nil {
+	if err := plan.ValidateBinding(path, changed, cleaner.Permanent, &id); err == nil {
 		t.Fatal("changed operation accepted")
 	}
-	if err := plan.ValidateBinding(path, target.Operation, RecycleBin, &id); err == nil {
+	if err := plan.ValidateBinding(path, target.Operation, cleaner.RecycleBin, &id); err == nil {
 		t.Fatal("changed disposal accepted")
 	}
 	// Returned diagnostic values must not mutate execution authority.
 	copy := plan.Targets()
 	copy[0].Path = filepath.Join(filepath.Dir(path), "not-selected")
-	*copy[0].Identity = TargetIdentity{}
-	r := ExecuteFilesystemPlan(plan, 0, &CleanProgress{}, SpotClear)
+	*copy[0].Identity = cleaner.TargetIdentity{}
+	r := ExecuteFilesystemPlan(plan, 0, &cleaner.CleanProgress{}, cleaner.SpotClear)
 	if err := ExecutionResult(r); err != nil {
 		t.Fatalf("execution: %v; %+v", err, r)
 	}
@@ -38,12 +40,12 @@ func TestFrozenFilesystemPlanExecutesAndRejectsChangedSelection(t *testing.T) {
 }
 
 func TestPlanRejectsBusyUnknownMissingIdentityAndReplacement(t *testing.T) {
-	for _, state := range []SpotCheck{SpotBusy, SpotUnknown} {
+	for _, state := range []cleaner.SpotCheck{cleaner.SpotBusy, cleaner.SpotUnknown} {
 		path := filepath.Join(t.TempDir(), "keep")
 		identityWrite(t, path, "keep")
 		id := identityCapture(t, path)
-		plan := NewCleanupPlan(EngineRuleRef(), []PlannedTarget{{Path: path, Operation: Operation{Kind: OpFile}, Identity: &id, Disposal: Permanent}})
-		r := ExecuteFilesystemPlan(plan, 0, &CleanProgress{}, state)
+		plan := NewCleanupPlan(EngineRuleRef(), []PlannedTarget{{Path: path, Operation: Operation{Kind: OpFile}, Identity: &id, Disposal: cleaner.Permanent}})
+		r := ExecuteFilesystemPlan(plan, 0, &cleaner.CleanProgress{}, state)
 		if ExecutionResult(r) == nil || r.OK != 0 || len(r.Failed) != 1 {
 			t.Fatalf("occupancy=%v report=%+v", state, r)
 		}
@@ -53,7 +55,7 @@ func TestPlanRejectsBusyUnknownMissingIdentityAndReplacement(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "keep")
 	identityWrite(t, path, "old")
-	target := PlannedTarget{Path: path, Operation: Operation{Kind: OpFile}, Disposal: Permanent}
+	target := PlannedTarget{Path: path, Operation: Operation{Kind: OpFile}, Disposal: cleaner.Permanent}
 	if err := NewCleanupPlan(EngineRuleRef(), []PlannedTarget{target}).Validate(); err == nil {
 		t.Fatal("missing identity accepted")
 	}
@@ -76,19 +78,19 @@ func TestPlanPreserveContributorsAndConflictsInBothOrders(t *testing.T) {
 		t.Fatal(err)
 	}
 	identityWrite(t, filepath.Join(keep, "sentinel"), "preserved")
-	snapshot := &RuleSnapshot{Bundle: RuleBundle{Schema: RuleSchema, Sequence: 1, Rules: []RuleDefinition{{ID: "one", Version: 1}, {ID: "two", Version: 1, Preserve: []string{"keep"}}}}}
+	snapshot := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Schema: rules.RuleSchema, Sequence: 1, Rules: []rules.RuleDefinition{{ID: "one", Version: 1}, {ID: "two", Version: 1, Preserve: []string{"keep"}}}}}
 	one, two := NewRuleRef(snapshot, "one", root), NewRuleRef(snapshot, "two", root)
 	for _, rule := range []RuleRef{one.Merge(two), two.Merge(one)} {
 		for _, path := range []string{root, filepath.Join(keep, "sentinel")} {
 			id := identityCapture(t, path)
-			plan := NewCleanupPlan(rule, []PlannedTarget{{Path: path, Operation: Operation{Kind: OpTree}, Identity: &id, Disposal: Permanent}})
+			plan := NewCleanupPlan(rule, []PlannedTarget{{Path: path, Operation: Operation{Kind: OpTree}, Identity: &id, Disposal: cleaner.Permanent}})
 			if err := plan.Validate(); err == nil || !strings.Contains(err.Error(), "preserved path") {
 				t.Fatalf("preserve not enforced for %s: %v", path, err)
 			}
 		}
 	}
 	id := identityCapture(t, root)
-	a := PlannedTarget{Path: root, Operation: Operation{Kind: OpTree}, Identity: &id, Disposal: Permanent}
+	a := PlannedTarget{Path: root, Operation: Operation{Kind: OpTree}, Identity: &id, Disposal: cleaner.Permanent}
 	b := a
 	b.Operation.Kind = OpContents
 	for _, targets := range [][]PlannedTarget{{a, b}, {b, a}} {
@@ -103,19 +105,19 @@ func TestFilesystemCompletionDoesNotConfuseMissingWithEmpty(t *testing.T) {
 	missing := filepath.Join(root, "missing")
 	for _, test := range []struct {
 		condition CompletionCondition
-		want      Evidence
+		want      rules.Evidence
 	}{
-		{CompletionCondition{Kind: "path_absent", Path: missing}, Confirmed},
-		{CompletionCondition{Kind: "contents_empty", Path: missing}, Unknown},
-		{CompletionCondition{Kind: "contents_empty", Path: root}, Confirmed},
-		{CompletionCondition{Kind: "docker_reference_absent", Reference: "example:1"}, Unknown},
+		{CompletionCondition{Kind: "path_absent", Path: missing}, rules.Confirmed},
+		{CompletionCondition{Kind: "contents_empty", Path: missing}, rules.Unknown},
+		{CompletionCondition{Kind: "contents_empty", Path: root}, rules.Confirmed},
+		{CompletionCondition{Kind: "docker_reference_absent", Reference: "example:1"}, rules.Unknown},
 	} {
 		if got := FilesystemCompletion(test.condition); got != test.want {
 			t.Fatalf("%+v got %s want %s", test.condition, got, test.want)
 		}
 	}
 	identityWrite(t, filepath.Join(root, "present"), "present")
-	if got := FilesystemCompletion(CompletionCondition{Kind: "contents_empty", Path: root}); got != Absent {
+	if got := FilesystemCompletion(CompletionCondition{Kind: "contents_empty", Path: root}); got != rules.Absent {
 		t.Fatalf("nonempty reported %s", got)
 	}
 }

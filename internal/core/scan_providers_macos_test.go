@@ -6,7 +6,9 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestOldIdeVersionsKeepNewestAndUnparsed(t *testing.T) {
@@ -22,7 +24,7 @@ func TestOldIdeVersionsKeepNewestAndUnparsed(t *testing.T) {
 }
 
 func TestOldIdeTargetsUseRuleRoots(t *testing.T) {
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +36,7 @@ func TestOldIdeTargetsUseRuleRoots(t *testing.T) {
 		}
 	}
 	targets := oldIdeDataTargets(rules, home)
-	if len(targets) != 1 || targets[0].Category != OldIdeData || targets[0].Operation.Kind != OpTree || targets[0].Recommended || targets[0].Disposal != RecycleBin {
+	if len(targets) != 1 || targets[0].Category != OldIdeData || targets[0].Operation.Kind != OpTree || targets[0].Recommended || targets[0].Disposal != cleaner.RecycleBin {
 		t.Fatalf("old IDE target diverges from the rule: %+v", targets)
 	}
 	if filepath.Base(targets[0].Path) != "IntelliJIdea2024.1" {
@@ -59,7 +61,7 @@ func TestExternalVolumeTrashTargetsFollowVolumesRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("macOS external volume trash path")
 	}
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

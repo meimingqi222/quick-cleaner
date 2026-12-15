@@ -1,27 +1,31 @@
 package core
 
+import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+)
+
 type CleanReport struct {
 	PlanExecutions               []PlanExecution
 	OK, Skipped                  uint
-	SkippedItems, Failed, Manual []CleanFailure
-	RemainingLive                []RemainingLive
-	FailInfo                     []TargetFailInfo
+	SkippedItems, Failed, Manual []cleaner.CleanFailure
+	RemainingLive                []cleaner.RemainingLive
+	FailInfo                     []cleaner.TargetFailInfo
 }
 
-func (r *CleanReport) Record(path string, result CleanResult) {
-	r.RecordTarget(CleanFailure{Path: path}, result)
+func (r *CleanReport) Record(path string, result cleaner.CleanResult) {
+	r.RecordTarget(cleaner.CleanFailure{Path: path}, result)
 }
 
-func (r *CleanReport) RecordTarget(target CleanFailure, result CleanResult) {
+func (r *CleanReport) RecordTarget(target cleaner.CleanFailure, result cleaner.CleanResult) {
 	switch result {
-	case CleanOK:
+	case cleaner.CleanOK:
 		r.OK++
-	case CleanSkipped:
+	case cleaner.CleanSkipped:
 		r.Skipped++
 		r.SkippedItems = append(r.SkippedItems, target)
-	case CleanFailed:
+	case cleaner.CleanFailed:
 		r.Failed = append(r.Failed, target)
-	case CleanManualAction:
+	case cleaner.CleanManualAction:
 		r.Manual = append(r.Manual, target)
 	}
 }
@@ -44,4 +48,18 @@ func (r CleanReport) WasSkipped(path string) bool {
 		}
 	}
 	return false
+}
+
+// CleanDirContents empties dir and collects the structured CleanReport.
+func CleanDirContents(dir string, p *cleaner.CleanProgress) CleanReport {
+	var report CleanReport
+	cleaner.CleanDirContents(dir, p, report.RecordTarget)
+	return report
+}
+
+// EmptyTrash empties the user trash and collects the structured CleanReport.
+func EmptyTrash(p *cleaner.CleanProgress) CleanReport {
+	var report CleanReport
+	cleaner.EmptyTrash(p, report.RecordTarget)
+	return report
 }

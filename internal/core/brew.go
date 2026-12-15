@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"math"
 	"os"
 	"strconv"
@@ -78,7 +79,7 @@ func ParseBrewCleanupOutput(stdout string) (bytes, files uint64, present bool) {
 	return 0, 0, false
 }
 
-func BrewScanTargets(s *RuleSnapshot, lastCleanup *int64) []ScanTarget {
+func BrewScanTargets(s *rules.RuleSnapshot, lastCleanup *int64) []ScanTarget {
 	if !ShouldOfferBrewCleanup(lastCleanup) {
 		return nil
 	}
@@ -114,30 +115,30 @@ func brewCleanupAction() error {
 	return nil
 }
 
-func brewCleanupCompletion() Evidence {
+func brewCleanupCompletion() rules.Evidence {
 	exe := brewExecutable()
 	if exe == "" {
-		return Unknown
+		return rules.Unknown
 	}
 	result, ok := RunWithTimeout(exe, []string{"cleanup", "-n"}, 15*time.Second)
 	if !ok || !result.OK {
-		return Unknown
+		return rules.Unknown
 	}
 	return BrewPreviewCompletion(result.Stdout)
 }
 
-func BrewPreviewCompletion(stdout []byte) Evidence {
+func BrewPreviewCompletion(stdout []byte) rules.Evidence {
 	if !utf8.Valid(stdout) {
-		return Unknown
+		return rules.Unknown
 	}
 	if _, _, present := ParseBrewCleanupOutput(string(stdout)); present {
-		return Absent
+		return rules.Absent
 	}
 	unknown := false
 	for line := range strings.SplitSeq(string(stdout), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "Would remove") || strings.HasPrefix(line, "Prune:") || strings.HasPrefix(line, "Removing:") {
-			return Absent
+			return rules.Absent
 		}
 		if line == "" || line == "Pruning symlinks..." {
 			continue
@@ -161,9 +162,9 @@ func BrewPreviewCompletion(stdout []byte) Evidence {
 		}
 	}
 	if unknown {
-		return Unknown
+		return rules.Unknown
 	}
-	return Confirmed
+	return rules.Confirmed
 }
 
 func recordBrewCleanup() {

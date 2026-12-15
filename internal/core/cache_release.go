@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -30,7 +31,7 @@ type CacheReleaseOutcome struct {
 
 func CacheReleaseEligible(item ScanItem) bool {
 	category := item.Category == UserCache || item.Category == BrowserCache || item.Category == Logs
-	return category && item.Recommended && (item.Busy == nil || !item.Busy.Unknown) && item.Operation == (Operation{Kind: OpContents}) && item.Disposal == Permanent && item.Identity != nil && len(item.Plans) != 0 && item.Rule.blocked == ""
+	return category && item.Recommended && (item.Busy == nil || !item.Busy.Unknown) && item.Operation == (Operation{Kind: OpContents}) && item.Disposal == cleaner.Permanent && item.Identity != nil && len(item.Plans) != 0 && item.Rule.blocked == ""
 }
 
 func freezeCacheReleaseItem(item ScanItem) ScanItem {
@@ -47,7 +48,7 @@ func freezeCacheReleaseItem(item ScanItem) ScanItem {
 }
 
 func validateCacheRelease(item ScanItem) error {
-	if !CacheReleaseEligible(item) || IsContentsProtected(item.Path) {
+	if !CacheReleaseEligible(item) || cleaner.IsContentsProtected(item.Path) {
 		return errors.New("cache-release-not-authorized")
 	}
 	if !item.Identity.Recheck(item.Path) {
@@ -98,11 +99,11 @@ func cacheConsentCovers(approved, current []CacheOccupant) bool {
 	return true
 }
 
-func ExecuteCacheRelease(plan CacheReleasePlan, force bool, progress *CleanProgress) (CacheReleaseOutcome, error) {
+func ExecuteCacheRelease(plan CacheReleasePlan, force bool, progress *cleaner.CleanProgress) (CacheReleaseOutcome, error) {
 	return executeCacheRelease(plan, force, progress, platform.CacheReleaseOccupants, platform.RequestCacheOwnerExit, 8*time.Second, CleanTargets)
 }
 
-func executeCacheRelease(plan CacheReleasePlan, force bool, progress *CleanProgress, probe func(string) ([]CacheOccupant, error), exit func(CacheOccupant, bool) error, wait time.Duration, clean func([]CleanTarget, *CleanProgress) CleanReport) (CacheReleaseOutcome, error) {
+func executeCacheRelease(plan CacheReleasePlan, force bool, progress *cleaner.CleanProgress, probe func(string) ([]CacheOccupant, error), exit func(CacheOccupant, bool) error, wait time.Duration, clean func([]CleanTarget, *cleaner.CleanProgress) CleanReport) (CacheReleaseOutcome, error) {
 	if progress == nil {
 		return CacheReleaseOutcome{}, errors.New("cache-progress-required")
 	}

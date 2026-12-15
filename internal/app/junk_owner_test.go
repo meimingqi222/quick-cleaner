@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -19,7 +20,7 @@ func TestJunkCleanKeepsCachesWhenOwnerCannotBeStopped(t *testing.T) {
 	}
 	r, q := testRoot(t)
 	r.settings.Language = core.English
-	rules, err := core.CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 )
 
@@ -46,7 +47,7 @@ func executeJunk(ctx context.Context, items []core.ScanItem, selected []bool, by
 		paths = append(paths, item.Path)
 		files += item.FileCount
 	}
-	p := core.NewCleanProgress(files, bytes)
+	p := cleaner.NewCleanProgress(files, bytes)
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -83,12 +84,12 @@ func executeJunk(ctx context.Context, items []core.ScanItem, selected []bool, by
 	return result
 }
 
-func cleanupOutcome(report core.CleanReport, p *core.CleanProgress) *cleanupReport {
+func cleanupOutcome(report core.CleanReport, p *cleaner.CleanProgress) *cleanupReport {
 	snap := p.Snapshot()
 	failed, skipped := p.SplitFailures(report.Failed)
 	result := &cleanupReport{
 		OK: report.OK, Skipped: report.Skipped,
-		Failed: failed, Manual: report.Manual, SkippedItems: append(append([]core.CleanFailure{}, report.SkippedItems...), skipped...),
+		Failed: failed, Manual: report.Manual, SkippedItems: append(append([]cleaner.CleanFailure{}, report.SkippedItems...), skipped...),
 		Remaining: report.RemainingLive, Executions: report.PlanExecutions,
 		DeletedFiles: snap.Files, FreedBytes: snap.Bytes,
 	}

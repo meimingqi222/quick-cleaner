@@ -1,15 +1,15 @@
 package main
 
 import (
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	appui "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
 func searchFixture(shell appui.Dashboard) (*appui.SearchPage, appui.SearchPageActions) {
 	s := &appui.SearchPage{Language: shell.Language, Ready: shell.Scanned, Indexing: shell.Scanning, GroupByKind: true}
-	var snapshot []core.TreeSnapshotEntry
+	var snapshot []diskindex.TreeSnapshotEntry
 	if shell.HasJunk {
-		snapshot = []core.TreeSnapshotEntry{
+		snapshot = []diskindex.TreeSnapshotEntry{
 			{Path: "/example/Projects", IsDir: true},
 			{Path: "/example/Downloads", IsDir: true},
 			{Path: "/example/Documents", IsDir: true},
@@ -24,7 +24,7 @@ func searchFixture(shell appui.Dashboard) (*appui.SearchPage, appui.SearchPageAc
 			{Path: "/example/Library/opaque", Size: 800},
 		}
 	}
-	index := core.SizeTreeFromSnapshot(core.VolumeFromMountPoint("/example"), snapshot)
+	index := diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint("/example"), snapshot)
 	refresh := func() {
 		s.Results = index.Search(s.Query, 500)
 		appui.SortSearchResults(s.Results, s.GroupByKind, s.SortColumn, s.Ascending)

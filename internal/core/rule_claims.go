@@ -1,6 +1,8 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -13,11 +15,11 @@ type RuleClaims struct {
 	children map[string]map[string]bool
 }
 
-func CollectRuleClaims(snapshot *RuleSnapshot, roots map[string]string, osName string) RuleClaims {
+func CollectRuleClaims(snapshot *rules.RuleSnapshot, roots map[string]string, osName string) RuleClaims {
 	c := RuleClaims{owned: map[string]bool{}, children: map[string]map[string]bool{}}
 	claim := func(path string) {
-		c.owned[Norm(path)] = true
-		parent := Norm(filepath.Dir(path))
+		c.owned[cleaner.Norm(path)] = true
+		parent := cleaner.Norm(filepath.Dir(path))
 		if c.children[parent] == nil {
 			c.children[parent] = map[string]bool{}
 		}
@@ -63,12 +65,12 @@ func CollectRuleClaims(snapshot *RuleSnapshot, roots map[string]string, osName s
 }
 
 func (c RuleClaims) Owns(dir, name string) bool {
-	return c.owned[Norm(filepath.Join(dir, name))]
+	return c.owned[cleaner.Norm(filepath.Join(dir, name))]
 }
 
 func (c RuleClaims) ClaimedChildren(dir, name string) []string {
 	var out []string
-	for child := range c.children[Norm(filepath.Join(dir, name))] {
+	for child := range c.children[cleaner.Norm(filepath.Join(dir, name))] {
 		out = append(out, child)
 	}
 	sort.Strings(out)

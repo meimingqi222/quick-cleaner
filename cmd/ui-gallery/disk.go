@@ -1,12 +1,12 @@
 package main
 
 import (
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	appui "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
 func diskFixture(shell appui.Dashboard, files, details bool) (*appui.DiskPage, appui.DiskPageActions) {
-	v := core.VolumeFromMountPoint("/")
+	v := diskindex.VolumeFromMountPoint("/")
 	space := &appui.DiskPageSpace{Total: 512 << 30, Free: 128 << 30}
 	s := &appui.DiskPage{Language: shell.Language, Volume: v, Space: space, Volumes: []appui.DiskPageVolume{{ID: v, Space: space}},
 		Loaded: shell.Scanned, Scanning: shell.Scanning, Cleaning: shell.Cleaning, ToRecycleBin: true}
@@ -16,7 +16,7 @@ func diskFixture(shell appui.Dashboard, files, details bool) (*appui.DiskPage, a
 	if details {
 		s.Stale = true
 	}
-	entries := []core.TreeIndexEntry{{IsDir: true, Used: true},
+	entries := []diskindex.TreeIndexEntry{{IsDir: true, Used: true},
 		{Parent: 0, Name: "Projects", IsDir: true, Used: true},
 		{Parent: 1, Name: "main.go", Size: 8 << 20, Used: true},
 		{Parent: 1, Name: "archive.zip", Size: 40 << 30, Used: true},
@@ -27,7 +27,7 @@ func diskFixture(shell appui.Dashboard, files, details bool) (*appui.DiskPage, a
 	if !shell.HasJunk {
 		entries = entries[:1]
 	}
-	tree := core.NewSizeTree(v, entries)
+	tree := diskindex.NewSizeTree(v, entries)
 	current := uint32(0)
 	selected := map[uint32]bool{}
 	refresh := func() {

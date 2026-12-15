@@ -14,8 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type junkOptions struct {
@@ -38,7 +40,7 @@ type planRow struct {
 	Blocked     string                 `json:"blocked,omitempty"`
 	Busy        *core.Busy             `json:"busy,omitempty"`
 	Operation   core.Operation         `json:"operation"`
-	Disposal    core.Disposal          `json:"disposal"`
+	Disposal    cleaner.Disposal       `json:"disposal"`
 	Rules       []core.RuleObservation `json:"rules,omitempty"`
 	Plans       []planPreview          `json:"plans,omitempty"`
 }
@@ -52,21 +54,21 @@ type targetPreview struct {
 	Path       string                   `json:"path"`
 	Scope      core.TargetScope         `json:"scope"`
 	Completion core.CompletionCondition `json:"completion"`
-	Disposal   core.Disposal            `json:"disposal"`
+	Disposal   cleaner.Disposal         `json:"disposal"`
 }
 
 type cleanupReport struct {
-	OK             uint                  `json:"ok"`
-	Skipped        uint                  `json:"skipped"`
-	Failed         []core.CleanFailure   `json:"failed"`
-	Manual         []core.CleanFailure   `json:"manual"`
-	SkippedItems   []core.CleanFailure   `json:"skipped_items"`
-	Failures       []core.TargetFailInfo `json:"target_failures"`
-	SkippedTargets []core.TargetFailInfo `json:"skipped_targets"`
-	Remaining      []core.RemainingLive  `json:"remaining"`
-	Executions     []core.PlanExecution  `json:"executions"`
-	DeletedFiles   uint64                `json:"deleted_files"`
-	FreedBytes     uint64                `json:"freed_bytes"`
+	OK             uint                     `json:"ok"`
+	Skipped        uint                     `json:"skipped"`
+	Failed         []cleaner.CleanFailure   `json:"failed"`
+	Manual         []cleaner.CleanFailure   `json:"manual"`
+	SkippedItems   []cleaner.CleanFailure   `json:"skipped_items"`
+	Failures       []cleaner.TargetFailInfo `json:"target_failures"`
+	SkippedTargets []cleaner.TargetFailInfo `json:"skipped_targets"`
+	Remaining      []cleaner.RemainingLive  `json:"remaining"`
+	Executions     []core.PlanExecution     `json:"executions"`
+	DeletedFiles   uint64                   `json:"deleted_files"`
+	FreedBytes     uint64                   `json:"freed_bytes"`
 	// RunningApps lists owner apps found running; Closed says whether they
 	// were asked to quit (--close-apps) or their caches were left out.
 	RunningApps []runningAppReport `json:"running_apps,omitempty"`
@@ -159,8 +161,8 @@ func runJunk(parent context.Context, args []string, out, errOut io.Writer) (int,
 	}
 	if action == "categories" {
 		type categoryRow struct {
-			ID     core.CategoryID     `json:"id"`
-			Policy core.CategoryPolicy `json:"policy"`
+			ID     core.CategoryID      `json:"id"`
+			Policy rules.CategoryPolicy `json:"policy"`
 		}
 		rows := []categoryRow{}
 		for _, id := range core.AllCategories() {
@@ -193,9 +195,9 @@ func runJunk(parent context.Context, args []string, out, errOut io.Writer) (int,
 	if err != nil {
 		return ExitError, err
 	}
-	oldWhitelist := core.CurrentWhitelist()
-	defer core.ReloadWhitelist(oldWhitelist)
-	if !core.ReloadWhitelist(append(slices.Clone(settings.Whitelist), o.excludes...)) {
+	oldWhitelist := cleaner.CurrentWhitelist()
+	defer cleaner.ReloadWhitelist(oldWhitelist)
+	if !cleaner.ReloadWhitelist(append(slices.Clone(settings.Whitelist), o.excludes...)) {
 		return ExitError, errors.New("exclusions could not be fully resolved")
 	}
 	home, ok := platform.UserHome()
@@ -281,7 +283,7 @@ func runJunk(parent context.Context, args []string, out, errOut io.Writer) (int,
 }
 
 func scanJunk(ctx context.Context, home string, settings core.Settings, o junkOptions) ([]core.ScanItem, bool, error) {
-	rules, err := core.CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		return nil, false, err
 	}
@@ -346,7 +348,7 @@ func targetKey(path string) string {
 		path = abs
 	}
 	if runtime.GOOS == "windows" {
-		return core.Norm(path)
+		return cleaner.Norm(path)
 	}
 	return filepath.Clean(path)
 }

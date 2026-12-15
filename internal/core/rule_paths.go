@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // An empty root is unavailable, not permission to substitute the process user.
@@ -47,7 +49,7 @@ func rulePlatform() string {
 
 // RuleTargets combines fixed, directory and version declarations before
 // normalization, preserving constraints contributed by overlapping rules.
-func RuleTargets(snapshot *RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
+func RuleTargets(snapshot *rules.RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
 	targets := RulePathTargets(snapshot, roots, osName)
 	targets = append(targets, RuleDirectoryTargets(snapshot, roots, osName)...)
 	targets = append(targets, RuleVersionTargets(snapshot, roots, osName)...)
@@ -56,7 +58,7 @@ func RuleTargets(snapshot *RuleSnapshot, roots map[string]string, osName string)
 
 // RulePathTargets expands only fixed declarations. Directory selection and
 // provider discovery are independent inputs to NormalizeScanTargets.
-func RulePathTargets(snapshot *RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
+func RulePathTargets(snapshot *rules.RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
 	var targets []ScanTarget
 	for _, definition := range snapshot.Bundle.Rules {
 		if definition.Platform != "all" && definition.Platform != osName {
@@ -76,13 +78,13 @@ func RulePathTargets(snapshot *RuleSnapshot, roots map[string]string, osName str
 				ref = NewRuleRef(snapshot, definition.ID, root)
 				observed[root] = ref
 			}
-			if ref.observation.Detected != Confirmed {
+			if ref.observation.Detected != rules.Confirmed {
 				continue
 			}
 			paths := []string{"."}
 			if entry.Root != "user_temp" || entry.Path != "." {
 				var err error
-				paths, err = ExpandRulePaths(entry.Path, ref.observation.Variables)
+				paths, err = rules.ExpandRulePaths(entry.Path, ref.observation.Variables)
 				if err != nil {
 					continue
 				}
@@ -90,14 +92,14 @@ func RulePathTargets(snapshot *RuleSnapshot, roots map[string]string, osName str
 			for _, relative := range paths {
 				path := filepath.Join(root, strings.ReplaceAll(relative, `\`, "/"))
 				if len(definition.Variables) > 0 {
-					confined, err := ConfinedRulePath(root, path)
+					confined, err := rules.ConfinedRulePath(root, path)
 					if err != nil || !confined {
 						continue
 					}
 				}
-				protected := IsProtectedResidualPath(path)
+				protected := cleaner.IsProtectedResidualPath(path)
 				if entry.Operation == "contents" {
-					protected = IsContentsProtected(path)
+					protected = cleaner.IsContentsProtected(path)
 				}
 				if protected {
 					continue

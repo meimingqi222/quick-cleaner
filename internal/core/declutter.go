@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -59,21 +61,21 @@ func formatTimestampDate(seconds uint64) string {
 	return formatted
 }
 
-func declutterExtension(s *RuleSnapshot, policy, path string) bool {
+func declutterExtension(s *rules.RuleSnapshot, policy, path string) bool {
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
 	return slices.Contains(s.List("engine", policy), ext)
 }
 
 // The caller supplies the trusted download folder, including redirection.
 // Discovery is read-only; selected paths use the existing arbitrary/trash route.
-func ScanDownloads(ctx context.Context, s *RuleSnapshot, dir string, query FileIndexQuery) []DownloadItem {
+func ScanDownloads(ctx context.Context, s *rules.RuleSnapshot, dir string, query diskindex.FileIndexQuery) []DownloadItem {
 	if dir == "" {
 		return nil
 	}
 	if query == nil {
-		query = NewFSIndexEngine(nil)
+		query = diskindex.NewFSIndexEngine(nil)
 	}
-	files := query.QueryFiles(ctx, NewQueryFilter([]string{dir}).WithMaxDepth(int(s.Number("engine", "download_max_depth", 4))))
+	files := query.QueryFiles(ctx, diskindex.NewQueryFilter([]string{dir}).WithMaxDepth(int(s.Number("engine", "download_max_depth", 4))))
 	now := uint64(max(0, time.Now().Unix()))
 	var items []DownloadItem
 	for _, file := range files {
@@ -97,9 +99,9 @@ func ScanDownloads(ctx context.Context, s *RuleSnapshot, dir string, query FileI
 	return items
 }
 
-func ScanLargeOldFiles(ctx context.Context, s *RuleSnapshot, roots []string, minSize uint64, query FileIndexQuery) []LargeFileItem {
+func ScanLargeOldFiles(ctx context.Context, s *rules.RuleSnapshot, roots []string, minSize uint64, query diskindex.FileIndexQuery) []LargeFileItem {
 	if query == nil {
-		query = NewFSIndexEngine(nil)
+		query = diskindex.NewFSIndexEngine(nil)
 	}
 	files := query.QueryLargeFiles(ctx, roots, minSize, int(s.Number("engine", "large_result_limit", 500)))
 	now := uint64(max(0, time.Now().Unix()))

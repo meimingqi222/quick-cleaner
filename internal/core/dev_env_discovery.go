@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -28,7 +29,7 @@ func DiscoverDevAssetsWith(run DevToolRunner) DevDiscoveryResult {
 	for _, group := range groups {
 		kept := (*group)[:0]
 		for _, item := range *group {
-			key := Norm(item.Path)
+			key := cleaner.Norm(item.Path)
 			if seen[key] {
 				continue
 			}
@@ -40,7 +41,7 @@ func DiscoverDevAssetsWith(run DevToolRunner) DevDiscoveryResult {
 	}
 	total, sizes := MeasureBatchStorage(dirs)
 	out.Total = total
-	busy := SpotCheckInUse(dirs)
+	busy := cleaner.SpotCheckInUse(dirs)
 	i := 0
 	for _, group := range groups {
 		for j := range *group {
@@ -67,12 +68,12 @@ func CondaEnvironments(run DevToolRunner) []DevAssetItem {
 	}
 	active := ""
 	if p, ok := os.LookupEnv("CONDA_PREFIX"); ok {
-		active = Norm(p)
+		active = cleaner.Norm(p)
 	}
 	var items []DevAssetItem
 	seen := map[string]bool{}
 	push := func(p string, base bool, source AssetSource) {
-		key := Norm(p)
+		key := cleaner.Norm(p)
 		if seen[key] {
 			return
 		}
@@ -81,7 +82,7 @@ func CondaEnvironments(run DevToolRunner) []DevAssetItem {
 	}
 	if e == "" {
 		for _, p := range inv.Envs {
-			push(p, inv.RootPrefix != nil && Norm(*inv.RootPrefix) == Norm(p), AssetTool)
+			push(p, inv.RootPrefix != nil && cleaner.Norm(*inv.RootPrefix) == cleaner.Norm(p), AssetTool)
 		}
 	} else {
 		for _, root := range commonCondaRoots() {
@@ -165,7 +166,7 @@ func condaItem(path string, base bool, source AssetSource, active string) DevAss
 		kind.PackageCount = &count
 		evidence = devEvidence(filepath.Join(meta, "history"), TimeCondaTransaction)
 	}
-	return DevAssetItem{ID: "conda:" + Norm(path), Kind: kind, Path: path, LastChange: evidence, IsActiveEnv: active != "" && active == Norm(path), Source: source}
+	return DevAssetItem{ID: "conda:" + cleaner.Norm(path), Kind: kind, Path: path, LastChange: evidence, IsActiveEnv: active != "" && active == cleaner.Norm(path), Source: source}
 }
 
 func NodeGlobalPackages(run DevToolRunner) []DevAssetItem {

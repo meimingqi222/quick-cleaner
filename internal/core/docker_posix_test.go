@@ -4,6 +4,8 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,12 +47,12 @@ printf 'aaaaaaaaaaaa|example/app|keep|<none>|1MB\n'
 			t.Setenv("PATH", root)
 			t.Setenv("QC_DOCKER_ROOT", root)
 			t.Setenv("QC_DOCKER_MODE", mode)
-			s, err := CurrentRules()
+			s, err := rules.CurrentRules()
 			if err != nil {
 				t.Fatal(err)
 			}
 			targets := DockerScanTargets(s)
-			if len(targets) != 2 || targets[0].Recommended || targets[0].Category != DockerImages || targets[0].Disposal != Permanent || targets[0].SizeHint == nil || *targets[0].SizeHint != 1000000 {
+			if len(targets) != 2 || targets[0].Recommended || targets[0].Category != DockerImages || targets[0].Disposal != cleaner.Permanent || targets[0].SizeHint == nil || *targets[0].SizeHint != 1000000 {
 				t.Fatalf("provider: %+v", targets)
 			}
 			categories := ScanFixed(context.Background(), targets, nil)
@@ -70,13 +72,13 @@ printf 'aaaaaaaaaaaa|example/app|keep|<none>|1MB\n'
 				if mode == "invalid" {
 					reference = "--force"
 				}
-				item := ScanItem{Path: DockerImagePath(reference), Rule: EngineRuleRef(), Operation: Operation{Kind: OpDocker, Reference: reference}, Disposal: Permanent, Size: 1000000}
+				item := ScanItem{Path: DockerImagePath(reference), Rule: EngineRuleRef(), Operation: Operation{Kind: OpDocker, Reference: reference}, Disposal: cleaner.Permanent, Size: 1000000}
 				if mode == "recycle" {
-					item.Disposal = RecycleBin
+					item.Disposal = cleaner.RecycleBin
 				}
 				selected = item.FreezePlan().CleanTarget()
 			}
-			progress := NewCleanProgress(1, 1000000)
+			progress := cleaner.NewCleanProgress(1, 1000000)
 			if mode == "cancelled" {
 				progress.RequestCancel()
 			}

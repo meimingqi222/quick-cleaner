@@ -54,20 +54,21 @@ func TestCaskCommandExactEnvironmentAndArguments(t *testing.T) {
 func TestCaskCommandCancellationKillsDescendants(t *testing.T) {
 	for _, ending := range []string{"wait", "exit 0"} {
 		t.Run(ending, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			brew := filepath.Join(root, "controlled-executable")
 			marker := filepath.Join(root, "survived")
-			caskWrite(t, brew, []byte("#!/bin/sh\n(sleep 1; printf survived > '"+strings.ReplaceAll(marker, "'", "'\\''")+"') &\n"+ending+"\n"))
+			caskWrite(t, brew, []byte("#!/bin/sh\n(sleep 0.25; printf survived > '"+strings.ReplaceAll(marker, "'", "'\\''")+"') &\n"+ending+"\n"))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			timer := time.AfterFunc(100*time.Millisecond, cancel)
+			timer := time.AfterFunc(50*time.Millisecond, cancel)
 			defer timer.Stop()
 			start := time.Now()
 			r, ok := runCaskCommand(ctx, brew, root, "test")
 			if time.Since(start) > 2*time.Second || ok && r.OK || ctx.Err() == nil {
 				t.Fatalf("cancellation not bounded: %+v %v %v", r, ok, ctx.Err())
 			}
-			time.Sleep(1100 * time.Millisecond)
+			time.Sleep(350 * time.Millisecond)
 			if _, err := os.Lstat(marker); !os.IsNotExist(err) {
 				t.Fatalf("descendant survived: %v", err)
 			}

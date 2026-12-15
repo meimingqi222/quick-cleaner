@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
 type diskCopy struct {
@@ -56,7 +57,7 @@ func diskLoadingSub(lang Language, windows bool) string {
 	return "Scanning file hierarchy and sizes, please wait"
 }
 
-func (s DiskPage) volumeLabel(v core.VolumeID) string {
+func (s DiskPage) volumeLabel(v diskindex.VolumeID) string {
 	raw := v.Display()
 	if s.Windows {
 		return diskChoose(s.Language, raw+" 盘", "Drive "+raw)

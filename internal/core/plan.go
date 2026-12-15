@@ -3,14 +3,16 @@ package core
 import (
 	"errors"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 )
 
 type PlannedTarget struct {
 	Path      string
 	Operation Operation
-	Identity  *TargetIdentity
-	Disposal  Disposal
+	Identity  *cleaner.TargetIdentity
+	Disposal  cleaner.Disposal
 }
 
 type TargetScope struct {
@@ -89,7 +91,7 @@ type PlanAction struct {
 	Kind         string               `json:"kind"`
 	Operation    *Operation           `json:"operation,omitempty"`
 	Condition    *CompletionCondition `json:"condition,omitempty"`
-	Action       SourceAction         `json:"action,omitempty"`
+	Action       rules.SourceAction   `json:"action,omitempty"`
 	Registration string               `json:"registration,omitempty"`
 }
 type PlanStep struct {
@@ -121,7 +123,7 @@ func NewCleanupPlan(rule RuleRef, targets []PlannedTarget) *CleanupPlan {
 		p.targets[i] = t
 	}
 	for _, o := range rule.Observations() {
-		if o.Detected != Confirmed {
+		if o.Detected != rules.Confirmed {
 			p.blocked = append(p.blocked, "Scan ownership evidence absent or unknown: "+o.RuleID)
 		}
 	}
@@ -213,7 +215,7 @@ func (p *CleanupPlan) Steps() []PlanStep {
 		if op.Kind == OpOfficialUninstall && p.rule.snapshot != nil {
 			if d := p.rule.snapshot.Definition(p.rule.id); d != nil && d.App != nil {
 				actions = nil
-				for _, a := range []SourceAction{"revalidate", "official_operation", "supplement_cleanup", "verify_completion", "remove_recovery_records"} {
+				for _, a := range []rules.SourceAction{"revalidate", "official_operation", "supplement_cleanup", "verify_completion", "remove_recovery_records"} {
 					actions = append(actions, PlanAction{Kind: "source_lifecycle", Action: a})
 				}
 			}
@@ -231,7 +233,7 @@ func (p *CleanupPlan) Steps() []PlanStep {
 	return steps
 }
 
-func (p *CleanupPlan) ValidateBinding(path string, operation Operation, disposal Disposal, identity *TargetIdentity) error {
+func (p *CleanupPlan) ValidateBinding(path string, operation Operation, disposal cleaner.Disposal, identity *cleaner.TargetIdentity) error {
 	for _, t := range p.targets {
 		idsMatch := t.Identity == nil && identity == nil || t.Identity != nil && identity != nil && *t.Identity == *identity
 		if t.Operation.TargetKey(t.Path) == operation.TargetKey(path) && t.Operation == operation && t.Disposal == disposal && idsMatch {
@@ -264,9 +266,9 @@ func (p *CleanupPlan) Validate() error {
 			return err
 		}
 		if t.Operation.IsFilesystemBacked() {
-			protected := IsProtected(t.Path)
+			protected := cleaner.IsProtected(t.Path)
 			if t.Operation.Kind == OpContents {
-				protected = IsContentsProtected(t.Path)
+				protected = cleaner.IsContentsProtected(t.Path)
 			}
 			if protected {
 				return errors.New("Protected target")
@@ -277,20 +279,20 @@ func (p *CleanupPlan) Validate() error {
 			if !t.Identity.Recheck(t.Path) {
 				return errors.New("Target identity changed or unavailable")
 			}
-			n := Norm(t.Path)
+			n := cleaner.Norm(t.Path)
 			for _, keep := range preserve {
-				if atOrUnder(n, Norm(keep)) {
+				if cleaner.AtOrUnder(n, cleaner.Norm(keep)) {
 					return fmt.Errorf("Target is inside a preserved path: %s", keep)
 				}
 			}
 			for _, keep := range preserve {
-				if atOrUnder(Norm(keep), n) {
+				if cleaner.AtOrUnder(cleaner.Norm(keep), n) {
 					return fmt.Errorf("Target covers a preserved path: %s", keep)
 				}
 			}
 		}
 		for _, other := range p.targets[:i] {
-			if Norm(t.Path) == Norm(other.Path) && t.Operation != other.Operation {
+			if cleaner.Norm(t.Path) == cleaner.Norm(other.Path) && t.Operation != other.Operation {
 				return errors.New("Conflicting target operations")
 			}
 		}
@@ -316,33 +318,33 @@ func (p *CleanupPlan) Explanation() map[string]any {
 
 // FilesystemCompletion requires positive evidence. An unreadable path is not
 // absent, and an unreadable directory is not empty.
-func FilesystemCompletion(condition CompletionCondition) Evidence {
+func FilesystemCompletion(condition CompletionCondition) rules.Evidence {
 	switch condition.Kind {
 	case "path_absent":
 		_, err := os.Lstat(condition.Path)
 		if os.IsNotExist(err) {
-			return Confirmed
+			return rules.Confirmed
 		}
 		if err != nil {
-			return Unknown
+			return rules.Unknown
 		}
-		return Absent
+		return rules.Absent
 	case "contents_empty":
 		md, err := os.Lstat(condition.Path)
-		if err != nil || ruleEvidenceLink(md) || !md.IsDir() {
-			return Unknown
+		if err != nil || cleaner.IsLink(md) || !md.IsDir() {
+			return rules.Unknown
 		}
-		if _, ok := CaptureIdentity(condition.Path); !ok {
-			return Unknown
+		if _, ok := cleaner.CaptureIdentity(condition.Path); !ok {
+			return rules.Unknown
 		}
 		entries, err := os.ReadDir(condition.Path)
 		if err != nil {
-			return Unknown
+			return rules.Unknown
 		}
 		if len(entries) == 0 {
-			return Confirmed
+			return rules.Confirmed
 		}
-		return Absent
+		return rules.Absent
 	}
-	return Unknown
+	return rules.Unknown
 }

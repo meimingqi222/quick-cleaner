@@ -3,29 +3,31 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"path/filepath"
 	"reflect"
 	"strings"
 )
 
 type RuleObservation struct {
-	RuleID         string              `json:"rule_id"`
-	RuleVersion    uint32              `json:"rule_version"`
-	Schema         uint32              `json:"schema"`
-	Sequence       uint64              `json:"sequence"`
-	Scope          string              `json:"scope"`
-	Variables      VariableValues      `json:"variables"`
-	Facts          map[string]Evidence `json:"facts"`
-	Detected       Evidence            `json:"detected"`
-	ProviderKey    string              `json:"provider_key,omitempty"`
-	ProviderPolicy *ProviderPolicy     `json:"provider_policy,omitempty"`
-	VersionGuard   *VersionGuard       `json:"version_guard,omitempty"`
+	RuleID         string                    `json:"rule_id"`
+	RuleVersion    uint32                    `json:"rule_version"`
+	Schema         uint32                    `json:"schema"`
+	Sequence       uint64                    `json:"sequence"`
+	Scope          string                    `json:"scope"`
+	Variables      rules.VariableValues      `json:"variables"`
+	Facts          map[string]rules.Evidence `json:"facts"`
+	Detected       rules.Evidence            `json:"detected"`
+	ProviderKey    string                    `json:"provider_key,omitempty"`
+	ProviderPolicy *rules.ProviderPolicy     `json:"provider_policy,omitempty"`
+	VersionGuard   *VersionGuard             `json:"version_guard,omitempty"`
 }
 
 // Private captured state cannot be reconstructed from a diagnostic JSON export.
 type RuleRef struct {
-	snapshot     *RuleSnapshot
-	origin       *RuleSnapshot
+	snapshot     *rules.RuleSnapshot
+	origin       *rules.RuleSnapshot
 	id, scope    string
 	contributors []RuleRef
 	blocked      string
@@ -44,11 +46,11 @@ func clonePlanValue[T any](v T) T { return ClonePlanValue(v) }
 
 // The enumeration wrapper is local to one scan. Returned refs hold only the
 // plain frozen snapshot and original identity, preserving Merge semantics.
-func captureRuleSnapshot(source *RuleSnapshot) *RuleSnapshot {
+func captureRuleSnapshot(source *rules.RuleSnapshot) *rules.RuleSnapshot {
 	return source.Capture()
 }
 
-func NewRuleRef(snapshot *RuleSnapshot, id, scope string) RuleRef {
+func NewRuleRef(snapshot *rules.RuleSnapshot, id, scope string) RuleRef {
 	r := RuleRef{origin: snapshot, id: id, scope: scope}
 	if snapshot == nil {
 		r.blocked = "Missing rule snapshot"
@@ -57,14 +59,14 @@ func NewRuleRef(snapshot *RuleSnapshot, id, scope string) RuleRef {
 	if origin, frozen, ok := snapshot.CaptureParts(); ok {
 		r.origin, r.snapshot = origin, frozen
 	} else {
-		r.snapshot = &RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
+		r.snapshot = &rules.RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
 	}
 	d := r.snapshot.Definition(id)
 	if d == nil {
 		r.blocked = "Unknown rule: " + id
 		return r
 	}
-	o := RuleObservation{RuleID: id, RuleVersion: d.Version, Schema: snapshot.Bundle.Schema, Sequence: snapshot.Bundle.Sequence, Scope: scope, Detected: Confirmed}
+	o := RuleObservation{RuleID: id, RuleVersion: d.Version, Schema: snapshot.Bundle.Schema, Sequence: snapshot.Bundle.Sequence, Scope: scope, Detected: rules.Confirmed}
 	if scope != "" {
 		o.Variables, o.Facts = d.EvidenceAt(scope)
 	}
@@ -74,9 +76,9 @@ func NewRuleRef(snapshot *RuleSnapshot, id, scope string) RuleRef {
 	r.observation = o
 	return r
 }
-func EngineRuleRef() RuleRef { s, _ := CurrentRules(); return NewRuleRef(s, "engine", "") }
-func BuildRuleRef() RuleRef  { s, _ := CurrentRules(); return NewRuleRef(s, "build", "") }
-func ProviderRuleRef(snapshot *RuleSnapshot, id, key string) RuleRef {
+func EngineRuleRef() RuleRef { s, _ := rules.CurrentRules(); return NewRuleRef(s, "engine", "") }
+func BuildRuleRef() RuleRef  { s, _ := rules.CurrentRules(); return NewRuleRef(s, "build", "") }
+func ProviderRuleRef(snapshot *rules.RuleSnapshot, id, key string) RuleRef {
 	r := NewRuleRef(snapshot, id, "")
 	if r.snapshot == nil {
 		return r
@@ -104,12 +106,12 @@ func (r RuleRef) BlockedReason() string {
 	return ""
 }
 
-func (r RuleRef) ID() string                   { return r.id }
-func (r RuleRef) Origin() *RuleSnapshot        { return r.origin }
-func (r RuleRef) Snapshot() *RuleSnapshot      { return r.snapshot }
-func (r RuleRef) Scope() string                { return r.scope }
-func (r RuleRef) ContributorsCount() int       { return len(r.contributors) }
-func (r RuleRef) Observation() RuleObservation { return clonePlanValue(r.observation) }
+func (r RuleRef) ID() string                    { return r.id }
+func (r RuleRef) Origin() *rules.RuleSnapshot   { return r.origin }
+func (r RuleRef) Snapshot() *rules.RuleSnapshot { return r.snapshot }
+func (r RuleRef) Scope() string                 { return r.scope }
+func (r RuleRef) ContributorsCount() int        { return len(r.contributors) }
+func (r RuleRef) Observation() RuleObservation  { return clonePlanValue(r.observation) }
 func (r RuleRef) Merge(other RuleRef) RuleRef {
 	if reflect.DeepEqual(r, other) {
 		return r
@@ -159,14 +161,14 @@ func (r RuleRef) preserved(live bool) []string {
 	}
 	values := r.observation.Variables
 	if live {
-		values = EvaluateRuleVariables(d.Variables, r.scope)
+		values = rules.EvaluateRuleVariables(d.Variables, r.scope)
 	}
 	templates := append([]string(nil), d.Preserve...)
 	if d.App != nil {
 		templates = append(templates, d.App.Preserve...)
 	}
 	for _, t := range templates {
-		paths, e := ExpandRulePaths(t, values)
+		paths, e := rules.ExpandRulePaths(t, values)
 		if e != nil {
 			out = append(out, r.scope)
 			continue
@@ -190,7 +192,7 @@ func (r RuleRef) Revalidate() error {
 	if d == nil {
 		return errors.New("Unknown rule")
 	}
-	if r.observation.Detected != Confirmed {
+	if r.observation.Detected != rules.Confirmed {
 		return errors.New("Scan ownership evidence absent or unknown")
 	}
 	for _, c := range r.contributors {
@@ -206,16 +208,16 @@ func (r RuleRef) Revalidate() error {
 	if r.scope == "" && (len(d.Variables) > 0 || d.Detect != nil) {
 		return errors.New("Missing evidence scope")
 	}
-	if d.Detect != nil && d.MatchesAt(r.scope) != Confirmed {
+	if d.Detect != nil && d.MatchesAt(r.scope) != rules.Confirmed {
 		return errors.New("Ownership evidence changed or unavailable")
 	}
-	values := EvaluateRuleVariables(d.Variables, r.scope)
+	values := rules.EvaluateRuleVariables(d.Variables, r.scope)
 	templates := append([]string(nil), d.Preserve...)
 	if d.App != nil {
 		templates = append(templates, d.App.Preserve...)
 	}
 	for _, t := range templates {
-		if _, e := ExpandRulePaths(t, values); e != nil {
+		if _, e := rules.ExpandRulePaths(t, values); e != nil {
 			return e
 		}
 	}
@@ -235,15 +237,15 @@ func (r RuleRef) Authorizes(path string) error {
 		return nil
 	}
 	// Both observed and current membership must authorize; later additions cannot widen a scan.
-	for _, values := range []VariableValues{r.observation.Variables, EvaluateRuleVariables(d.Variables, r.scope)} {
+	for _, values := range []rules.VariableValues{r.observation.Variables, rules.EvaluateRuleVariables(d.Variables, r.scope)} {
 		ok := false
 		for _, entry := range d.Entries {
-			paths, e := ExpandRulePaths(entry.Path, values)
+			paths, e := rules.ExpandRulePaths(entry.Path, values)
 			if e != nil {
 				continue
 			}
 			for _, p := range paths {
-				if Norm(filepath.Join(r.scope, strings.ReplaceAll(p, `\`, "/"))) == Norm(path) {
+				if cleaner.Norm(filepath.Join(r.scope, strings.ReplaceAll(p, `\`, "/"))) == cleaner.Norm(path) {
 					ok = true
 				}
 			}

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
@@ -23,11 +25,11 @@ type CodeRoot struct {
 
 // CodeRoots takes trusted user/volume roots; it never substitutes the elevated
 // process's home. Volume acquisition remains the platform's responsibility.
-func CodeRoots(home string, volumes []VolumeID) []CodeRoot {
+func CodeRoots(home string, volumes []diskindex.VolumeID) []CodeRoot {
 	names := []string{"code", "dev", "src", "source", "projects", "project", "repos", "repo", "work", "workspace", "workspaces", "git", "github", "gitee", "developer"}
 	var roots []CodeRoot
 	add := func(path string, depth int) {
-		if md, err := os.Lstat(path); err == nil && md.IsDir() && !ruleEvidenceLink(md) {
+		if md, err := os.Lstat(path); err == nil && md.IsDir() && !cleaner.IsLink(md) {
 			roots = append(roots, CodeRoot{path, depth})
 		}
 	}
@@ -48,15 +50,15 @@ func CodeRoots(home string, volumes []VolumeID) []CodeRoot {
 	return slices.CompactFunc(roots, func(a, b CodeRoot) bool { return a.Path == b.Path })
 }
 
-func buildCandidateAllowed(path string, marker BuildMarker) bool {
+func buildCandidateAllowed(path string, marker rules.BuildMarker) bool {
 	return buildCandidateAllowedWith(path, marker, os.Stat)
 }
 
-func buildCandidateAllowedWith(path string, marker BuildMarker, stat func(string) (os.FileInfo, error)) bool {
+func buildCandidateAllowedWith(path string, marker rules.BuildMarker, stat func(string) (os.FileInfo, error)) bool {
 	if stat == nil {
 		stat = os.Stat
 	}
-	if IsProtectedResidualPath(path) || developmentInstallationLexical(path) {
+	if cleaner.IsProtectedResidualPath(path) || cleaner.DevelopmentInstallationLexical(path) {
 		return false
 	}
 	parent := filepath.Dir(path)
@@ -103,14 +105,14 @@ func buildCandidateAllowedWith(path string, marker BuildMarker, stat func(string
 			return false
 		}
 	}
-	return !developmentInstallationAncestors(path, stat)
+	return !cleaner.DevelopmentInstallationAncestors(path, stat)
 }
 
 // treeNamesCacheDirTag is the indexed channel's name check. Rust opens
 // CACHEDIR.TAG only after the in-memory tree already lists that file.
 // A directory the tree does not name is not a tag, so the scan must not
 // CreateFile it. The walk channel has no tree and still opens the file.
-func treeNamesCacheDirTag(tree *SizeTree, dir uint32) bool {
+func treeNamesCacheDirTag(tree *diskindex.SizeTree, dir uint32) bool {
 	return tree.HasCacheDirTagFile(dir)
 }
 
@@ -148,7 +150,7 @@ func hasCacheDirectoryTag(anchor, dir string) bool {
 		return false
 	}
 	defer file.Close()
-	if ok, err := ConfinedRuleFile(anchor, path); !ok || err != nil {
+	if ok, err := rules.ConfinedRuleFile(anchor, path); !ok || err != nil {
 		return false
 	}
 	opened, err := file.Stat()
@@ -186,11 +188,11 @@ func buildSiblingMatches(files []string, required []string) bool {
 // DiscoverBuildArtifacts shares live project/install evidence across indexed
 // and bounded walking channels. Passing a tree reuses its measurements; it does
 // not acquire a native index. A hit (even one refused by evidence) stops descent.
-func DiscoverBuildArtifacts(ctx context.Context, s *RuleSnapshot, roots []CodeRoot, tree *SizeTree) []ScanItem {
+func DiscoverBuildArtifacts(ctx context.Context, s *rules.RuleSnapshot, roots []CodeRoot, tree *diskindex.SizeTree) []ScanItem {
 	return discoverBuildArtifacts(ctx, s, roots, tree, nil)
 }
 
-func discoverBuildArtifacts(ctx context.Context, s *RuleSnapshot, roots []CodeRoot, tree *SizeTree, covered func(string) bool) []ScanItem {
+func discoverBuildArtifacts(ctx context.Context, s *rules.RuleSnapshot, roots []CodeRoot, tree *diskindex.SizeTree, covered func(string) bool) []ScanItem {
 	if ctx.Err() != nil || s.Definition("build") == nil {
 		return nil
 	}
@@ -210,14 +212,14 @@ func discoverBuildArtifacts(ctx context.Context, s *RuleSnapshot, roots []CodeRo
 
 type walkHit struct {
 	anchor, path string
-	marker       BuildMarker
+	marker       rules.BuildMarker
 }
 
 // walkCollector owns one code root. Ancestor evidence is memoized for that
 // walk only; each hit is confined again without the memo before measurement.
 type walkCollector struct {
 	ctx     context.Context
-	rule    *RuleDefinition
+	rule    *rules.RuleDefinition
 	anchor  string
 	io      *discoverIO
 	hits    []walkHit
@@ -228,7 +230,7 @@ func (w *walkCollector) collect(dir string, depth, maxDepth int) {
 	if w.ctx.Err() != nil || depth > maxDepth || (w.covered != nil && w.covered(dir)) {
 		return
 	}
-	if ok, err := confinedRulePath(w.anchor, dir, false, w.io.Lstat, w.io.Eval); !ok || err != nil {
+	if ok, err := rules.ConfinedRulePathWith(w.anchor, dir, false, w.io.Lstat, w.io.Eval); !ok || err != nil {
 		return
 	}
 	file, err := os.Open(dir)
@@ -244,7 +246,7 @@ func (w *walkCollector) collect(dir string, depth, maxDepth int) {
 		}
 		for _, entry := range batch {
 			md, statErr := entry.Info()
-			if statErr != nil || ruleEvidenceLink(md) {
+			if statErr != nil || cleaner.IsLink(md) {
 				continue
 			}
 			if md.IsDir() {
@@ -271,7 +273,7 @@ func (w *walkCollector) collect(dir string, depth, maxDepth int) {
 		if skippedBuildDir(lower) {
 			continue
 		}
-		var marker *BuildMarker
+		var marker *rules.BuildMarker
 		for i := range w.rule.Markers {
 			m := &w.rule.Markers[i]
 			if m.Dir == lower && buildSiblingMatches(files, m.SiblingAny) {
@@ -283,7 +285,7 @@ func (w *walkCollector) collect(dir string, depth, maxDepth int) {
 			continue
 		}
 		if marker == nil && hasCacheDirectoryTag(w.anchor, child.path) {
-			marker = &BuildMarker{Dir: "<cachedir>", Zh: "缓存目录（CACHEDIR.TAG）", En: "Cache directory (CACHEDIR.TAG)"}
+			marker = &rules.BuildMarker{Dir: "<cachedir>", Zh: "缓存目录（CACHEDIR.TAG）", En: "Cache directory (CACHEDIR.TAG)"}
 		}
 		if marker == nil {
 			w.collect(child.path, depth+1, maxDepth)
@@ -297,7 +299,7 @@ func (w *walkCollector) collect(dir string, depth, maxDepth int) {
 
 // discoverWalked collects code roots concurrently and measures hits on one
 // shared worker budget, as Rust does with rayon. Output follows root order.
-func discoverWalked(ctx context.Context, ref RuleRef, rule *RuleDefinition, roots []CodeRoot, covered func(string) bool) []ScanItem {
+func discoverWalked(ctx context.Context, ref RuleRef, rule *rules.RuleDefinition, roots []CodeRoot, covered func(string) bool) []ScanItem {
 	workers := max(1, runtime.GOMAXPROCS(0))
 	perRoot := make([][]walkHit, len(roots))
 	boundedEach(ctx, len(roots), workers, func(i int) {
@@ -309,7 +311,7 @@ func discoverWalked(ctx context.Context, ref RuleRef, rule *RuleDefinition, root
 	var hits []walkHit
 	for _, list := range perRoot {
 		for _, hit := range list {
-			if key := Norm(hit.path); !seen[key] {
+			if key := cleaner.Norm(hit.path); !seen[key] {
 				seen[key] = true
 				hits = append(hits, hit)
 			}
@@ -319,14 +321,14 @@ func discoverWalked(ctx context.Context, ref RuleRef, rule *RuleDefinition, root
 	slots := make(chan struct{}, workers)
 	boundedEach(ctx, len(hits), workers, func(i int) {
 		hit := hits[i]
-		if ok, err := ConfinedRulePath(hit.anchor, hit.path); !ok || err != nil {
+		if ok, err := rules.ConfinedRulePath(hit.anchor, hit.path); !ok || err != nil {
 			return
 		}
-		identity, ok := CaptureIdentity(hit.path)
+		identity, ok := cleaner.CaptureIdentity(hit.path)
 		if !ok {
 			return
 		}
-		measurement, ok := measurePathShared(ctx, hit.path, slots)
+		measurement, ok := diskindex.MeasurePathShared(ctx, hit.path, slots)
 		if !ok || measurement.Size == 0 {
 			return
 		}
@@ -335,7 +337,7 @@ func discoverWalked(ctx context.Context, ref RuleRef, rule *RuleDefinition, root
 		if len(parts) > 3 {
 			short = `…\` + short
 		}
-		item := ScanItem{Rule: ref, Path: hit.path, Operation: Operation{Kind: OpTree}, Disposal: Permanent, Category: DevBuild, Label: NewText(hit.marker.Zh+" · "+short, hit.marker.En+" · "+short), Size: measurement.Size, FileCount: measurement.Files, LastModified: measurement.NewestMtime, Identity: &identity}
+		item := ScanItem{Rule: ref, Path: hit.path, Operation: Operation{Kind: OpTree}, Disposal: cleaner.Permanent, Category: DevBuild, Label: NewText(hit.marker.Zh+" · "+short, hit.marker.En+" · "+short), Size: measurement.Size, FileCount: measurement.Files, LastModified: measurement.NewestMtime, Identity: &identity}
 		frozen := item.FreezePlan()
 		items[i] = &frozen
 	})
@@ -374,7 +376,7 @@ func boundedEach(ctx context.Context, n, workers int, fn func(int)) {
 type indexedCandidate struct {
 	idx    uint32
 	path   string
-	marker *BuildMarker
+	marker *rules.BuildMarker
 }
 
 // discoverIndexed walks directory edges in memory first, then validates live
@@ -382,7 +384,7 @@ type indexedCandidate struct {
 // output order. File nodes stay out of this loop: the tag bitset is one
 // sequential pass, and sibling names are read only after a directory name
 // matches a marker.
-func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tree *SizeTree, maxDepth int) []ScanItem {
+func discoverIndexed(ctx context.Context, ref RuleRef, rule *rules.RuleDefinition, tree *diskindex.SizeTree, maxDepth int) []ScanItem {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -404,7 +406,7 @@ func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tre
 		if marker == nil && tagBit(tags, child) {
 			path := tree.PathOfWith(child, pathCache)
 			if hasCacheDirectoryTag(anchor, path) {
-				marker = &BuildMarker{Dir: "<cachedir>", Zh: "缓存目录（CACHEDIR.TAG）", En: "Cache directory (CACHEDIR.TAG)"}
+				marker = &rules.BuildMarker{Dir: "<cachedir>", Zh: "缓存目录（CACHEDIR.TAG）", En: "Cache directory (CACHEDIR.TAG)"}
 			}
 		}
 		if marker == nil {
@@ -416,10 +418,10 @@ func discoverIndexed(ctx context.Context, ref RuleRef, rule *RuleDefinition, tre
 			return
 		}
 		path := tree.PathOfWith(child, pathCache)
-		if IsProtectedResidualPath(path) || developmentInstallationLexical(path) {
+		if cleaner.IsProtectedResidualPath(path) || cleaner.DevelopmentInstallationLexical(path) {
 			return
 		}
-		norm := Norm(path)
+		norm := cleaner.Norm(path)
 		if seenPaths[norm] {
 			return
 		}
@@ -488,7 +490,7 @@ func tagBit(tags []uint64, idx uint32) bool {
 	return tags[word]&(1<<(idx&63)) != 0
 }
 
-func markerLeadBytes(markers []BuildMarker) (lead [256]bool, use bool) {
+func markerLeadBytes(markers []rules.BuildMarker) (lead [256]bool, use bool) {
 	use = true
 	for i := range markers {
 		dir := markers[i].Dir
@@ -515,7 +517,7 @@ const (
 )
 
 // classifyIndexedDir classifies live directory names zero-copy via MatchNodeName.
-func classifyIndexedDir(tree *SizeTree, parent, child uint32, markers []BuildMarker, filterLead bool, lead *[256]bool) (*BuildMarker, indexedDirAction) {
+func classifyIndexedDir(tree *diskindex.SizeTree, parent, child uint32, markers []rules.BuildMarker, filterLead bool, lead *[256]bool) (*rules.BuildMarker, indexedDirAction) {
 	var skip, stop bool
 	var matched [4]int
 	matchedN := 0
@@ -535,7 +537,7 @@ func classifyIndexedDir(tree *SizeTree, parent, child uint32, markers []BuildMar
 		}
 		if !filterLead || (len(name) > 0 && lead[name[0]]) {
 			for i := range markers {
-				if len(markers[i].Dir) == len(name) && asciiEqFoldBytes(name, markers[i].Dir) {
+				if len(markers[i].Dir) == len(name) && diskindex.ASCIIEqFoldBytes(name, markers[i].Dir) {
 					recordMarker(i)
 				}
 			}
@@ -583,32 +585,32 @@ func classifyIndexedDir(tree *SizeTree, parent, child uint32, markers []BuildMar
 }
 
 func skippedBuildDirBytes(name []byte) bool {
-	if len(name) > 4 && asciiEqFoldBytes(name[len(name)-4:], ".app") {
+	if len(name) > 4 && diskindex.ASCIIEqFoldBytes(name[len(name)-4:], ".app") {
 		return true
 	}
 	switch len(name) {
 	case 3:
-		return asciiEqFoldBytes(name, ".hg")
+		return diskindex.ASCIIEqFoldBytes(name, ".hg")
 	case 4:
-		return asciiEqFoldBytes(name, ".git") || asciiEqFoldBytes(name, ".svn") || asciiEqFoldBytes(name, ".nvm") || asciiEqFoldBytes(name, ".fnm")
+		return diskindex.ASCIIEqFoldBytes(name, ".git") || diskindex.ASCIIEqFoldBytes(name, ".svn") || diskindex.ASCIIEqFoldBytes(name, ".nvm") || diskindex.ASCIIEqFoldBytes(name, ".fnm")
 	case 6:
-		return asciiEqFoldBytes(name, ".volta")
+		return diskindex.ASCIIEqFoldBytes(name, ".volta")
 	case 7:
-		return asciiEqFoldBytes(name, "appdata") || asciiEqFoldBytes(name, "windows")
+		return diskindex.ASCIIEqFoldBytes(name, "appdata") || diskindex.ASCIIEqFoldBytes(name, "windows")
 	case 9:
-		return asciiEqFoldBytes(name, "anaconda3")
+		return diskindex.ASCIIEqFoldBytes(name, "anaconda3")
 	case 10:
-		return asciiEqFoldBytes(name, "miniconda3") || asciiEqFoldBytes(name, "miniforge3")
+		return diskindex.ASCIIEqFoldBytes(name, "miniconda3") || diskindex.ASCIIEqFoldBytes(name, "miniforge3")
 	case 11:
-		return asciiEqFoldBytes(name, "programdata") || asciiEqFoldBytes(name, ".npm-global")
+		return diskindex.ASCIIEqFoldBytes(name, "programdata") || diskindex.ASCIIEqFoldBytes(name, ".npm-global")
 	case 12:
-		return asciiEqFoldBytes(name, "$recycle.bin") || asciiEqFoldBytes(name, "onedrivetemp")
+		return diskindex.ASCIIEqFoldBytes(name, "$recycle.bin") || diskindex.ASCIIEqFoldBytes(name, "onedrivetemp")
 	case 13:
-		return asciiEqFoldBytes(name, "program files")
+		return diskindex.ASCIIEqFoldBytes(name, "program files")
 	case 19:
-		return asciiEqFoldBytes(name, "program files (x86)")
+		return diskindex.ASCIIEqFoldBytes(name, "program files (x86)")
 	case 25:
-		return asciiEqFoldBytes(name, "system volume information")
+		return diskindex.ASCIIEqFoldBytes(name, "system volume information")
 	default:
 		return false
 	}
@@ -617,11 +619,11 @@ func skippedBuildDirBytes(name []byte) bool {
 func stopsWithoutBuildSiblingBytes(name []byte) bool {
 	switch len(name) {
 	case 4:
-		return asciiEqFoldBytes(name, "venv")
+		return diskindex.ASCIIEqFoldBytes(name, "venv")
 	case 5:
-		return asciiEqFoldBytes(name, ".venv")
+		return diskindex.ASCIIEqFoldBytes(name, ".venv")
 	case 12:
-		return asciiEqFoldBytes(name, "node_modules")
+		return diskindex.ASCIIEqFoldBytes(name, "node_modules")
 	default:
 		return false
 	}
@@ -638,23 +640,23 @@ func ntfsMetaDirBytes(_ uint32, name []byte) bool {
 	if c != '$' && c != 'D' && c != 'd' && c != 'P' && c != 'p' && c != 'H' && c != 'h' && c != 'S' && c != 's' {
 		return false
 	}
-	if len(name) >= 4 && asciiEqFoldBytes(name[:4], "$mft") {
+	if len(name) >= 4 && diskindex.ASCIIEqFoldBytes(name[:4], "$mft") {
 		return true
 	}
-	if len(name) >= 13 && asciiEqFoldBytes(name[:13], "dumpstack.log") {
+	if len(name) >= 13 && diskindex.ASCIIEqFoldBytes(name[:13], "dumpstack.log") {
 		return true
 	}
 	switch len(name) {
 	case 5:
-		return asciiEqFoldBytes(name, "$boot")
+		return diskindex.ASCIIEqFoldBytes(name, "$boot")
 	case 7:
-		return asciiEqFoldBytes(name, "$volume") || asciiEqFoldBytes(name, "$bitmap") || asciiEqFoldBytes(name, "$secure") || asciiEqFoldBytes(name, "$upcase") || asciiEqFoldBytes(name, "$extend")
+		return diskindex.ASCIIEqFoldBytes(name, "$volume") || diskindex.ASCIIEqFoldBytes(name, "$bitmap") || diskindex.ASCIIEqFoldBytes(name, "$secure") || diskindex.ASCIIEqFoldBytes(name, "$upcase") || diskindex.ASCIIEqFoldBytes(name, "$extend")
 	case 8:
-		return asciiEqFoldBytes(name, "$logfile") || asciiEqFoldBytes(name, "$attrdef") || asciiEqFoldBytes(name, "$badclus")
+		return diskindex.ASCIIEqFoldBytes(name, "$logfile") || diskindex.ASCIIEqFoldBytes(name, "$attrdef") || diskindex.ASCIIEqFoldBytes(name, "$badclus")
 	case 12:
-		return asciiEqFoldBytes(name, "pagefile.sys") || asciiEqFoldBytes(name, "hiberfil.sys") || asciiEqFoldBytes(name, "swapfile.sys")
+		return diskindex.ASCIIEqFoldBytes(name, "pagefile.sys") || diskindex.ASCIIEqFoldBytes(name, "hiberfil.sys") || diskindex.ASCIIEqFoldBytes(name, "swapfile.sys")
 	case 25:
-		return asciiEqFoldBytes(name, "system volume information")
+		return diskindex.ASCIIEqFoldBytes(name, "system volume information")
 	default:
 		return false
 	}
@@ -740,7 +742,7 @@ func ntfsMetaDir(_ uint32, name string) bool {
 	}
 }
 
-func treeSiblingsMatch(tree *SizeTree, dir uint32, required []string) bool {
+func treeSiblingsMatch(tree *diskindex.SizeTree, dir uint32, required []string) bool {
 	if len(required) == 0 {
 		return true
 	}
@@ -775,9 +777,9 @@ func siblingNameMatch(name, want string, ext bool) bool {
 
 func siblingNameMatchBytes(name []byte, want string, ext bool) bool {
 	if ext {
-		return len(name) > len(want) && asciiEqFoldBytes(bytesPathExt(name), want)
+		return len(name) > len(want) && diskindex.ASCIIEqFoldBytes(bytesPathExt(name), want)
 	}
-	return asciiEqFoldBytes(name, want)
+	return diskindex.ASCIIEqFoldBytes(name, want)
 }
 
 func bytesPathExt(name []byte) []byte {
@@ -874,7 +876,7 @@ func (d *discoverIO) Eval(path string) (string, error) {
 	return resolved, nil
 }
 
-func acceptBuildHit(ref RuleRef, tree *SizeTree, anchor, path string, idx uint32, marker *BuildMarker, ioCache *discoverIO) (ScanItem, bool) {
+func acceptBuildHit(ref RuleRef, tree *diskindex.SizeTree, anchor, path string, idx uint32, marker *rules.BuildMarker, ioCache *discoverIO) (ScanItem, bool) {
 	// Rust reads the in-memory directory total first and skips an empty
 	// directory without opening package.json or stating the path.
 	if !tree.Valid(idx) || tree.SizeOf(idx) == 0 {
@@ -883,10 +885,10 @@ func acceptBuildHit(ref RuleRef, tree *SizeTree, anchor, path string, idx uint32
 	if !buildCandidateAllowedWith(path, *marker, ioCache.Stat) {
 		return ScanItem{}, false
 	}
-	if ok, err := confinedRulePath(anchor, path, false, ioCache.Lstat, ioCache.Eval); !ok || err != nil {
+	if ok, err := rules.ConfinedRulePathWith(anchor, path, false, ioCache.Lstat, ioCache.Eval); !ok || err != nil {
 		return ScanItem{}, false
 	}
-	identity, ok := captureIdentityUsing(path, ioCache.Lstat)
+	identity, ok := cleaner.CaptureIdentityUsing(path, ioCache.Lstat)
 	if !ok {
 		return ScanItem{}, false
 	}
@@ -895,6 +897,6 @@ func acceptBuildHit(ref RuleRef, tree *SizeTree, anchor, path string, idx uint32
 	if len(parts) > 3 {
 		short = `…\` + short
 	}
-	item := ScanItem{Rule: ref, Path: path, Operation: Operation{Kind: OpTree}, Disposal: Permanent, Category: DevBuild, Label: NewText(marker.Zh+" · "+short, marker.En+" · "+short), Size: tree.SizeOf(idx), FileCount: tree.FileCountOf(idx), Identity: &identity}
+	item := ScanItem{Rule: ref, Path: path, Operation: Operation{Kind: OpTree}, Disposal: cleaner.Permanent, Category: DevBuild, Label: NewText(marker.Zh+" · "+short, marker.En+" · "+short), Size: tree.SizeOf(idx), FileCount: tree.FileCountOf(idx), Identity: &identity}
 	return item.FreezePlan(), true
 }

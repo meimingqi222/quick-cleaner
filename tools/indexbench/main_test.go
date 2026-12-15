@@ -8,7 +8,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
 func TestCacheModeRunsRepeatedLoadsWithoutChangingSource(t *testing.T) {
@@ -17,12 +18,12 @@ func TestCacheModeRunsRepeatedLoadsWithoutChangingSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(root)
-	cache, err := core.NewDiskIndexCache(t.TempDir())
+	cache, err := diskindex.NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	volume := core.VolumeFromMountPoint(root)
-	tree := core.NewSizeTree(volume, []core.TreeIndexEntry{{Name: "root", Used: true, IsDir: true}, {Parent: 0, Name: "payload", Used: true, Size: 7}})
+	volume := diskindex.VolumeFromMountPoint(root)
+	tree := diskindex.NewSizeTree(volume, []diskindex.TreeIndexEntry{{Name: "root", Used: true, IsDir: true}, {Parent: 0, Name: "payload", Used: true, Size: 7}})
 	if _, err = cache.Save(volume, tree, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -53,11 +54,11 @@ func TestCacheModeRunsRepeatedLoadsWithoutChangingSource(t *testing.T) {
 }
 
 func TestSnapshotCopiesOnlySelectedVolumeAsPrivateFiles(t *testing.T) {
-	source, err := core.NewDiskIndexCache(t.TempDir())
+	source, err := diskindex.NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	volume := core.VolumeFromMountPoint(string(filepath.Separator))
+	volume := diskindex.VolumeFromMountPoint(string(filepath.Separator))
 	base, delta := source.Paths(volume)
 	names := []string{filepath.Base(base), filepath.Base(delta), filepath.Base(base) + ".coverage-0123456789abcdef.json"}
 	for _, name := range append(append([]string{}, names...), "unrelated.json", "scan-index-unrelated.bin") {
@@ -93,11 +94,11 @@ func TestSnapshotRejectsRedirectedCacheFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink privilege required")
 	}
-	source, err := core.NewDiskIndexCache(t.TempDir())
+	source, err := diskindex.NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	base, _ := source.Paths(core.VolumeFromMountPoint(string(filepath.Separator)))
+	base, _ := source.Paths(diskindex.VolumeFromMountPoint(string(filepath.Separator)))
 	outside := filepath.Join(t.TempDir(), "private")
 	if err = os.WriteFile(outside, []byte("do not follow"), 0600); err != nil {
 		t.Fatal(err)
@@ -105,7 +106,7 @@ func TestSnapshotRejectsRedirectedCacheFile(t *testing.T) {
 	if err = os.Symlink(outside, base); err != nil {
 		t.Fatal(err)
 	}
-	if err = copyCacheGroup(source, t.TempDir(), core.VolumeFromMountPoint(string(filepath.Separator))); err == nil {
+	if err = copyCacheGroup(source, t.TempDir(), diskindex.VolumeFromMountPoint(string(filepath.Separator))); err == nil {
 		t.Fatal("snapshot followed a redirected cache file")
 	}
 }
@@ -113,7 +114,7 @@ func TestSnapshotRejectsRedirectedCacheFile(t *testing.T) {
 func TestProductDiscoveryIncludesUncoveredLiveBranch(t *testing.T) {
 	// Windows TEMP lives in AppData, which production discovery must reject.
 	parent := ""
-	if core.IsDevelopmentInstallationPath(os.TempDir()) {
+	if cleaner.IsDevelopmentInstallationPath(os.TempDir()) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			t.Fatal(err)
@@ -139,12 +140,12 @@ func TestProductDiscoveryIncludesUncoveredLiveBranch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cache, err := core.NewDiskIndexCache(t.TempDir())
+	cache, err := diskindex.NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	volume := core.VolumeFromMountPoint(root)
-	tree := core.NewSizeTree(volume, []core.TreeIndexEntry{{Name: "root", Used: true, IsDir: true}, {Name: "work", Used: true, IsDir: true}})
+	volume := diskindex.VolumeFromMountPoint(root)
+	tree := diskindex.NewSizeTree(volume, []diskindex.TreeIndexEntry{{Name: "root", Used: true, IsDir: true}, {Name: "work", Used: true, IsDir: true}})
 	tree.SetBlockedSubtrees([]string{project})
 	if _, err := cache.Save(volume, tree, 1); err != nil {
 		t.Fatal(err)

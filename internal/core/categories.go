@@ -1,6 +1,8 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 )
@@ -30,13 +32,13 @@ const (
 func AllCategories() []CategoryID {
 	return []CategoryID{SystemTemp, UserTemp, UserCache, BrowserCache, PackageCache, UpdaterPackages, Logs, RecycleBinCategory, Thumbnails, BrokenLoginItems, AiAgents, DevBuild, DevWorktrees, LocalSnapshots, IosBackup, OldIdeData, DockerImages}
 }
-func (c CategoryID) Policy() CategoryPolicy {
-	if s, err := CurrentRules(); err == nil {
+func (c CategoryID) Policy() rules.CategoryPolicy {
+	if s, err := rules.CurrentRules(); err == nil {
 		if p, ok := s.CategoryPolicy(string(c)); ok {
 			return p
 		}
 	}
-	return CategoryPolicy{Safety: "danger", Group: "developer"}
+	return rules.CategoryPolicy{Safety: "danger", Group: "developer"}
 }
 func (c CategoryID) DefaultSelected() bool { return c.Policy().Safety == "safe" }
 func (c CategoryID) IsDeveloper() bool     { return c.Policy().Group == "developer" }
@@ -44,7 +46,7 @@ func (c CategoryID) IsDiscovered() bool    { return c == DevBuild }
 
 type ScanTarget struct {
 	Operation   Operation
-	Disposal    Disposal
+	Disposal    cleaner.Disposal
 	Rule        RuleRef
 	Path        string
 	Label       Text
@@ -54,14 +56,14 @@ type ScanTarget struct {
 	Owner       *AppOwner
 }
 
-func ProviderTarget(snapshot *RuleSnapshot, ruleID, key, path string, label Text, category CategoryID, operation Operation, recommended bool) ScanTarget {
+func ProviderTarget(snapshot *rules.RuleSnapshot, ruleID, key, path string, label Text, category CategoryID, operation Operation, recommended bool) ScanTarget {
 	r := ProviderRuleRef(snapshot, ruleID, key)
 	p, ok := snapshot.ProviderPolicy(ruleID, key)
-	disposal := Permanent
+	disposal := cleaner.Permanent
 	if ok {
 		disposal = p.Disposal
 	}
-	if disposal == RecycleBin && operation.Kind != OpFile && operation.Kind != OpTree {
+	if disposal == cleaner.RecycleBin && operation.Kind != OpFile && operation.Kind != OpTree {
 		r.blocked = "Provider disposal conflicts with its typed operation"
 	}
 	return ScanTarget{Operation: operation, Disposal: disposal, Rule: r, Path: path, Label: label, Category: category, Recommended: recommended && ok && p.Recommended}
@@ -74,7 +76,7 @@ func NormalizeScanTargets(targets []ScanTarget) []ScanTarget {
 	var merged []ScanTarget
 	var paths []string
 	for _, target := range targets {
-		key := Norm(target.Path)
+		key := cleaner.Norm(target.Path)
 		if i, ok := positions[key]; ok {
 			first := &merged[i]
 			if first.Operation != target.Operation || first.Disposal != target.Disposal {
@@ -98,7 +100,7 @@ func NormalizeScanTargets(targets []ScanTarget) []ScanTarget {
 		path := paths[i]
 		for j, candidate := range merged {
 			key := paths[j]
-			if i != j && key != path && candidate.Operation.CoversSubtree() && atOrUnder(path, key) && (parent < 0 || len(key) < len(paths[parent])) {
+			if i != j && key != path && candidate.Operation.CoversSubtree() && cleaner.AtOrUnder(path, key) && (parent < 0 || len(key) < len(paths[parent])) {
 				parent = j
 			}
 		}
@@ -124,7 +126,7 @@ func NormalizeScanTargets(targets []ScanTarget) []ScanTarget {
 		needsSplit := false
 		if target.Operation.Kind == OpTree || target.Operation.Kind == OpContents {
 			for _, keep := range preserve {
-				if Norm(keep) != Norm(target.Path) && atOrUnder(Norm(keep), Norm(target.Path)) {
+				if cleaner.Norm(keep) != cleaner.Norm(target.Path) && cleaner.AtOrUnder(cleaner.Norm(keep), cleaner.Norm(target.Path)) {
 					needsSplit = true
 				}
 			}
@@ -163,10 +165,10 @@ func splitPreservedTarget(parent ScanTarget, preserve []string, depth int, budge
 		}
 		keep, nested := false, false
 		for _, p := range preserve {
-			if Norm(p) == Norm(child.Path) {
+			if cleaner.Norm(p) == cleaner.Norm(child.Path) {
 				keep = true
 			}
-			if atOrUnder(Norm(p), Norm(child.Path)) {
+			if cleaner.AtOrUnder(cleaner.Norm(p), cleaner.Norm(child.Path)) {
 				nested = true
 			}
 		}

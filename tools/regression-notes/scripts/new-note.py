@@ -203,7 +203,7 @@ def warn_existing(notes, tests):
 
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("slug", nargs="?", default=None,
                     help="topic slug, e.g. login-retry-race (not used with --archive)")
@@ -248,7 +248,7 @@ def main():
                     help="forward a retired source prefix to lifecycle verification "
                          "(repeatable)")
     ap.add_argument("--notes-dir", default=os.environ.get("NOTES_DIR", ".agents/notes"))
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.retire:
         if args.slug or args.archive or args.tests:

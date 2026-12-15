@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,10 +22,10 @@ func TestFixedScanFreezesAuthorityAndPreservesDisplayPolicy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cache, "data"), []byte("cache bytes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	prior := CurrentWhitelist()
-	defer ReloadWhitelist(prior)
-	ReloadWhitelist([]string{keep})
-	snapshot, err := CurrentRules()
+	prior := cleaner.CurrentWhitelist()
+	defer cleaner.ReloadWhitelist(prior)
+	cleaner.ReloadWhitelist([]string{keep})
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +91,7 @@ func TestNormalizeScanTargetsRetainsCoveredPreservesAndPolicyConflicts(t *testin
 	if err := os.WriteFile(filepath.Join(root, "config.yaml"), []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +116,7 @@ func TestNormalizeScanTargetsRetainsCoveredPreservesAndPolicyConflicts(t *testin
 		}
 	}
 	conflict := parent
-	conflict.Disposal = RecycleBin
+	conflict.Disposal = cleaner.RecycleBin
 	for _, input := range [][]ScanTarget{{parent, conflict}, {conflict, parent}} {
 		targets := NormalizeScanTargets(input)
 		if len(targets) != 1 || targets[0].Recommended {
@@ -175,10 +177,10 @@ func TestRulePathTargetsTrustedRootsAndMinimumAge(t *testing.T) {
 	if err := os.Chtimes(old, then, then); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := &RuleSnapshot{Bundle: RuleBundle{Schema: RuleSchema, Sequence: 1, Rules: []RuleDefinition{{ID: "fixture", Version: 1, Platform: "all", Entries: []PathRule{
-		{Root: "home", Path: "old", Zh: "旧", En: "Old", Category: "UserCache", Operation: "contents", Disposal: Permanent, Recommended: true, MinimumAgeSeconds: 3600},
-		{Root: "home", Path: "young", Zh: "新", En: "Young", Category: "UserCache", Operation: "contents", Disposal: Permanent, Recommended: true, MinimumAgeSeconds: 3600},
-		{Root: "local", Path: "absent", Operation: "contents", Disposal: Permanent},
+	snapshot := &rules.RuleSnapshot{Bundle: rules.RuleBundle{Schema: rules.RuleSchema, Sequence: 1, Rules: []rules.RuleDefinition{{ID: "fixture", Version: 1, Platform: "all", Entries: []rules.PathRule{
+		{Root: "home", Path: "old", Zh: "旧", En: "Old", Category: "UserCache", Operation: "contents", Disposal: cleaner.Permanent, Recommended: true, MinimumAgeSeconds: 3600},
+		{Root: "home", Path: "young", Zh: "新", En: "Young", Category: "UserCache", Operation: "contents", Disposal: cleaner.Permanent, Recommended: true, MinimumAgeSeconds: 3600},
+		{Root: "local", Path: "absent", Operation: "contents", Disposal: cleaner.Permanent},
 	}}}}}
 	targets := RulePathTargets(snapshot, map[string]string{"home": root}, "macos")
 	if len(targets) != 2 || !targets[0].Recommended || targets[1].Recommended {
@@ -235,11 +237,11 @@ func TestMergeDiscoveredOverlapCoversBothDirectionsAtPathBoundaries(t *testing.T
 	for _, cat := range cats {
 		for _, item := range cat.Items {
 			if item.Path != fixedRoot {
-				kept[Norm(item.Path)] = true
+				kept[cleaner.Norm(item.Path)] = true
 			}
 		}
 	}
-	if len(kept) != 2 || !kept[Norm(`C:\Data\Cache2`)] || !kept[Norm(`C:\Data\Other`)] {
+	if len(kept) != 2 || !kept[cleaner.Norm(`C:\Data\Cache2`)] || !kept[cleaner.Norm(`C:\Data\Other`)] {
 		t.Fatalf("overlap answers changed: %v", kept)
 	}
 }

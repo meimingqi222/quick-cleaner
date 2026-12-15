@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"runtime"
 )
@@ -9,18 +10,18 @@ import (
 // InstallationArtifact records the scanned filesystem path and captured identity of one artifact.
 type InstallationArtifact struct {
 	path     string
-	identity *TargetIdentity
+	identity *cleaner.TargetIdentity
 }
 
 type installationArtifact = InstallationArtifact
 
 // NewInstallationArtifact constructs an InstallationArtifact from an already validated identity.
-func NewInstallationArtifact(path string, identity *TargetIdentity) InstallationArtifact {
+func NewInstallationArtifact(path string, identity *cleaner.TargetIdentity) InstallationArtifact {
 	return InstallationArtifact{path: path, identity: identity}
 }
 
-func (a InstallationArtifact) Path() string              { return a.path }
-func (a InstallationArtifact) Identity() *TargetIdentity { return a.identity }
+func (a InstallationArtifact) Path() string                      { return a.path }
+func (a InstallationArtifact) Identity() *cleaner.TargetIdentity { return a.identity }
 
 // CaptureInstallationArtifact captures the live non-redirected identity of path at scan time.
 func CaptureInstallationArtifact(path string) (InstallationArtifact, error) {
@@ -32,10 +33,10 @@ func CaptureInstallationArtifact(path string) (InstallationArtifact, error) {
 	if err != nil {
 		return a, err
 	}
-	if ruleEvidenceLink(md) {
+	if cleaner.IsLink(md) {
 		return a, errors.New("Redirected installation artifact")
 	}
-	id, ok := CaptureIdentity(path)
+	id, ok := cleaner.CaptureIdentity(path)
 	if !ok {
 		return a, errors.New("Installation artifact identity unavailable")
 	}
@@ -55,7 +56,7 @@ func (a InstallationArtifact) unchanged() bool {
 		return false
 	}
 	if runtime.GOOS == "windows" {
-		now, ok := CaptureIdentity(a.path)
+		now, ok := cleaner.CaptureIdentity(a.path)
 		return ok && now.SameStable(*a.identity)
 	}
 	return a.identity.Recheck(a.path)
@@ -77,9 +78,9 @@ func CaptureInstallation(root string, paths []string) (*InstallationInstance, er
 		if err != nil {
 			return nil, err
 		}
-		if !seen[Norm(path)] {
+		if !seen[cleaner.Norm(path)] {
 			instance.artifacts = append(instance.artifacts, a)
-			seen[Norm(path)] = true
+			seen[cleaner.Norm(path)] = true
 		}
 	}
 	return instance, nil
@@ -98,13 +99,13 @@ func (i *InstallationInstance) Revalidate() error {
 	return nil
 }
 func (i *InstallationInstance) ValidateLivePaths(root string, paths []string) error {
-	if Norm(root) != Norm(i.root) {
+	if cleaner.Norm(root) != cleaner.Norm(i.root) {
 		return errors.New("Installation instance changed since scan")
 	}
 	for _, path := range paths {
 		seen := false
 		for _, a := range i.artifacts {
-			if Norm(a.path) == Norm(path) {
+			if cleaner.Norm(a.path) == cleaner.Norm(path) {
 				seen = true
 				break
 			}
@@ -129,7 +130,7 @@ func (i *InstallationInstance) ObserveScanPaths(paths []string) error {
 	for _, artifact := range additions.artifacts {
 		seen := false
 		for _, existing := range i.artifacts {
-			if Norm(existing.path) == Norm(artifact.path) {
+			if cleaner.Norm(existing.path) == cleaner.Norm(artifact.path) {
 				seen = true
 				break
 			}
@@ -144,9 +145,9 @@ func (i *InstallationInstance) ObserveScanPaths(paths []string) error {
 	return nil
 }
 
-func (i *InstallationInstance) ScannedIdentity(path string) (*TargetIdentity, error) {
+func (i *InstallationInstance) ScannedIdentity(path string) (*cleaner.TargetIdentity, error) {
 	for _, a := range i.artifacts {
-		if Norm(a.path) != Norm(path) {
+		if cleaner.Norm(a.path) != cleaner.Norm(path) {
 			continue
 		}
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
@@ -183,7 +184,7 @@ type OfficialOperation struct {
 
 func CaptureOfficialOperation(command OfficialUninstaller, evidence []string) (*OfficialOperation, error) {
 	md, err := os.Lstat(command.WorkingDirectory)
-	if err != nil || !md.IsDir() || ruleEvidenceLink(md) {
+	if err != nil || !md.IsDir() || cleaner.IsLink(md) {
 		return nil, errors.New("Official working directory is missing or redirected")
 	}
 	op := &OfficialOperation{uninstaller: command}
@@ -191,7 +192,7 @@ func CaptureOfficialOperation(command OfficialUninstaller, evidence []string) (*
 	op.uninstaller.InstalledArtifacts = append([]string(nil), command.InstalledArtifacts...)
 	for _, path := range append([]string{command.Executable}, evidence...) {
 		md, err := os.Lstat(path)
-		if err != nil || !md.Mode().IsRegular() || ruleEvidenceLink(md) {
+		if err != nil || !md.Mode().IsRegular() || cleaner.IsLink(md) {
 			return nil, errors.New("Official operation evidence is missing, redirected or not a file")
 		}
 		a, err := captureInstallationArtifact(path)

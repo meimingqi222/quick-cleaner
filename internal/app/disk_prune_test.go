@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -26,9 +27,9 @@ func TestDiskDeletePrunesTreeAndKeepsPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone := filepath.Join(sub, "gone.txt")
-	vol := core.VolumeFromMountPoint(dir)
+	vol := diskindex.VolumeFromMountPoint(dir)
 	r, q := testRoot(t)
-	r.tree = core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	r.tree = diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: sub, IsDir: true},
 		{Path: gone, Size: 5},
@@ -37,14 +38,14 @@ func TestDiskDeletePrunesTreeAndKeepsPosition(t *testing.T) {
 	r.disk.Volume = vol
 	r.disk.Loaded = true
 	r.disk.Space = &view.DiskPageSpace{Total: 100, Free: 50}
-	r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 100, 55, true }
+	r.volumeSpace = func(diskindex.VolumeID) (uint64, uint64, bool) { return 100, 55, true }
 	subIdx, ok := r.tree.FindNodeByPath(sub)
 	if !ok {
 		t.Fatal("fixture lacks sub")
 	}
 	r.currentNode = subIdx
 
-	r.pruneDiskPaths([]string{gone, live}, core.PruneProofUnknown)
+	r.pruneDiskPaths([]string{gone, live}, diskindex.PruneProofUnknown)
 	// The per-path stat runs on a worker; the index changes only when its
 	// result is posted back.
 	if _, found := r.tree.FindNodeByPath(gone); !found {
@@ -70,7 +71,7 @@ func TestDiskDeletePrunesTreeAndKeepsPosition(t *testing.T) {
 	if err := os.RemoveAll(sub); err != nil {
 		t.Fatal(err)
 	}
-	r.pruneDiskPaths([]string{sub}, core.PruneProofUnknown)
+	r.pruneDiskPaths([]string{sub}, diskindex.PruneProofUnknown)
 	dispatchNext(t, q)
 	if r.tree.Valid(subIdx) {
 		t.Fatal("deleted directory stayed valid")
@@ -87,11 +88,11 @@ func TestDiskPruneKeepsDanglingSymlink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "missing.dat"), link); err != nil {
 		t.Skipf("symlink setup unavailable: %v", err)
 	}
-	vol := core.VolumeFromMountPoint(dir)
-	r.tree = core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: link}})
+	vol := diskindex.VolumeFromMountPoint(dir)
+	r.tree = diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: link}})
 	r.disk.Volume = vol
 	r.disk.Loaded = true
-	r.pruneDiskPaths([]string{link}, core.PruneProofUnknown)
+	r.pruneDiskPaths([]string{link}, diskindex.PruneProofUnknown)
 	dispatchNext(t, q)
 	if _, found := r.tree.FindNodeByPath(link); !found {
 		t.Fatal("prune removed a dangling symlink that still exists")
@@ -106,16 +107,16 @@ func TestDiskPruneWaitsForSearchReaderAndHoldsNewSearches(t *testing.T) {
 	r, q := testRoot(t)
 	dir := t.TempDir()
 	gone := filepath.Join(dir, "gone.txt")
-	vol := core.VolumeFromMountPoint(dir)
-	r.tree = core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: gone, Size: 5}})
+	vol := diskindex.VolumeFromMountPoint(dir)
+	r.tree = diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: gone, Size: 5}})
 	r.disk.Volume = vol
 	r.disk.Loaded = true
-	r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
+	r.volumeSpace = func(diskindex.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
 	reader := make(chan struct{})
 	searchCtx, _ := r.searchSlot.Begin(r.ctx)
 	r.searchDone = reader
 
-	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
+	r.pruneDiskPaths([]string{gone}, diskindex.PruneProofUnknown)
 	if searchCtx.Err() == nil {
 		t.Fatal("in-flight search was not cancelled before pruning")
 	}
@@ -149,7 +150,7 @@ func TestDiskPruneTakesFreeSpaceFromSystemNotFromPrunedSizes(t *testing.T) {
 	r, q := testRoot(t)
 	dir := t.TempDir()
 	moved := filepath.Join(dir, "moved-to-trash.txt")
-	vol := core.VolumeFromMountPoint(dir)
+	vol := diskindex.VolumeFromMountPoint(dir)
 	r.disk.Volume = vol
 	r.disk.Loaded = true
 	r.disk.Volumes = []view.DiskPageVolume{{ID: vol, Space: &view.DiskPageSpace{Total: 1000, Free: 200}}}
@@ -157,11 +158,11 @@ func TestDiskPruneTakesFreeSpaceFromSystemNotFromPrunedSizes(t *testing.T) {
 		ok   bool
 		want uint64
 	}{{true, 230}, {false, 200}} {
-		r.tree = core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: moved, Size: 100}})
+		r.tree = diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: moved, Size: 100}})
 		r.disk.Space = &view.DiskPageSpace{Total: 1000, Free: 200}
 		ok := tc.ok
-		r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 1000, 230, ok }
-		r.pruneDiskPaths([]string{moved}, core.PruneProofUnknown)
+		r.volumeSpace = func(diskindex.VolumeID) (uint64, uint64, bool) { return 1000, 230, ok }
+		r.pruneDiskPaths([]string{moved}, diskindex.PruneProofUnknown)
 		dispatchNext(t, q)
 		if _, found := r.tree.FindNodeByPath(moved); found {
 			t.Fatal("moved path stayed in the index")
@@ -182,17 +183,17 @@ func TestDiskPruneWaitsForEveryEarlierSearchReader(t *testing.T) {
 	r, q := testRoot(t)
 	dir := t.TempDir()
 	gone := filepath.Join(dir, "gone.txt")
-	vol := core.VolumeFromMountPoint(dir)
-	r.tree = core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: gone, Size: 5}})
+	vol := diskindex.VolumeFromMountPoint(dir)
+	r.tree = diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: gone, Size: 5}})
 	r.disk.Volume = vol
 	r.disk.Loaded = true
-	r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
+	r.volumeSpace = func(diskindex.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
 	readerA := make(chan struct{})
 	r.searchDone = readerA
 	_, _ = r.searchSlot.Begin(r.ctx)
 	r.setSearchQuery("query B") // cancels A, starts B; B leaves at once once cancelled
 
-	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
+	r.pruneDiskPaths([]string{gone}, diskindex.PruneProofUnknown)
 	select {
 	case fn := <-q:
 		fn()
@@ -211,14 +212,14 @@ func TestDiskPruneWaitsForEveryEarlierSearchReader(t *testing.T) {
 
 type rememberingDiskOwner struct {
 	mu         sync.Mutex
-	remembered []*core.ScanResult
+	remembered []*diskindex.ScanResult
 }
 
-func (o *rememberingDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+func (o *rememberingDiskOwner) Load(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	return nil, nil
 }
 func (o *rememberingDiskOwner) Close() {}
-func (o *rememberingDiskOwner) Remember(_ context.Context, scan *core.ScanResult) error {
+func (o *rememberingDiskOwner) Remember(_ context.Context, scan *diskindex.ScanResult) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.remembered = append(o.remembered, scan)
@@ -234,8 +235,8 @@ func TestApplyDiskPruneClonesSharedTreeRemembersAndKeepsStale(t *testing.T) {
 	dir := t.TempDir()
 	gone := filepath.Join(dir, "gone.bin")
 	kept := filepath.Join(dir, "kept.bin")
-	vol := core.VolumeFromMountPoint(dir)
-	orig := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	vol := diskindex.VolumeFromMountPoint(dir)
+	orig := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: gone, Size: 70},
 		{Path: kept, Size: 30},
@@ -269,7 +270,7 @@ func TestApplyDiskPruneClonesSharedTreeRemembersAndKeepsStale(t *testing.T) {
 		})
 	}
 
-	r.applyDiskPrune([]string{gone}, core.PruneProofUnknown)
+	r.applyDiskPrune([]string{gone}, diskindex.PruneProofUnknown)
 	close(stop)
 	readers.Wait()
 
@@ -312,8 +313,8 @@ func TestPruneSnapshotsForCleanedTargetsClonesRemembersAndBoundsProbes(t *testin
 		t.Fatal(err)
 	}
 	// treeTarget and goneChild are absent on disk; liveChild still exists.
-	vol := core.VolumeFromMountPoint(dir)
-	orig := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	vol := diskindex.VolumeFromMountPoint(dir)
+	orig := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: treeTarget, IsDir: true},
 		{Path: filepath.Join(treeTarget, "artifact.o"), Size: 50},
@@ -370,7 +371,7 @@ func TestPruneSnapshotsForCleanedTargetsClonesRemembersAndBoundsProbes(t *testin
 	t.Cleanup(func() { maxCleanedContentChildStats = prevLimit })
 	gone2 := filepath.Join(contentsDir, "extra1.cache")
 	gone3 := filepath.Join(contentsDir, "extra2.cache")
-	boundedTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	boundedTree := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: contentsDir, IsDir: true},
 		{Path: gone2, Size: 5},
@@ -386,26 +387,26 @@ func TestPruneSnapshotsForCleanedTargetsClonesRemembersAndBoundsProbes(t *testin
 
 type pruningDiskOwner struct {
 	mu      sync.Mutex
-	latest  *core.ScanResult
+	latest  *diskindex.ScanResult
 	pruned  int
 	remWarn int
 }
 
-func (o *pruningDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+func (o *pruningDiskOwner) Load(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	return o.latest, nil
 }
 func (o *pruningDiskOwner) Close() {}
-func (o *pruningDiskOwner) Remember(context.Context, *core.ScanResult) error {
+func (o *pruningDiskOwner) Remember(context.Context, *diskindex.ScanResult) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.remWarn++
 	return nil
 }
-func (o *pruningDiskOwner) PrunePaths(_ context.Context, _ core.VolumeID, gone []string, proof core.PruneProof) (*core.ScanResult, bool, error) {
+func (o *pruningDiskOwner) PrunePaths(_ context.Context, _ diskindex.VolumeID, gone []string, proof diskindex.PruneProof) (*diskindex.ScanResult, bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.pruned++
-	updated, _ := o.latest.PruneGonePaths(gone, core.PruneProofUnknown)
+	updated, _ := o.latest.PruneGonePaths(gone, diskindex.PruneProofUnknown)
 	if updated == o.latest {
 		return o.latest, false, nil
 	}
@@ -419,23 +420,23 @@ func (o *pruningDiskOwner) PrunePaths(_ context.Context, _ core.VolumeID, gone [
 func TestPruneDiskPathsUsesPrunePathsAndPreservesNewerOwnerSnapshot(t *testing.T) {
 	r, q := testRoot(t)
 	dir := t.TempDir()
-	vol := core.VolumeFromMountPoint(dir)
+	vol := diskindex.VolumeFromMountPoint(dir)
 	gone := filepath.Join(dir, "gone.bin")
 	bgNew := filepath.Join(dir, "bg-new.bin")
 	if err := os.WriteFile(bgNew, make([]byte, 50), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	uiOld := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	uiOld := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: gone, Size: 70},
 	})
-	ownerNew := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	ownerNew := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: gone, Size: 70},
 		{Path: bgNew, Size: 50},
 	})
 	owner := &pruningDiskOwner{
-		latest: &core.ScanResult{Volume: vol, Tree: ownerNew, TotalSize: 120, FileCount: 2},
+		latest: &diskindex.ScanResult{Volume: vol, Tree: ownerNew, TotalSize: 120, FileCount: 2},
 	}
 	r.diskOwner = owner
 	r.disk.Volume = vol
@@ -443,7 +444,7 @@ func TestPruneDiskPathsUsesPrunePathsAndPreservesNewerOwnerSnapshot(t *testing.T
 	r.tree = uiOld
 	r.searchTrees[vol.Mount] = uiOld
 
-	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
+	r.pruneDiskPaths([]string{gone}, diskindex.PruneProofUnknown)
 	dispatchNext(t, q)
 
 	if owner.remWarn != 0 || owner.pruned != 1 {
@@ -461,14 +462,14 @@ func TestPruneDiskPathsUsesPrunePathsAndPreservesNewerOwnerSnapshot(t *testing.T
 }
 
 type hookableDiskOwner struct {
-	hook func(core.VolumeID, *core.SizeTree, *core.SizeTree)
+	hook func(diskindex.VolumeID, *diskindex.SizeTree, *diskindex.SizeTree)
 }
 
-func (o *hookableDiskOwner) Load(context.Context, core.VolumeID) (*core.ScanResult, error) {
+func (o *hookableDiskOwner) Load(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	return nil, nil
 }
 func (o *hookableDiskOwner) Close() {}
-func (o *hookableDiskOwner) SetRebindHook(fn func(core.VolumeID, *core.SizeTree, *core.SizeTree)) {
+func (o *hookableDiskOwner) SetRebindHook(fn func(diskindex.VolumeID, *diskindex.SizeTree, *diskindex.SizeTree)) {
 	o.hook = fn
 }
 
@@ -477,16 +478,16 @@ func TestSwapReboundTreeReplacesHeapTreeAndPreservesPath(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "projects")
 	leaf := filepath.Join(sub, "app.bin")
-	vol := core.VolumeFromMountPoint(dir)
+	vol := diskindex.VolumeFromMountPoint(dir)
 
 	// Build two trees with different slot ordering for "projects" to verify
 	// path-based re-anchoring of r.currentNode after v7 compaction rebind.
-	heapTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	heapTree := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: sub, IsDir: true},
 		{Path: leaf, Size: 512},
 	})
-	reboundTree := core.SizeTreeFromSnapshot(vol, []core.TreeSnapshotEntry{
+	reboundTree := diskindex.SizeTreeFromSnapshot(vol, []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: filepath.Join(dir, "aaa-extra.bin"), Size: 10},
 		{Path: sub, IsDir: true},
@@ -527,16 +528,16 @@ func TestSwapReboundTreeReplacesHeapTreeAndPreservesPath(t *testing.T) {
 func TestDiskPruneRestoresDirectoryAcrossSlotReordering(t *testing.T) {
 	r, q := testRoot(t)
 	dir := t.TempDir()
-	vol := core.VolumeFromMountPoint(dir)
+	vol := diskindex.VolumeFromMountPoint(dir)
 	sub, gone := filepath.Join(dir, "projects"), filepath.Join(dir, "gone.bin")
-	entries := []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: sub, IsDir: true}, {Path: gone, Size: 1}}
-	old := core.SizeTreeFromSnapshot(vol, entries)
-	newer := core.SizeTreeFromSnapshot(vol, append([]core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "aaa"), IsDir: true}}, entries[1:]...))
+	entries := []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: sub, IsDir: true}, {Path: gone, Size: 1}}
+	old := diskindex.SizeTreeFromSnapshot(vol, entries)
+	newer := diskindex.SizeTreeFromSnapshot(vol, append([]diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "aaa"), IsDir: true}}, entries[1:]...))
 	r.tree, r.disk.Volume, r.disk.Loaded = old, vol, true
 	r.currentNode, _ = old.FindNodeByPath(sub)
 	r.searchTrees[vol.Mount] = old
-	r.diskOwner = &pruningDiskOwner{latest: &core.ScanResult{Volume: vol, Tree: newer}}
-	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
+	r.diskOwner = &pruningDiskOwner{latest: &diskindex.ScanResult{Volume: vol, Tree: newer}}
+	r.pruneDiskPaths([]string{gone}, diskindex.PruneProofUnknown)
 	dispatchNext(t, q)
 	if got := r.tree.PathOf(r.currentNode); got != sub {
 		t.Fatalf("directory after prune = %q, want projects", filepath.Base(got))
@@ -549,10 +550,10 @@ func TestDiskIgnoresMappedTreeFromDifferentScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(mount) })
-	vol := core.VolumeFromMountPoint(mount)
-	original := core.NewSizeTree(vol, nil)
-	other := core.NewSizeTree(vol, []core.TreeIndexEntry{{IsDir: true, Used: true}, {Parent: 0, Name: "new", Size: 3, Used: true}})
-	cache, err := core.NewDiskIndexCache(t.TempDir())
+	vol := diskindex.VolumeFromMountPoint(mount)
+	original := diskindex.NewSizeTree(vol, nil)
+	other := diskindex.NewSizeTree(vol, []diskindex.TreeIndexEntry{{IsDir: true, Used: true}, {Parent: 0, Name: "new", Size: 3, Used: true}})
+	cache, err := diskindex.NewDiskIndexCache(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +565,7 @@ func TestDiskIgnoresMappedTreeFromDifferentScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, _ := testRoot(t)
-	r.diskOwner = &stubDiskOwner{peeked: map[string]*core.ScanResult{vol.Mount: &loaded.Scan}}
+	r.diskOwner = &stubDiskOwner{peeked: map[string]*diskindex.ScanResult{vol.Mount: &loaded.Scan}}
 	if got := r.preferMappedTree(vol, original, false); got != original {
 		t.Fatal("adopted unrelated scan using original totals")
 	}

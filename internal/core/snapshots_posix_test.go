@@ -4,6 +4,8 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,7 +38,7 @@ printf 'com.apple.TimeMachine.2026-10-04-120000.local\n'
 			t.Setenv("PATH", root)
 			t.Setenv("QC_SNAPSHOT_ROOT", root)
 			t.Setenv("QC_SNAPSHOT_MODE", mode)
-			s, err := CurrentRules()
+			s, err := rules.CurrentRules()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,10 +53,10 @@ printf 'com.apple.TimeMachine.2026-10-04-120000.local\n'
 				}
 			}
 			if mode == "invalid" {
-				item := ScanItem{Rule: EngineRuleRef(), Path: SnapshotPath("--all"), Operation: Operation{Kind: OpSnapshot, Name: "--all"}, Disposal: Permanent}
+				item := ScanItem{Rule: EngineRuleRef(), Path: SnapshotPath("--all"), Operation: Operation{Kind: OpSnapshot, Name: "--all"}, Disposal: cleaner.Permanent}
 				selected = item.FreezePlan().CleanTarget()
 			}
-			progress := NewCleanProgress(1, 123)
+			progress := cleaner.NewCleanProgress(1, 123)
 			report := CleanTargets([]CleanTarget{selected}, progress)
 			success := mode == "removed"
 			if (ExecutionResult(report) == nil && report.OK == 1 && len(report.Failed) == 0) != success || progress.Bytes.Load() != 0 || (progress.Files.Load() == 1) != success {

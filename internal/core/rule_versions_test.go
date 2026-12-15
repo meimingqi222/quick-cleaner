@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,7 +13,7 @@ import (
 )
 
 func TestVersionLayoutsMatchUnchangedRustBaseline(t *testing.T) {
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +21,7 @@ func TestVersionLayoutsMatchUnchangedRustBaseline(t *testing.T) {
 		Layout, Platform, Path string
 		Category               CategoryID
 		Operation              Operation
-		Disposal               Disposal
+		Disposal               cleaner.Disposal
 		Recommended            bool
 	}
 	data, err := os.ReadFile("../../rules/fixtures/version-layout-baseline.json")
@@ -67,8 +69,8 @@ func TestVersionLayoutsMatchUnchangedRustBaseline(t *testing.T) {
 			}
 		}
 		bundle := clonePlanValue(snapshot.Bundle)
-		s := &RuleSnapshot{Bundle: bundle}
-		s.Definition("development").VersionLayouts = []VersionLayout{layout}
+		s := &rules.RuleSnapshot{Bundle: bundle}
+		s.Definition("development").VersionLayouts = []rules.VersionLayout{layout}
 		osName := "macos"
 		if layout.Platform == "windows" {
 			osName = "windows"
@@ -102,19 +104,19 @@ func TestVersionLayoutsMatchUnchangedRustBaseline(t *testing.T) {
 
 func TestVersionPlanRevalidatesCurrentPointerAndUpdateLock(t *testing.T) {
 	root := t.TempDir()
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
-	var layout VersionLayout
+	s := &rules.RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
+	var layout rules.VersionLayout
 	for _, l := range s.Definition("development").VersionLayouts {
 		if l.ID == "codex_cli" {
 			layout = l
 		}
 	}
 	layout.Recommended = true
-	s.Definition("development").VersionLayouts = []VersionLayout{layout}
+	s.Definition("development").VersionLayouts = []rules.VersionLayout{layout}
 	base := filepath.Join(root, layout.Path)
 	versions := filepath.Join(base, layout.Versions)
 	for _, name := range []string{"old", "current-version", "next"} {
@@ -140,7 +142,7 @@ func TestVersionPlanRevalidatesCurrentPointerAndUpdateLock(t *testing.T) {
 			t.Fatal("idle old version not recommended")
 		}
 	}
-	identity, ok := CaptureIdentity(target.Path)
+	identity, ok := cleaner.CaptureIdentity(target.Path)
 	if !ok {
 		t.Fatal("fixture identity unavailable")
 	}

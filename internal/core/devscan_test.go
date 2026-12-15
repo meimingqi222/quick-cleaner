@@ -12,13 +12,15 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func buildProjectFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if !IsDevelopmentInstallationPath(root) {
+	if !cleaner.IsDevelopmentInstallationPath(root) {
 		return root
 	}
 	// Windows TEMP normally lives in AppData, which production discovery must
@@ -79,11 +81,11 @@ func TestBuildDiscoveryRequiresProjectEvidenceInWalkAndIndex(t *testing.T) {
 	write(".git/Cargo.toml", "keep")
 	write("missing-manifest/node_modules/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55")
 	write("empty/.pytest_cache/CACHEDIR.TAG", "")
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var entries []TreeSnapshotEntry
+	var entries []diskindex.TreeSnapshotEntry
 	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -94,18 +96,18 @@ func TestBuildDiscoveryRequiresProjectEvidenceInWalkAndIndex(t *testing.T) {
 		}
 		size := uint64(0)
 		if !md.IsDir() {
-			size = allocatedBytes(md)
+			size = diskindex.AllocatedBytes(md)
 		}
-		entries = append(entries, TreeSnapshotEntry{Path: path, IsDir: md.IsDir(), Size: size})
+		entries = append(entries, diskindex.TreeSnapshotEntry{Path: path, IsDir: md.IsDir(), Size: size})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	tree := SizeTreeFromSnapshot(VolumeFromMountPoint(root), entries)
+	tree := diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(root), entries)
 	expected := []string{"dotnet/bin", "frontend/dist", "project/node_modules", "python/.venv", "rust/target", "tagged"}
 	for _, channel := range []struct {
 		name string
-		tree *SizeTree
+		tree *diskindex.SizeTree
 	}{{"walk", nil}, {"index", tree}} {
 		t.Run(channel.name, func(t *testing.T) {
 			items := DiscoverBuildArtifacts(context.Background(), snapshot, []CodeRoot{{root, 10}, {filepath.Join(root, "project"), 10}}, channel.tree)
@@ -116,7 +118,7 @@ func TestBuildDiscoveryRequiresProjectEvidenceInWalkAndIndex(t *testing.T) {
 					t.Fatal(err)
 				}
 				got = append(got, filepath.ToSlash(rel))
-				if item.Recommended || item.Category != DevBuild || item.Operation.Kind != OpTree || item.Disposal != Permanent || item.Identity == nil || item.Size == 0 || len(item.Plans) != 1 || item.Plans[0].Validate() != nil {
+				if item.Recommended || item.Category != DevBuild || item.Operation.Kind != OpTree || item.Disposal != cleaner.Permanent || item.Identity == nil || item.Size == 0 || len(item.Plans) != 1 || item.Plans[0].Validate() != nil {
 					t.Fatalf("scan contract: %+v", item)
 				}
 				if item.Label.Get(Chinese) == item.Label.Get(English) || !strings.Contains(item.Label.Get(English), ` · …\`) {
@@ -157,12 +159,12 @@ func TestIndexedDiscoveryReadsCacheDirTagOnlyWhenTreeNamesIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "payload"), []byte("cache"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
 	roots := []CodeRoot{{root, 10}}
-	tree := SizeTreeFromSnapshot(VolumeFromMountPoint(root), []TreeSnapshotEntry{
+	tree := diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(root), []diskindex.TreeSnapshotEntry{
 		{Path: dir, IsDir: true},
 		{Path: filepath.Join(dir, "payload"), Size: 5},
 	})
@@ -202,7 +204,7 @@ func TestCodeRootsAndDiscoveryDepth(t *testing.T) {
 	if roots := CodeRoots(home, nil); !reflect.DeepEqual(roots, []CodeRoot{{home, 2}, {filepath.Join(home, "code"), 6}}) {
 		t.Fatalf("root depths: %v", roots)
 	}
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +233,7 @@ func TestWalkDiscoveryStatsEachDirectoryOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tagged, "payload"), []byte("cache"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

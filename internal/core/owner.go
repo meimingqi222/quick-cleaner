@@ -2,6 +2,8 @@ package core
 
 import (
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -9,9 +11,9 @@ import (
 
 const ownerCommandTimeout = 120 * time.Second
 
-func IsGoModcache(path string) bool { return strings.HasSuffix(Norm(path), `\go\pkg\mod`) }
+func IsGoModcache(path string) bool { return strings.HasSuffix(cleaner.Norm(path), `\go\pkg\mod`) }
 func IsPnpmStore(path string) bool {
-	n := Norm(path)
+	n := cleaner.Norm(path)
 	return strings.HasSuffix(n, `\pnpm\store`) || strings.HasSuffix(n, `\.pnpm-store`)
 }
 
@@ -38,7 +40,7 @@ func prepareOwner(target string, operation Operation) *preparedOwner {
 		return nil
 	}
 	path := strings.TrimSpace(string(result.Stdout))
-	owner, selected := Norm(path), Norm(target)
+	owner, selected := cleaner.Norm(path), cleaner.Norm(target)
 	if path == "" || !(owner == selected || operation.Kind == OpPnpm && strings.HasPrefix(owner, selected+`\`)) {
 		return nil
 	}
@@ -68,19 +70,19 @@ func (o *preparedOwner) apply() error {
 	return nil
 }
 
-func (o *preparedOwner) completion() Evidence {
+func (o *preparedOwner) completion() rules.Evidence {
 	switch o.operation.Kind {
 	case OpGo:
 		return FilesystemCompletion(CompletionCondition{Kind: "path_absent", Path: o.target})
 	case OpPnpm:
 		result, ok := RunToolWithTimeout("pnpm", []string{"store", "status"}, ownerCommandTimeout)
 		if !ok {
-			return Unknown
+			return rules.Unknown
 		}
 		if result.OK {
-			return Confirmed
+			return rules.Confirmed
 		}
-		return Absent
+		return rules.Absent
 	}
-	return Unknown
+	return rules.Unknown
 }

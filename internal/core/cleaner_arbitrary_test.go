@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,9 +14,9 @@ func identityWrite(t *testing.T, path, content string) {
 	}
 }
 
-func identityCapture(t *testing.T, path string) TargetIdentity {
+func identityCapture(t *testing.T, path string) cleaner.TargetIdentity {
 	t.Helper()
-	id, ok := CaptureIdentity(path)
+	id, ok := cleaner.CaptureIdentity(path)
 	if !ok {
 		t.Fatalf("capture %s failed", path)
 	}
@@ -31,7 +32,7 @@ func TestFrozenArbitrarySelectionRejectsReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	identityWrite(t, path, "new content")
-	r := CleanArbitraryItems([]ArbitraryTarget{target}, Permanent, &CleanProgress{})
+	r := CleanArbitraryItems([]ArbitraryTarget{target}, cleaner.Permanent, &cleaner.CleanProgress{})
 	if r.OK != 0 || len(r.Failed) != 1 {
 		t.Fatalf("replacement report=%+v", r)
 	}

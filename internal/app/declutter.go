@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -29,8 +31,8 @@ func (r *Root) scanDeclutter() {
 	r.message("正在利用索引与多线程深度扫描大文件、重复文件与相似图片...", "Scanning for large files, duplicates and similar photos (indexed)...")
 	r.start(false, nil, func(ctx context.Context) func() {
 		started := time.Now()
-		query := core.NewFSIndexEngine(resolveDeclutterTree(home, indexTree, owner, knownVolumes, staleMounts))
-		rules, err := core.CurrentRules()
+		query := diskindex.NewFSIndexEngine(resolveDeclutterTree(home, indexTree, owner, knownVolumes, staleMounts))
+		rules, err := rules.CurrentRules()
 		if err != nil {
 			return func() { r.declutter.Scanning = false; r.failure(err) }
 		}
@@ -416,11 +418,11 @@ func (r *Root) staleMountKeys() map[string]bool {
 // snapshotDeclutterIndex captures the freshest non-stale loaded tree covering
 // home on the caller thread, plus immutable inputs for an optional worker-side
 // Peek fallback.
-func (r *Root) snapshotDeclutterIndex(home string) (*core.SizeTree, diskOwner, []core.VolumeID, map[string]bool) {
+func (r *Root) snapshotDeclutterIndex(home string) (*diskindex.SizeTree, diskOwner, []diskindex.VolumeID, map[string]bool) {
 	stale := r.staleMountKeys()
-	var best *core.SizeTree
+	var best *diskindex.SizeTree
 	bestLen := -1
-	consider := func(tree *core.SizeTree, treeStale bool) {
+	consider := func(tree *diskindex.SizeTree, treeStale bool) {
 		if tree == nil || treeStale {
 			return
 		}
@@ -439,7 +441,7 @@ func (r *Root) snapshotDeclutterIndex(home string) (*core.SizeTree, diskOwner, [
 	if best != nil {
 		return best, r.diskOwner, nil, stale
 	}
-	volumes := make([]core.VolumeID, 0, len(r.disk.Volumes))
+	volumes := make([]diskindex.VolumeID, 0, len(r.disk.Volumes))
 	for _, row := range r.disk.Volumes {
 		volumes = append(volumes, row.ID)
 	}
@@ -449,7 +451,7 @@ func (r *Root) snapshotDeclutterIndex(home string) (*core.SizeTree, diskOwner, [
 // resolveDeclutterTree picks the matching fresh volume tree for home, falling
 // back to owner.Peek when no loaded tree matched. Stale trees and mounts are
 // always rejected so Declutter falls back cleanly to live walk.
-func resolveDeclutterTree(home string, tree *core.SizeTree, owner diskOwner, volumes []core.VolumeID, stale map[string]bool) *core.SizeTree {
+func resolveDeclutterTree(home string, tree *diskindex.SizeTree, owner diskOwner, volumes []diskindex.VolumeID, stale map[string]bool) *diskindex.SizeTree {
 	if tree != nil {
 		if peek, ok := owner.(peekDiskOwner); ok {
 			scan := peek.Peek(tree.Volume())
@@ -467,7 +469,7 @@ func resolveDeclutterTree(home string, tree *core.SizeTree, owner diskOwner, vol
 	if len(volumes) == 0 {
 		volumes = sizeCandidateVolumes(platform.ListVolumes())
 	}
-	var best *core.SizeTree
+	var best *diskindex.SizeTree
 	bestLen := -1
 	for _, v := range volumes {
 		key := normMount(v.MountPoint())

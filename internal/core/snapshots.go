@@ -1,13 +1,14 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
-func MacOSSnapshotTargets(s *RuleSnapshot) []ScanTarget {
+func MacOSSnapshotTargets(s *rules.RuleSnapshot) []ScanTarget {
 	result, ok := RunToolWithTimeout("tmutil", []string{"listlocalsnapshots", "/"}, 5*time.Second)
 	if !ok || !result.OK {
 		return nil
@@ -32,14 +33,14 @@ func removeSnapshotAction(name string) bool {
 	return ok && result.OK
 }
 
-func snapshotAbsence(name string) Evidence {
+func snapshotAbsence(name string) rules.Evidence {
 	date, valid := SnapshotDate(name)
 	if !valid {
-		return Unknown
+		return rules.Unknown
 	}
 	result, ok := RunToolWithTimeout("tmutil", []string{"listlocalsnapshots", "/"}, 60*time.Second)
 	if !ok || !result.OK || !utf8.Valid(result.Stdout) {
-		return Unknown
+		return rules.Unknown
 	}
 	for line := range strings.SplitSeq(string(result.Stdout), "\n") {
 		line = strings.TrimSpace(line)
@@ -47,11 +48,11 @@ func snapshotAbsence(name string) Evidence {
 			continue
 		}
 		if !strings.HasPrefix(line, "com.apple.") || strings.ContainsFunc(line, unicode.IsSpace) {
-			return Unknown
+			return rules.Unknown
 		}
 		if line == "com.apple.TimeMachine."+date+".local" {
-			return Absent
+			return rules.Absent
 		}
 	}
-	return Confirmed
+	return rules.Confirmed
 }

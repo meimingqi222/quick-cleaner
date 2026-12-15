@@ -15,7 +15,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
@@ -24,16 +26,16 @@ import (
 const Version = "0.0.29"
 
 type diskOwner interface {
-	Load(context.Context, core.VolumeID) (*core.ScanResult, error)
+	Load(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error)
 	Close()
 }
 
 type rememberDiskOwner interface {
-	Remember(context.Context, *core.ScanResult) error
+	Remember(context.Context, *diskindex.ScanResult) error
 }
 
 type pruneDiskOwner interface {
-	PrunePaths(context.Context, core.VolumeID, []string, core.PruneProof) (*core.ScanResult, bool, error)
+	PrunePaths(context.Context, diskindex.VolumeID, []string, diskindex.PruneProof) (*diskindex.ScanResult, bool, error)
 }
 
 type flushDiskOwner interface {
@@ -41,7 +43,7 @@ type flushDiskOwner interface {
 }
 
 type rebindableDiskOwner interface {
-	SetRebindHook(func(core.VolumeID, *core.SizeTree, *core.SizeTree))
+	SetRebindHook(func(diskindex.VolumeID, *diskindex.SizeTree, *diskindex.SizeTree))
 }
 
 var diskOwnerFlushTimeout = 1500 * time.Millisecond
@@ -119,7 +121,7 @@ type appsState struct {
 	residualApp          *residuals.InstalledApp
 	residualAuthority    func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool
 	uninstallApp         func(residuals.InstalledApp) error
-	cleanResiduals       func(context.Context, []residuals.ResidualItem, *core.CleanProgress, ...string) core.CleanReport
+	cleanResiduals       func(context.Context, []residuals.ResidualItem, *cleaner.CleanProgress, ...string) core.CleanReport
 	verifyResiduals      func(context.Context, []residuals.ResidualItem) ([]residuals.ResidualItem, error)
 	measureDevStorage    func([]string) (core.AssetStorageSize, []core.AssetStorageSize)
 	devMeasureSlot       taskSlot
@@ -134,21 +136,21 @@ type diskState struct {
 	disk               view.DiskPage
 	declutter          view.DeclutterPage
 	search             view.SearchPage
-	listVolumes        func() []core.VolumeID
-	volumeSpace        func(core.VolumeID) (total, free uint64, ok bool)
+	listVolumes        func() []diskindex.VolumeID
+	volumeSpace        func(diskindex.VolumeID) (total, free uint64, ok bool)
 	systemMount        func() string
-	tree               *core.SizeTree
+	tree               *diskindex.SizeTree
 	treeStale          bool
-	searchTrees        map[string]*core.SizeTree
+	searchTrees        map[string]*diskindex.SizeTree
 	searchTreeStale    map[string]bool
 	diskOwner          diskOwner
 	currentNode        uint32
-	diskSelected       *core.DiskSelectionState
+	diskSelected       *diskindex.DiskSelectionState
 	declutterAuthority map[string]core.ArbitraryTarget
 	searchSlot         taskSlot
 	searchDone         chan struct{}
 	searchHeld         bool
-	cleanArbitrary     func([]core.ArbitraryTarget, core.Disposal, *core.CleanProgress) core.CleanReport
+	cleanArbitrary     func([]core.ArbitraryTarget, cleaner.Disposal, *cleaner.CleanProgress) core.CleanReport
 }
 
 type statusState struct {
@@ -182,7 +184,7 @@ type trashWatchState struct {
 
 type work struct {
 	cancel   context.CancelFunc
-	progress *core.CleanProgress
+	progress *cleaner.CleanProgress
 	mutation bool
 }
 
@@ -192,11 +194,11 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Root{ctx: ctx, cancel: cancel, post: post, invalidate: invalidate, settings: settings,
 		save: func(s core.Settings) { s.Save() }, record: core.RecordHistory}
-	r.diskSelected = core.NewDiskSelectionState()
+	r.diskSelected = diskindex.NewDiskSelectionState()
 	r.declutterAuthority = map[string]core.ArbitraryTarget{}
 	r.surfaceAlert = r.surfaceLeftoverAlert
 	r.appIcons = map[string]*ui.Bitmap{}
-	r.searchTrees = map[string]*core.SizeTree{}
+	r.searchTrees = map[string]*diskindex.SizeTree{}
 	r.searchTreeStale = map[string]bool{}
 	r.trashSeen = map[string]bool{}
 	r.watchUninstalls = r.startTrashWatch
@@ -285,7 +287,7 @@ func (r *Root) publish(fn func()) {
 
 // start serializes product work, including command-based operations that cannot
 // be interrupted safely. Cancel requests stop traversal, not already-issued I/O.
-func (r *Root) start(mutation bool, progress *core.CleanProgress, run func(context.Context) func()) bool {
+func (r *Root) start(mutation bool, progress *cleaner.CleanProgress, run func(context.Context) func()) bool {
 	if r.busy() {
 		return false
 	}
@@ -520,7 +522,7 @@ func (r *Root) Scan() {
 		// A refresh reloads every volume through the shared owner (USN / FSEvents
 		// replay). Without an owner, drop cached trees so all mounts reload.
 		if r.diskOwner == nil {
-			r.searchTrees = map[string]*core.SizeTree{}
+			r.searchTrees = map[string]*diskindex.SizeTree{}
 			r.searchTreeStale = map[string]bool{}
 			r.syncSearchStale()
 		}

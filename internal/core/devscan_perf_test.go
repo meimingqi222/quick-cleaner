@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,7 +12,7 @@ import (
 
 func TestBuildDiscoverySharesFrozenRuleAndKeepsTargetsIndependent(t *testing.T) {
 	root := buildProjectFixture(t)
-	var entries []TreeSnapshotEntry
+	var entries []diskindex.TreeSnapshotEntry
 	for _, project := range []string{"alpha", "beta"} {
 		dir := filepath.Join(root, project)
 		target := filepath.Join(dir, "target")
@@ -23,20 +26,20 @@ func TestBuildDiscoverySharesFrozenRuleAndKeepsTargetsIndependent(t *testing.T) 
 			t.Fatal(err)
 		}
 		entries = append(entries,
-			TreeSnapshotEntry{Path: dir, IsDir: true},
-			TreeSnapshotEntry{Path: target, IsDir: true},
-			TreeSnapshotEntry{Path: filepath.Join(dir, "Cargo.toml"), Size: 9},
-			TreeSnapshotEntry{Path: filepath.Join(target, "payload"), Size: 12},
+			diskindex.TreeSnapshotEntry{Path: dir, IsDir: true},
+			diskindex.TreeSnapshotEntry{Path: target, IsDir: true},
+			diskindex.TreeSnapshotEntry{Path: filepath.Join(dir, "Cargo.toml"), Size: 9},
+			diskindex.TreeSnapshotEntry{Path: filepath.Join(target, "payload"), Size: 12},
 		)
 	}
-	tree := SizeTreeFromSnapshot(VolumeFromMountPoint(root), entries)
-	bundled, err := CurrentRules()
+	tree := diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(root), entries)
+	bundled, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, channel := range []struct {
 		name string
-		tree *SizeTree
+		tree *diskindex.SizeTree
 	}{{"walk", nil}, {"index", tree}} {
 		t.Run(channel.name, func(t *testing.T) {
 			snapshot := clonePlanValue(*bundled)
@@ -69,7 +72,7 @@ func TestBuildDiscoverySharesFrozenRuleAndKeepsTargetsIndependent(t *testing.T) 
 					t.Fatal("plan lost its own target identity")
 				}
 				targets[0].Path = "changed diagnostic copy"
-				*targets[0].Identity = TargetIdentity{}
+				*targets[0].Identity = cleaner.TargetIdentity{}
 				if again := item.Plans[0].Targets(); again[0].Path != item.Path || !again[0].Identity.Recheck(item.Path) {
 					t.Fatal("diagnostic target copy changed the plan")
 				}

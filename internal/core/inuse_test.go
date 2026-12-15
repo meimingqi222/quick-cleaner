@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,16 +32,16 @@ func TestStaleDatabaseWithRealHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if !IsLiveDatabase(db) || !IsLiveDatabase(dir) {
+	if !cleaner.IsLiveDatabase(db) || !cleaner.IsLiveDatabase(dir) {
 		t.Fatal("stale but held family must remain protected")
 	}
-	if SpotCheckInUse([]string{db, dir})[db] != SpotBusy {
+	if cleaner.SpotCheckInUse([]string{db, dir})[db] != cleaner.SpotBusy {
 		t.Fatal("held target must fail spot check")
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if open, known := IsOpen(db); known && !open && IsLiveDatabase(db) {
+	if open, known := cleaner.IsOpen(db); known && !open && cleaner.IsLiveDatabase(db) {
 		t.Fatal("stale confirmed vacant family should clear")
 	}
 }
@@ -53,15 +54,15 @@ func TestInUseRealHeldFile(t *testing.T) {
 	}
 	defer f.Close()
 	if runtime.GOOS != "darwin" {
-		if open, known := IsOpen(p); !known || !open {
+		if open, known := cleaner.IsOpen(p); !known || !open {
 			t.Fatalf("held file: open=%v known=%v", open, known)
 		}
 	}
 	missing := p + "missing"
-	if _, known := IsOpen(missing); known {
+	if _, known := cleaner.IsOpen(missing); known {
 		t.Fatal("missing raw probe is unknown")
 	}
-	if SpotCheckInUse([]string{missing})[missing] != SpotClear {
+	if cleaner.SpotCheckInUse([]string{missing})[missing] != cleaner.SpotClear {
 		t.Fatal("missing deletion target is clear")
 	}
 }
@@ -80,12 +81,12 @@ func TestBusyBadgePolicy(t *testing.T) {
 }
 
 func TestSplitFailuresKeepsRealErrorsInMixedTargets(t *testing.T) {
-	p := NewCleanProgress(0, 0)
-	var failures []CleanFailure
-	for i, reason := range []FailReason{FailInUse, FailAccessDenied, FailUnverified, FailChanged, FailOther} {
+	p := cleaner.NewCleanProgress(0, 0)
+	var failures []cleaner.CleanFailure
+	for i, reason := range []cleaner.FailReason{cleaner.FailInUse, cleaner.FailAccessDenied, cleaner.FailUnverified, cleaner.FailChanged, cleaner.FailOther} {
 		path := filepath.Join("/fixture/cache", string(rune('a'+i)))
 		p.Fail(path, reason)
-		failures = append(failures, CleanFailure{Path: path})
+		failures = append(failures, cleaner.CleanFailure{Path: path})
 	}
 	failed, skipped := p.SplitFailures(failures)
 	if len(failed) != 3 || len(skipped) != 2 || failed[0] != failures[1] || skipped[1] != failures[2] {

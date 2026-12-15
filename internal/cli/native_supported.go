@@ -7,11 +7,11 @@ import (
 	"errors"
 	"os"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
-func scanNative(ctx context.Context, volume core.VolumeID) (*core.SizeTree, error) {
-	result, err := core.ScanVolume(ctx, volume, 20)
+func scanNative(ctx context.Context, volume diskindex.VolumeID) (*diskindex.SizeTree, error) {
+	result, err := diskindex.ScanVolume(ctx, volume, 20)
 	if err != nil {
 		return nil, err
 	}
@@ -27,11 +27,11 @@ func scanNative(ctx context.Context, volume core.VolumeID) (*core.SizeTree, erro
 			return nil, err
 		}
 		defer os.RemoveAll(dir)
-		cache, err := core.NewDiskIndexCache(dir)
+		cache, err := diskindex.NewDiskIndexCache(dir)
 		if err != nil {
 			return nil, err
 		}
-		built, err := core.BuildMacWalkSpillIndex(cache, volume, result.SpillRoot, result.Spill, result.SpillBlocked, 0)
+		built, err := diskindex.BuildMacWalkSpillIndex(cache, volume, result.SpillRoot, result.Spill, result.SpillBlocked, 0)
 		if err != nil {
 			return nil, err
 		}

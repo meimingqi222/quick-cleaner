@@ -2,34 +2,36 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestTargetFailInfoPreservesMixedFailures(t *testing.T) {
-	for _, order := range [][]FailReason{
-		{FailInUse, FailInUse, FailAccessDenied},
-		{FailAccessDenied, FailInUse, FailInUse},
-		{FailUnverified, FailChanged, FailUnverified},
-		{FailInUse, FailUnverified, FailOther},
-		{FailInUse, FailUnverified, FailInUse},
+	for _, order := range [][]cleaner.FailReason{
+		{cleaner.FailInUse, cleaner.FailInUse, cleaner.FailAccessDenied},
+		{cleaner.FailAccessDenied, cleaner.FailInUse, cleaner.FailInUse},
+		{cleaner.FailUnverified, cleaner.FailChanged, cleaner.FailUnverified},
+		{cleaner.FailInUse, cleaner.FailUnverified, cleaner.FailOther},
+		{cleaner.FailInUse, cleaner.FailUnverified, cleaner.FailInUse},
 	} {
-		var failures []CleanFailure
-		reasons := map[string]FailReason{}
+		var failures []cleaner.CleanFailure
+		reasons := map[string]cleaner.FailReason{}
 		var skipped uint
-		wantReason := FailInUse
+		wantReason := cleaner.FailInUse
 		for i, reason := range order {
 			path := filepath.Join("/fixture/cache", string(rune('a'+i)))
-			failures = append(failures, CleanFailure{Path: path})
+			failures = append(failures, cleaner.CleanFailure{Path: path})
 			reasons[path] = reason
-			if reason == FailInUse || reason == FailUnverified {
+			if reason == cleaner.FailInUse || reason == cleaner.FailUnverified {
 				skipped++
 			} else {
 				wantReason = reason
 			}
 		}
-		failures = append(failures, CleanFailure{Path: "/fixture/cache-other/denied"})
+		failures = append(failures, cleaner.CleanFailure{Path: "/fixture/cache-other/denied"})
 		info := targetFailInfo("/fixture/cache", failures, reasons)
 		if info.FailedLeaves != 3 || info.SkippedLeaves != skipped || info.Reason != wantReason {
 			t.Errorf("%v: got %+v; want total=3 skipped=%d reason=%s", order, info, skipped, wantReason)
@@ -72,7 +74,7 @@ func TestSelectedScanTargetsCannotChangeDisposalOrIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(path, "sentinel"), []byte("retain me"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,12 +90,12 @@ func TestSelectedScanTargetsCannotChangeDisposalOrIdentity(t *testing.T) {
 		t.Fatal("selection did not carry scan authority")
 	}
 	conflict := selected
-	conflict.Disposal = RecycleBin
+	conflict.Disposal = cleaner.RecycleBin
 	merged := MergeCleanTargets([]CleanTarget{selected, conflict})
 	if len(merged) != 1 {
 		t.Fatalf("merged count = %d", len(merged))
 	}
-	if report := CleanTargets([]CleanTarget{selected, conflict}, &CleanProgress{}); len(report.Failed) != 1 || len(report.FailInfo) != 1 || report.FailInfo[0].Reason != FailUnverified || len(report.RemainingLive) != 1 || report.RemainingLive[0].FileCount != 1 {
+	if report := CleanTargets([]CleanTarget{selected, conflict}, &cleaner.CleanProgress{}); len(report.Failed) != 1 || len(report.FailInfo) != 1 || report.FailInfo[0].Reason != cleaner.FailUnverified || len(report.RemainingLive) != 1 || report.RemainingLive[0].FileCount != 1 {
 		t.Fatalf("conflicting selection = %+v", report)
 	}
 	if _, err := os.Stat(filepath.Join(path, "sentinel")); err != nil {
@@ -105,13 +107,13 @@ func TestSelectedScanTargetsCannotChangeDisposalOrIdentity(t *testing.T) {
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if report := CleanTargets([]CleanTarget{selected}, &CleanProgress{}); len(report.Failed) != 1 {
+	if report := CleanTargets([]CleanTarget{selected}, &cleaner.CleanProgress{}); len(report.Failed) != 1 {
 		t.Fatalf("replacement selection = %+v", report)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("replacement was removed")
 	}
-	cancel := &CleanProgress{}
+	cancel := &cleaner.CleanProgress{}
 	cancel.RequestCancel()
 	if report := CleanTargets([]CleanTarget{selected}, cancel); len(report.Failed) != 0 || report.OK != 0 || len(report.RemainingLive) != 0 {
 		t.Fatalf("cancelled cleanup = %+v", report)

@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
@@ -19,7 +21,7 @@ func appResidualsAllowed(ctx context.Context, a residuals.InstalledApp, _ []resi
 func verifyResiduals(ctx context.Context, items []residuals.ResidualItem) ([]residuals.ResidualItem, error) {
 	return residuals.VerifyAppResiduals(ctx, items)
 }
-func cleanResiduals(ctx context.Context, items []residuals.ResidualItem, p *core.CleanProgress, owners ...string) core.CleanReport {
+func cleanResiduals(ctx context.Context, items []residuals.ResidualItem, p *cleaner.CleanProgress, owners ...string) core.CleanReport {
 	return residuals.CleanAppResiduals(ctx, items, p, owners...)
 }
 func scanOrphans(ctx context.Context) (*residuals.ResidualScanResult, error) {
@@ -32,8 +34,8 @@ func scanOrphans(ctx context.Context) (*residuals.ResidualScanResult, error) {
 func orphanAbsent(ctx context.Context, items []residuals.ResidualItem) bool {
 	return residuals.OrphanOwnersAllGone(ctx, items)
 }
-func newDiskOwner(ctx context.Context) (diskOwner, error) { return core.NewMacDiskIndex(ctx) }
-func scanNativeVolume(ctx context.Context, v core.VolumeID) (*core.ScanResult, error) {
-	s, err := core.ScanVolume(ctx, v, 0)
+func newDiskOwner(ctx context.Context) (diskOwner, error) { return diskindex.NewMacDiskIndex(ctx) }
+func scanNativeVolume(ctx context.Context, v diskindex.VolumeID) (*diskindex.ScanResult, error) {
+	s, err := diskindex.ScanVolume(ctx, v, 0)
 	return &s, err
 }

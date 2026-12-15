@@ -2,6 +2,8 @@ package core
 
 import (
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,34 +11,34 @@ import (
 )
 
 type VersionGuard struct {
-	Layout   string   `json:"layout"`
-	Current  Evidence `json:"current"`
-	Kept     *string  `json:"kept"`
-	Lock     Evidence `json:"lock"`
-	Updating bool     `json:"updating"`
-	Reason   string   `json:"reason,omitempty"`
+	Layout   string         `json:"layout"`
+	Current  rules.Evidence `json:"current"`
+	Kept     *string        `json:"kept"`
+	Lock     rules.Evidence `json:"lock"`
+	Updating bool           `json:"updating"`
+	Reason   string         `json:"reason,omitempty"`
 }
 
-func captureVersionGuard(layout VersionLayout, anchor string) VersionGuard {
-	g := VersionGuard{Layout: layout.ID, Current: Confirmed, Lock: Confirmed}
+func captureVersionGuard(layout rules.VersionLayout, anchor string) VersionGuard {
+	g := VersionGuard{Layout: layout.ID, Current: rules.Confirmed, Lock: rules.Confirmed}
 	base := filepath.Join(anchor, filepath.FromSlash(strings.ReplaceAll(layout.Path, `\`, "/")))
 	if layout.Current != nil {
 		kept, err := currentVersionName(anchor, filepath.Join(base, layout.Versions), filepath.Join(base, *layout.Current))
 		if err != nil {
-			g.Current, g.Reason = Unknown, err.Error()
+			g.Current, g.Reason = rules.Unknown, err.Error()
 		} else if kept == "" {
-			g.Current = Absent
+			g.Current = rules.Absent
 		} else {
 			g.Kept = &kept
 		}
 	}
 	if layout.Lock != nil {
 		path := filepath.Join(base, layout.Lock.Path)
-		ok, err := ConfinedRuleFile(anchor, path)
+		ok, err := rules.ConfinedRuleFile(anchor, path)
 		if !ok && err == nil {
 			_, err = os.Lstat(path)
 			if os.IsNotExist(err) {
-				g.Lock = Absent
+				g.Lock = rules.Absent
 				return g
 			}
 			if err == nil {
@@ -56,16 +58,18 @@ func captureVersionGuard(layout VersionLayout, anchor string) VersionGuard {
 			}
 		}
 		if err != nil {
-			g.Lock, g.Reason = Unknown, err.Error()
+			g.Lock, g.Reason = rules.Unknown, err.Error()
 		}
 	}
 	return g
 }
-func (g VersionGuard) idle() bool { return g.Lock != Unknown && !g.Updating && g.Current != Unknown }
+func (g VersionGuard) idle() bool {
+	return g.Lock != rules.Unknown && !g.Updating && g.Current != rules.Unknown
+}
 
 func currentVersionName(anchor, versions, pointer string) (string, error) {
 	parent := filepath.Dir(pointer)
-	if ok, err := ConfinedRulePath(anchor, parent); err != nil || !ok {
+	if ok, err := rules.ConfinedRulePath(anchor, parent); err != nil || !ok {
 		return "", errors.New("Current parent unavailable")
 	}
 	md, err := os.Lstat(pointer)
@@ -75,7 +79,7 @@ func currentVersionName(anchor, versions, pointer string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !ruleEvidenceLink(md) {
+	if !cleaner.IsLink(md) {
 		return "", errors.New("Current pointer is not a supported link")
 	}
 	target, err := os.Readlink(pointer)
@@ -96,7 +100,7 @@ func currentVersionName(anchor, versions, pointer string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if Norm(filepath.Dir(resolved)) != Norm(resolvedVersions) {
+	if cleaner.Norm(filepath.Dir(resolved)) != cleaner.Norm(resolvedVersions) {
 		return "", errors.New("Current pointer escapes version inventory")
 	}
 	name := filepath.Base(resolved)
@@ -104,21 +108,21 @@ func currentVersionName(anchor, versions, pointer string) (string, error) {
 		return "", errors.New("Invalid current version name")
 	}
 	candidate := filepath.Join(versions, name)
-	if ok, err := ConfinedRulePath(anchor, candidate); !ok || err != nil {
+	if ok, err := rules.ConfinedRulePath(anchor, candidate); !ok || err != nil {
 		return "", errors.New("Current target is not a confined directory")
 	}
 	md, err = os.Lstat(candidate)
-	if err != nil || !md.IsDir() || ruleEvidenceLink(md) {
+	if err != nil || !md.IsDir() || cleaner.IsLink(md) {
 		return "", errors.New("Current target is not a confined directory")
 	}
 	return name, nil
 }
 
-func (g VersionGuard) revalidate(rule *RuleDefinition, anchor string) error {
+func (g VersionGuard) revalidate(rule *rules.RuleDefinition, anchor string) error {
 	if anchor == "" {
 		return errors.New("Missing version scope")
 	}
-	var layout *VersionLayout
+	var layout *rules.VersionLayout
 	for i := range rule.VersionLayouts {
 		if rule.VersionLayouts[i].ID == g.Layout {
 			layout = &rule.VersionLayouts[i]
@@ -128,7 +132,7 @@ func (g VersionGuard) revalidate(rule *RuleDefinition, anchor string) error {
 	if layout == nil {
 		return errors.New("Missing frozen version layout")
 	}
-	if ok, err := ConfinedRulePath(anchor, filepath.Join(anchor, layout.Path)); !ok || err != nil {
+	if ok, err := rules.ConfinedRulePath(anchor, filepath.Join(anchor, layout.Path)); !ok || err != nil {
 		return errors.New("Version root changed or unavailable")
 	}
 	live := captureVersionGuard(*layout, anchor)
@@ -141,7 +145,7 @@ func (g VersionGuard) revalidate(rule *RuleDefinition, anchor string) error {
 	return nil
 }
 
-func RuleVersionTargets(snapshot *RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
+func RuleVersionTargets(snapshot *rules.RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
 	var out []ScanTarget
 	enumeration := &ruleEnumeration{}
 	for _, rule := range snapshot.Bundle.Rules {
@@ -165,7 +169,7 @@ func RuleVersionTargets(snapshot *RuleSnapshot, roots map[string]string, osName 
 				continue
 			}
 			ref := NewRuleRef(snapshot, rule.ID, anchor)
-			if ref.observation.Detected != Confirmed {
+			if ref.observation.Detected != rules.Confirmed {
 				continue
 			}
 			guard := captureVersionGuard(layout, anchor)
@@ -189,7 +193,7 @@ func RuleVersionTargets(snapshot *RuleSnapshot, roots map[string]string, osName 
 				if ok, err := enumeration.directory(anchor, path); !ok || err != nil {
 					continue
 				}
-				enumeration.emit(&out, ScanTarget{Path: path, Label: NewText(strings.ReplaceAll(layout.Zh, "{name}", child.name), strings.ReplaceAll(layout.En, "{name}", child.name)), Category: CategoryID(layout.Category), Operation: Operation{Kind: OperationKind(layout.Operation)}, Disposal: layout.Disposal, Recommended: layout.Recommended && guard.idle() && guard.Current == Confirmed, Rule: ref}, "directory")
+				enumeration.emit(&out, ScanTarget{Path: path, Label: NewText(strings.ReplaceAll(layout.Zh, "{name}", child.name), strings.ReplaceAll(layout.En, "{name}", child.name)), Category: CategoryID(layout.Category), Operation: Operation{Kind: OperationKind(layout.Operation)}, Disposal: layout.Disposal, Recommended: layout.Recommended && guard.idle() && guard.Current == rules.Confirmed, Rule: ref}, "directory")
 			}
 			if d := layout.Downloads; d != nil {
 				files, ok := enumeration.children(anchor, filepath.Join(base, d.Path))

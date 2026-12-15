@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	appui "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
@@ -101,7 +102,7 @@ func TestDashboardActions(t *testing.T) {
 }
 
 func TestDashboardCleanProgressSeparatesSkippedFromFailed(t *testing.T) {
-	snap := core.CleanSnapshot{TotalFiles: 10, Files: 8, Failed: 5, Ignored: 5}
+	snap := cleaner.CleanSnapshot{TotalFiles: 10, Files: 8, Failed: 5, Ignored: 5}
 	s := appui.Dashboard{Language: appui.English, Cleaning: true, CleanProgress: &snap}
 	tt := ui.NewTester(func(c *ui.Context) { s.RenderPage(c, appui.Junk, appui.DashboardActions{}, func() {}) }, 1280, 880)
 	if !tt.HasText("5 skipped") || tt.HasText("5 failed") {
@@ -116,7 +117,7 @@ func TestDashboardCleanProgressSeparatesSkippedFromFailed(t *testing.T) {
 }
 
 func TestDashboardCleanProgressBar(t *testing.T) {
-	snap := core.CleanSnapshot{TotalFiles: 2000, Files: 1500, TotalBytes: 2048, Bytes: 1024, Failed: 2, Current: "/tmp/cache"}
+	snap := cleaner.CleanSnapshot{TotalFiles: 2000, Files: 1500, TotalBytes: 2048, Bytes: 1024, Failed: 2, Current: "/tmp/cache"}
 	stopped := 0
 	s := appui.Dashboard{Language: appui.English, Cleaning: true, CleanProgress: &snap, Stop: func() { stopped++ }}
 	tt := ui.NewTester(func(c *ui.Context) { s.RenderPage(c, appui.Junk, appui.DashboardActions{}, func() {}) }, 1280, 880)

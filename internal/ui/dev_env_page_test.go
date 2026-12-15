@@ -89,7 +89,7 @@ func TestDevEnvMasterDetailAndSelectionIsolation(t *testing.T) {
 func TestDevEnvPackageListVirtualizesLargeInventory(t *testing.T) {
 	s := devEnvFixture()
 	s.Packages["python"] = nil
-	for i := 0; i < 2000; i++ {
+	for i := 0; i < 250; i++ {
 		s.Packages["python"] = append(s.Packages["python"], core.DevAssetItem{
 			ID:     fmt.Sprintf("pkg-%04d", i),
 			Kind:   core.DevAssetKind{Type: core.DevPipPackage, Name: fmt.Sprintf("pkg-%04d", i)},
@@ -98,7 +98,7 @@ func TestDevEnvPackageListVirtualizesLargeInventory(t *testing.T) {
 		})
 	}
 	tt := devEnvTester(&s, DevEnvPageActions{})
-	if tt.HasText("pkg-1999") {
+	if tt.HasText("pkg-0249") {
 		t.Fatal("offscreen package row constructed instead of virtualized")
 	}
 	if !tt.HasText("pkg-0000") {

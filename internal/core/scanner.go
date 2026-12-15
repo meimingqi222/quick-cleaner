@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"log"
 	"os"
 	"runtime"
@@ -15,7 +17,7 @@ import (
 type ScanItem struct {
 	Plans                         []*CleanupPlan
 	Operation                     Operation
-	Disposal                      Disposal
+	Disposal                      cleaner.Disposal
 	Rule                          RuleRef
 	Path                          string
 	Label                         Text
@@ -23,7 +25,7 @@ type ScanItem struct {
 	Category                      CategoryID
 	Recommended                   bool
 	Busy                          *Busy
-	Identity                      *TargetIdentity
+	Identity                      *cleaner.TargetIdentity
 	Owner                         *AppOwner
 }
 
@@ -45,10 +47,10 @@ type CategorySummary struct {
 
 // Indexed and live scans freeze the same identity independently of weighing.
 // A failed identity probe is not authorization to clean a filesystem target.
-func ScanFixed(ctx context.Context, targets []ScanTarget, query FileIndexQuery) []CategorySummary {
+func ScanFixed(ctx context.Context, targets []ScanTarget, query diskindex.FileIndexQuery) []CategorySummary {
 	started := time.Now()
 	if query == nil {
-		query = NewFSIndexEngine(nil)
+		query = diskindex.NewFSIndexEngine(nil)
 	}
 	items := make([]*ScanItem, len(targets))
 	elapsed := make([]time.Duration, len(targets))
@@ -62,22 +64,22 @@ func ScanFixed(ctx context.Context, targets []ScanTarget, query FileIndexQuery) 
 				}
 				targetStarted := time.Now()
 				t := targets[i]
-				if IsWhitelisted(t.Path) {
+				if cleaner.IsWhitelisted(t.Path) {
 					elapsed[i] = time.Since(targetStarted)
 					continue
 				}
-				item := ScanItem{Rule: t.Rule, Operation: t.Operation.ForScannedPath(t.Path), Disposal: t.Disposal, Path: t.Path, Label: t.Label, Category: t.Category, Recommended: t.Recommended && !HasWhitelistEntryUnder(t.Path), Owner: t.Owner}
+				item := ScanItem{Rule: t.Rule, Operation: t.Operation.ForScannedPath(t.Path), Disposal: t.Disposal, Path: t.Path, Label: t.Label, Category: t.Category, Recommended: t.Recommended && !cleaner.HasWhitelistEntryUnder(t.Path), Owner: t.Owner}
 				if IsVirtualPath(t.Path) {
 					if t.SizeHint != nil {
 						item.Size = *t.SizeHint
 					}
 				} else {
 					md, err := os.Lstat(t.Path)
-					if err != nil || ruleEvidenceLink(md) {
+					if err != nil || cleaner.IsLink(md) {
 						elapsed[i] = time.Since(targetStarted)
 						continue
 					}
-					identity, ok := CaptureIdentity(t.Path)
+					identity, ok := cleaner.CaptureIdentity(t.Path)
 					if !ok {
 						elapsed[i] = time.Since(targetStarted)
 						continue
@@ -195,7 +197,7 @@ func MergeDiscovered(cats []CategorySummary, items []ScanItem, partial bool) {
 	fixedSet := make(map[string]struct{}, len(items))
 	for _, cat := range cats {
 		for _, item := range cat.Items {
-			fixedSet[Norm(item.Path)] = struct{}{}
+			fixedSet[cleaner.Norm(item.Path)] = struct{}{}
 		}
 	}
 	var fixedPrefixes map[string]struct{}
@@ -232,13 +234,13 @@ func MergeDiscovered(cats []CategorySummary, items []ScanItem, partial bool) {
 	}
 	byCategory := map[CategoryID][]ScanItem{}
 	for _, item := range items {
-		if IsWhitelisted(item.Path) {
+		if cleaner.IsWhitelisted(item.Path) {
 			continue
 		}
-		if overlaps(Norm(item.Path)) {
+		if overlaps(cleaner.Norm(item.Path)) {
 			continue
 		}
-		item.Recommended = item.Recommended && !HasWhitelistEntryUnder(item.Path)
+		item.Recommended = item.Recommended && !cleaner.HasWhitelistEntryUnder(item.Path)
 		byCategory[item.Category] = append(byCategory[item.Category], item)
 	}
 	for i := range cats {

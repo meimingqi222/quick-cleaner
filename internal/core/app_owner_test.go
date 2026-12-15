@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func stubOwners(t *testing.T, live func([]string) ([]platform.CacheOccupant, error), exit func(platform.CacheOccupant) error) {
@@ -84,11 +86,11 @@ func TestCleanupDoesNotForceExitedOrUnobservableOwners(t *testing.T) {
 }
 
 func TestBundledBrowserOwnersAreDeclared(t *testing.T) {
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []Layout{{Zh: "Chrome", En: "Chrome"}, {Zh: "Edge", En: "Edge"}, {Zh: "Brave", En: "Brave"}} {
+	for _, row := range []rules.Layout{{Zh: "Chrome", En: "Chrome"}, {Zh: "Edge", En: "Edge"}, {Zh: "Brave", En: "Brave"}} {
 		if owner := browserOwner(s, row); owner == nil || len(owner.Processes) != 1 {
 			t.Errorf("%s owner = %+v", row.En, owner)
 		}
@@ -97,23 +99,23 @@ func TestBundledBrowserOwnersAreDeclared(t *testing.T) {
 
 // Owner lists may only describe a declared browser row with bare image names.
 func TestOwnerProcessListsMustMatchBrowserRows(t *testing.T) {
-	base := func() RuleDefinition {
-		return RuleDefinition{ID: "browsers", Catalogs: map[string][]Layout{"windows_user_data": {{Path: "Google/Chrome/User Data", Zh: "Chrome", En: "Chrome"}}}, Lists: map[string][]string{"owner_processes_chrome": {"chrome.exe"}}}
+	base := func() rules.RuleDefinition {
+		return rules.RuleDefinition{ID: "browsers", Catalogs: map[string][]rules.Layout{"windows_user_data": {{Path: "Google/Chrome/User Data", Zh: "Chrome", En: "Chrome"}}}, Lists: map[string][]string{"owner_processes_chrome": {"chrome.exe"}}}
 	}
 	ok := base()
-	if err := validateOwnerProcesses(&ok); err != nil {
+	if err := rules.ValidateOwnerProcesses(&ok); err != nil {
 		t.Fatalf("valid declaration rejected: %v", err)
 	}
-	for name, change := range map[string]func(*RuleDefinition){
-		"unknown row":   func(r *RuleDefinition) { r.Lists["owner_processes_nova"] = []string{"nova.exe"} },
-		"path":          func(r *RuleDefinition) { r.Lists["owner_processes_chrome"] = []string{`C:\x\chrome.exe`} },
-		"not exe":       func(r *RuleDefinition) { r.Lists["owner_processes_chrome"] = []string{"chrome"} },
-		"empty":         func(r *RuleDefinition) { r.Lists["owner_processes_chrome"] = nil },
-		"other rule id": func(r *RuleDefinition) { r.ID = "cache" },
+	for name, change := range map[string]func(*rules.RuleDefinition){
+		"unknown row":   func(r *rules.RuleDefinition) { r.Lists["owner_processes_nova"] = []string{"nova.exe"} },
+		"path":          func(r *rules.RuleDefinition) { r.Lists["owner_processes_chrome"] = []string{`C:\x\chrome.exe`} },
+		"not exe":       func(r *rules.RuleDefinition) { r.Lists["owner_processes_chrome"] = []string{"chrome"} },
+		"empty":         func(r *rules.RuleDefinition) { r.Lists["owner_processes_chrome"] = nil },
+		"other rule id": func(r *rules.RuleDefinition) { r.ID = "cache" },
 	} {
 		r := base()
 		change(&r)
-		if validateOwnerProcesses(&r) == nil {
+		if rules.ValidateOwnerProcesses(&r) == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
@@ -203,7 +205,7 @@ func TestWindowsBrowserTargetsCarryTheirOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := CurrentRules()
+	s, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,11 +251,11 @@ func TestFindRunningAppsMergesDeclaredBrowsersAndLockedDesktopApps(t *testing.T)
 
 	edgeOwner := &AppOwner{Name: SameText("Microsoft Edge"), Processes: []string{"msedge.exe"}}
 	items := []ScanItem{
-		{Path: "/edge/cache", Size: 100, Disposal: Permanent, Operation: Operation{Kind: OpContents}, Owner: edgeOwner},
-		{Path: "/edge/code", Size: 50, Disposal: Permanent, Operation: Operation{Kind: OpContents}, Owner: edgeOwner},
-		{Path: "/notion/gpu", Size: 30, Disposal: Permanent, Operation: Operation{Kind: OpContents}},
-		{Path: "/notion/shader", Size: 20, Disposal: Permanent, Operation: Operation{Kind: OpContents}},
-		{Path: "/unheld/temp", Size: 40, Disposal: Permanent, Operation: Operation{Kind: OpContents}},
+		{Path: "/edge/cache", Size: 100, Disposal: cleaner.Permanent, Operation: Operation{Kind: OpContents}, Owner: edgeOwner},
+		{Path: "/edge/code", Size: 50, Disposal: cleaner.Permanent, Operation: Operation{Kind: OpContents}, Owner: edgeOwner},
+		{Path: "/notion/gpu", Size: 30, Disposal: cleaner.Permanent, Operation: Operation{Kind: OpContents}},
+		{Path: "/notion/shader", Size: 20, Disposal: cleaner.Permanent, Operation: Operation{Kind: OpContents}},
+		{Path: "/unheld/temp", Size: 40, Disposal: cleaner.Permanent, Operation: Operation{Kind: OpContents}},
 	}
 
 	apps := FindRunningApps(items)

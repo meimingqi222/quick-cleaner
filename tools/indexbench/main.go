@@ -20,11 +20,13 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type indexOwner interface {
-	Load(context.Context, core.VolumeID) (*core.ScanResult, error)
+	Load(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error)
 	Close()
 	Flush(context.Context) error
 }
@@ -78,13 +80,13 @@ func run(args []string, out io.Writer) error {
 	}
 	if *sourceDir == "" {
 		var err error
-		*sourceDir, err = core.DiskIndexCacheRoot()
+		*sourceDir, err = diskindex.DiskIndexCacheRoot()
 		if err != nil {
 			return err
 		}
 	}
-	volume := core.VolumeFromMountPoint(*root)
-	source, err := core.NewDiskIndexCache(*sourceDir)
+	volume := diskindex.VolumeFromMountPoint(*root)
+	source, err := diskindex.NewDiskIndexCache(*sourceDir)
 	if err != nil {
 		return err
 	}
@@ -102,7 +104,7 @@ func run(args []string, out io.Writer) error {
 			return fmt.Errorf("cache snapshot: %w (use -mode refresh -fresh for a full scan)", err)
 		}
 	}
-	cache, err := core.NewDiskIndexCache(scratch)
+	cache, err := diskindex.NewDiskIndexCache(scratch)
 	if err != nil {
 		return err
 	}
@@ -135,7 +137,7 @@ func run(args []string, out io.Writer) error {
 		}
 		defer func() { pprof.StopCPUProfile(); file.Close() }()
 	}
-	rules, err := core.CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		return err
 	}
@@ -174,9 +176,9 @@ func measure(ctx context.Context, phase string, fn func() error) (measurement, e
 	return measurement{float64(elapsed) / float64(time.Millisecond), float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20)}, err
 }
 
-func runRound(ctx context.Context, mode string, round int, volume core.VolumeID, cache *core.DiskIndexCache, owner indexOwner, rules *core.RuleSnapshot, discover, productDiscovery bool) (entry result, err error) {
+func runRound(ctx context.Context, mode string, round int, volume diskindex.VolumeID, cache *diskindex.DiskIndexCache, owner indexOwner, rules *rules.RuleSnapshot, discover, productDiscovery bool) (entry result, err error) {
 	entry = result{Round: round, Mode: mode}
-	var scan *core.ScanResult
+	var scan *diskindex.ScanResult
 	if owner != nil {
 		defer func() {
 			var flushErr error
@@ -213,12 +215,12 @@ func runRound(ctx context.Context, mode string, round int, volume core.VolumeID,
 	entry.Discover, err = measure(ctx, "discover", func() error {
 		if productDiscovery {
 			home := volume.Mount
-			volumes := []core.VolumeID{volume}
+			volumes := []diskindex.VolumeID{volume}
 			if volume.Mount == "/" {
 				home, _ = platform.UserHome()
 				volumes = platform.ListVolumes()
 			}
-			plan := core.BeginJunkIndex(ctx, false, home, volumes, []*core.SizeTree{scan.Tree}, nil, nil)
+			plan := core.BeginJunkIndex(ctx, false, home, volumes, []*diskindex.SizeTree{scan.Tree}, nil, nil)
 			var partial bool
 			items, partial = plan.DiscoverWithin(ctx, rules, core.DiscoveryBudget)
 			if partial {
@@ -248,7 +250,7 @@ func runRound(ctx context.Context, mode string, round int, volume core.VolumeID,
 
 // Snapshot only the selected volume's regular cache files; no product file is
 // opened for writing, and a different volume or unrelated user file is ignored.
-func copyCacheGroup(source *core.DiskIndexCache, destination string, volume core.VolumeID) error {
+func copyCacheGroup(source *diskindex.DiskIndexCache, destination string, volume diskindex.VolumeID) error {
 	base, delta := source.Paths(volume)
 	names := []string{filepath.Base(base), filepath.Base(delta)}
 	entries, err := os.ReadDir(source.Root())

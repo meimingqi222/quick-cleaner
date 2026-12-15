@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
@@ -50,13 +51,13 @@ func TestJunkLateOccupancyKeepsBadgeOnlyAndRealErrors(t *testing.T) {
 	}}}
 	r.selectJunk(view.JunkAll)
 	report := core.CleanReport{
-		Failed: []core.CleanFailure{{Path: "/cache/busy"}, {Path: "/cache/unknown"}, {Path: "/cache/denied"}},
-		FailInfo: []core.TargetFailInfo{
-			{Path: "/cache/busy", Reason: core.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
-			{Path: "/cache/unknown", Reason: core.FailUnverified, FailedLeaves: 1, SkippedLeaves: 1},
-			{Path: "/cache/denied", Reason: core.FailAccessDenied, FailedLeaves: 1},
+		Failed: []cleaner.CleanFailure{{Path: "/cache/busy"}, {Path: "/cache/unknown"}, {Path: "/cache/denied"}},
+		FailInfo: []cleaner.TargetFailInfo{
+			{Path: "/cache/busy", Reason: cleaner.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
+			{Path: "/cache/unknown", Reason: cleaner.FailUnverified, FailedLeaves: 1, SkippedLeaves: 1},
+			{Path: "/cache/denied", Reason: cleaner.FailAccessDenied, FailedLeaves: 1},
 		},
-		RemainingLive: []core.RemainingLive{{Path: "/cache/busy", Bytes: 300}, {Path: "/cache/unknown", Bytes: 500}, {Path: "/cache/denied", Bytes: 75, FileCount: 3}},
+		RemainingLive: []cleaner.RemainingLive{{Path: "/cache/busy", Bytes: 300}, {Path: "/cache/unknown", Bytes: 500}, {Path: "/cache/denied", Bytes: 75, FileCount: 3}},
 	}
 	r.applyJunkCleanResult([]string{"/cache/busy", "/cache/unknown", "/cache/denied"}, report)
 	r.junkSummary()
@@ -79,8 +80,8 @@ func TestJunkLateOccupancyKeepsBadgeOnlyAndRealErrors(t *testing.T) {
 }
 
 // Invalid operations record unverified failures without granting deletion.
-func skippedProgress(paths ...string) *core.CleanProgress {
-	p := core.NewCleanProgress(0, 0)
+func skippedProgress(paths ...string) *cleaner.CleanProgress {
+	p := cleaner.NewCleanProgress(0, 0)
 	var targets []core.CleanTarget
 	for _, path := range paths {
 		targets = append(targets, core.CleanTarget{Path: path})
@@ -94,10 +95,10 @@ func TestJunkOverlappingTargetsDoNotHideHistoryFailures(t *testing.T) {
 	var skipped, failed uint
 	r.record = func(_ string, _ []string, _, s, f uint, _ uint64) { skipped, failed = s, f }
 	report := core.CleanReport{
-		Failed: []core.CleanFailure{{Path: "/cache/sub/locked"}, {Path: "/cache/denied"}},
-		FailInfo: []core.TargetFailInfo{
-			{Path: "/cache", Reason: core.FailAccessDenied, FailedLeaves: 2, SkippedLeaves: 1},
-			{Path: "/cache/sub", Reason: core.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
+		Failed: []cleaner.CleanFailure{{Path: "/cache/sub/locked"}, {Path: "/cache/denied"}},
+		FailInfo: []cleaner.TargetFailInfo{
+			{Path: "/cache", Reason: cleaner.FailAccessDenied, FailedLeaves: 2, SkippedLeaves: 1},
+			{Path: "/cache/sub", Reason: cleaner.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
 		},
 	}
 	r.finishCleanup("clean", nil, report, skippedProgress("/cache/sub/locked"))
@@ -114,8 +115,8 @@ func TestJunkMixedLeafFailuresKeepErrorAndExactHistory(t *testing.T) {
 		skipped, failed = s, f
 	}
 	report := core.CleanReport{
-		Failed:   []core.CleanFailure{{Path: "/cache/busy1"}, {Path: "/cache/busy2"}, {Path: "/cache/denied"}},
-		FailInfo: []core.TargetFailInfo{{Path: "/cache", Reason: core.FailAccessDenied, FailedLeaves: 3, SkippedLeaves: 2}},
+		Failed:   []cleaner.CleanFailure{{Path: "/cache/busy1"}, {Path: "/cache/busy2"}, {Path: "/cache/denied"}},
+		FailInfo: []cleaner.TargetFailInfo{{Path: "/cache", Reason: cleaner.FailAccessDenied, FailedLeaves: 3, SkippedLeaves: 2}},
 	}
 	r.finishCleanup("clean", nil, report, skippedProgress("/cache/busy1", "/cache/busy2"))
 	if failed != 1 || skipped != 2 {
@@ -140,16 +141,16 @@ func TestJunkDetailsSeparateSkippedInUseFromRealFailures(t *testing.T) {
 		recordedSkipped, recordedFailed = skipped, failed
 	}
 	report := core.CleanReport{
-		FailInfo: []core.TargetFailInfo{
-			{Path: "/fixture/cache", Reason: core.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
-			{Path: "/fixture/system", Reason: core.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
-			{Path: "/fixture/huge", Reason: core.FailUnverified, FailedLeaves: 1, SkippedLeaves: 1},
-			{Path: "/fixture/denied", Reason: core.FailAccessDenied, FailedLeaves: 1},
+		FailInfo: []cleaner.TargetFailInfo{
+			{Path: "/fixture/cache", Reason: cleaner.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
+			{Path: "/fixture/system", Reason: cleaner.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
+			{Path: "/fixture/huge", Reason: cleaner.FailUnverified, FailedLeaves: 1, SkippedLeaves: 1},
+			{Path: "/fixture/denied", Reason: cleaner.FailAccessDenied, FailedLeaves: 1},
 		},
-		Failed: []core.CleanFailure{
+		Failed: []cleaner.CleanFailure{
 			{Path: "/fixture/cache"}, {Path: "/fixture/system"}, {Path: "/fixture/huge"}, {Path: "/fixture/denied"},
 		},
-		RemainingLive: []core.RemainingLive{
+		RemainingLive: []cleaner.RemainingLive{
 			{Path: "/fixture/cache", Bytes: 100, FileCount: 2},
 			{Path: "/fixture/system", Bytes: 200, FileCount: 3},
 			{Path: "/fixture/huge", Bytes: 300, FileCount: 4},
@@ -181,11 +182,11 @@ func TestJunkOnlyInUseTargetsReportSkippedNotFailed(t *testing.T) {
 	r, _ := testRoot(t)
 	r.settings.Language = core.English
 	report := core.CleanReport{
-		FailInfo:      []core.TargetFailInfo{{Path: "/fixture/busy", Reason: core.FailInUse, FailedLeaves: 1, SkippedLeaves: 1}},
-		Failed:        []core.CleanFailure{{Path: "/fixture/busy"}},
-		RemainingLive: []core.RemainingLive{{Path: "/fixture/busy", Bytes: 100, FileCount: 2}},
+		FailInfo:      []cleaner.TargetFailInfo{{Path: "/fixture/busy", Reason: cleaner.FailInUse, FailedLeaves: 1, SkippedLeaves: 1}},
+		Failed:        []cleaner.CleanFailure{{Path: "/fixture/busy"}},
+		RemainingLive: []cleaner.RemainingLive{{Path: "/fixture/busy", Bytes: 100, FileCount: 2}},
 	}
-	r.finishCleanup("clean", nil, report, core.NewCleanProgress(0, 0))
+	r.finishCleanup("clean", nil, report, cleaner.NewCleanProgress(0, 0))
 	if len(r.junk.FailedDetails) != 0 {
 		t.Fatalf("in-use target classified as failure: failed=%d", len(r.junk.FailedDetails))
 	}
@@ -207,12 +208,12 @@ func TestJunkPartialLeafFailureCollapsesInUseTailAndKeepsRealError(t *testing.T)
 	}}}
 	r.junk.Selected = map[string]bool{inUseTail: true, denied: true, done: true}
 	report := core.CleanReport{
-		FailInfo: []core.TargetFailInfo{
-			{Path: inUseTail, Reason: core.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
-			{Path: denied, Reason: core.FailAccessDenied, FailedLeaves: 1},
+		FailInfo: []cleaner.TargetFailInfo{
+			{Path: inUseTail, Reason: cleaner.FailInUse, FailedLeaves: 1, SkippedLeaves: 1},
+			{Path: denied, Reason: cleaner.FailAccessDenied, FailedLeaves: 1},
 		},
-		Failed: []core.CleanFailure{{Path: inUseTail + "/sub/locked.bin"}, {Path: denied + "/secret.dat"}},
-		RemainingLive: []core.RemainingLive{
+		Failed: []cleaner.CleanFailure{{Path: inUseTail + "/sub/locked.bin"}, {Path: denied + "/secret.dat"}},
+		RemainingLive: []cleaner.RemainingLive{
 			{Path: inUseTail, Bytes: 9, FileCount: 1},
 			{Path: denied, Bytes: 12, FileCount: 1},
 		},

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
 func TestSearchOrderingAndKinds(t *testing.T) {
@@ -25,7 +25,7 @@ func TestSearchOrderingAndKinds(t *testing.T) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	hits := []core.SearchHit{
+	hits := []diskindex.SearchHit{
 		{Name: "a.txt", Path: "/z", Size: 10}, {Name: "A.TXT", Path: "/a", Size: 30},
 		{Name: "z.exe", Path: "/b", Size: 5}, {Name: "dir", Path: "/dir", IsDir: true, Size: 1},
 		{Name: "ΟΣ.go", Path: "/g1", Size: 20}, {Name: "ος.go", Path: "/g2", Size: 21},
@@ -54,7 +54,7 @@ func TestSearchOrderingAndKinds(t *testing.T) {
 }
 
 func TestSearchEventsKeepResultsAndStablePaths(t *testing.T) {
-	s := SearchPage{Language: English, Ready: true, Results: []core.SearchHit{
+	s := SearchPage{Language: English, Ready: true, Results: []diskindex.SearchHit{
 		{Name: "small.go", Path: "/example/small.go", Size: 15}, {Name: "large.zip", Path: "/example/large.zip", Size: 2 << 30},
 	}}
 	before := slices.Clone(s.Results)
@@ -100,7 +100,7 @@ func TestSearchEventsKeepResultsAndStablePaths(t *testing.T) {
 	if !reflect.DeepEqual(s.Results, before) {
 		t.Fatal("render mutated controller results")
 	}
-	s.Results = []core.SearchHit{before[1]}
+	s.Results = []diskindex.SearchHit{before[1]}
 	tt.Frame()
 	click("Open")
 	if opened[len(opened)-1] != "/example/large.zip" {
@@ -133,7 +133,7 @@ func TestSearchStatesAndVirtualization(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	for i := range 500 {
-		s.Results = append(s.Results, core.SearchHit{Name: fmt.Sprintf("item-%03d.go", i), Path: fmt.Sprintf("/example/%03d.go", i), Size: uint64(i + 1)})
+		s.Results = append(s.Results, diskindex.SearchHit{Name: fmt.Sprintf("item-%03d.go", i), Path: fmt.Sprintf("/example/%03d.go", i), Size: uint64(i + 1)})
 	}
 	s.Searching = true
 	tt.Frame()

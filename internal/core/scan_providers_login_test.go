@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,7 +66,7 @@ func TestBrokenLoginItemRequiresMissingAbsoluteExecutable(t *testing.T) {
 	if !launchAgentExecutableMissing(empty, read) {
 		t.Fatal("plist with no executable entry is itself broken")
 	}
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

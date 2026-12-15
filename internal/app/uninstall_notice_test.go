@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 )
@@ -275,7 +276,7 @@ func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
 			r.installed = []residuals.InstalledApp{tc.app, other}
 			r.rebuildApps()
 			r.residualAuthority = func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool { return true }
-			r.cleanResiduals = func(_ context.Context, items []residuals.ResidualItem, _ *core.CleanProgress, _ ...string) core.CleanReport {
+			r.cleanResiduals = func(_ context.Context, items []residuals.ResidualItem, _ *cleaner.CleanProgress, _ ...string) core.CleanReport {
 				keep := map[string]bool{}
 				for _, p := range tc.survive {
 					keep[p] = true

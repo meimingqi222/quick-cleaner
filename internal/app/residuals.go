@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
@@ -164,7 +165,7 @@ func (r *Root) requestResidualClean() {
 	r.closeResiduals()
 
 	r.apps.Cleaning = true
-	p := core.NewCleanProgress(uint64(len(items)), totalBytes)
+	p := cleaner.NewCleanProgress(uint64(len(items)), totalBytes)
 	r.start(true, p, func(ctx context.Context) func() {
 		allowed := false
 		if scope == residuals.ResidualScopeOrphanLeftovers {

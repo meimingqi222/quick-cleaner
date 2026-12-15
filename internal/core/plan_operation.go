@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -204,7 +205,7 @@ func (o Operation) TargetKey(path string) string {
 		names := map[NativeKind]string{RegistryKey: "RegistryKey", RegistryValue: "RegistryValue", ScheduledTask: "ScheduledTask", SystemExtension: "SystemExtension", LaunchService: "LaunchService"}
 		return fmt.Sprintf("native:%s:%s", names[o.Native], o.Identifier)
 	}
-	return "path:" + Norm(path)
+	return "path:" + cleaner.Norm(path)
 }
 func (o Operation) ForScannedPath(path string) Operation {
 	if md, e := os.Lstat(path); e == nil && md.Mode().IsRegular() && (o.Kind == OpTree || o.Kind == OpContents) {
@@ -254,7 +255,7 @@ func (o Operation) ValidateTarget(path string, removeDirectory bool) bool {
 		return false
 	}
 	md, e := os.Lstat(path)
-	if e != nil || ruleEvidenceLink(md) {
+	if e != nil || cleaner.IsLink(md) {
 		return false
 	}
 	switch o.Kind {
@@ -265,7 +266,7 @@ func (o Operation) ValidateTarget(path string, removeDirectory bool) bool {
 		return removeDirectory && md.IsDir() && !(err == nil && git.Mode().IsRegular())
 	case OpGitWorktree:
 		entry, err := InspectWorktree(path)
-		return removeDirectory && err == nil && Norm(entry.Admin) == Norm(o.Registration)
+		return removeDirectory && err == nil && cleaner.Norm(entry.Admin) == cleaner.Norm(o.Registration)
 	case OpContents:
 		return !removeDirectory && md.IsDir()
 	}

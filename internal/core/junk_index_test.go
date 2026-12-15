@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
@@ -26,22 +28,22 @@ func TestJunkIndexedDiscoveryUsesExistingVolumeAndSkipsMFTWhenUnelevated(t *test
 	if err := os.WriteFile(payload, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if AtOrUnder(Norm(modules), Norm(home)) {
+	if cleaner.AtOrUnder(cleaner.Norm(modules), cleaner.Norm(home)) {
 		t.Fatal("fixture volume is inside the user home")
 	}
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
 	homeOnly := DiscoverBuildArtifacts(context.Background(), rules, CodeRoots(home, nil), nil)
 	for _, item := range homeOnly {
-		if Norm(item.Path) == Norm(modules) {
+		if cleaner.Norm(item.Path) == cleaner.Norm(modules) {
 			t.Fatal("home-only discovery saw the other volume")
 		}
 	}
 	const indexedSize = 424242
-	volume := VolumeFromMountPoint(volumeRoot)
-	tree := SizeTreeFromSnapshot(volume, []TreeSnapshotEntry{
+	volume := diskindex.VolumeFromMountPoint(volumeRoot)
+	tree := diskindex.SizeTreeFromSnapshot(volume, []diskindex.TreeSnapshotEntry{
 		{Path: filepath.Join(volumeRoot, "code"), IsDir: true},
 		{Path: filepath.Join(volumeRoot, "code", "proj"), IsDir: true},
 		{Path: filepath.Join(volumeRoot, "code", "proj", "package.json"), Size: 2},
@@ -50,12 +52,12 @@ func TestJunkIndexedDiscoveryUsesExistingVolumeAndSkipsMFTWhenUnelevated(t *test
 	})
 	target := ScanTarget{Path: modules, Category: DevBuild, Operation: Operation{Kind: OpTree}}
 	opened := map[string]int{}
-	acquire := func(_ context.Context, v VolumeID) (*SizeTree, error) {
+	acquire := func(_ context.Context, v diskindex.VolumeID) (*diskindex.SizeTree, error) {
 		opened[normMount(v.MountPoint())]++
 		return nil, nil
 	}
 
-	elevated := BeginJunkIndex(context.Background(), true, home, []VolumeID{volume}, []*SizeTree{tree}, []ScanTarget{target}, acquire)
+	elevated := BeginJunkIndex(context.Background(), true, home, []diskindex.VolumeID{volume}, []*diskindex.SizeTree{tree}, []ScanTarget{target}, acquire)
 	if len(opened) != 0 {
 		t.Fatalf("elevated indexed scan opened a volume: %v", opened)
 	}
@@ -70,7 +72,7 @@ func TestJunkIndexedDiscoveryUsesExistingVolumeAndSkipsMFTWhenUnelevated(t *test
 	}
 
 	opened = map[string]int{}
-	unelevated := BeginJunkIndex(context.Background(), false, home, []VolumeID{volume}, nil, []ScanTarget{target}, acquire)
+	unelevated := BeginJunkIndex(context.Background(), false, home, []diskindex.VolumeID{volume}, nil, []ScanTarget{target}, acquire)
 	items := unelevated.Discover(context.Background(), rules)
 	if len(opened) != 0 {
 		t.Fatalf("unelevated discovery opened a volume: %v", opened)
@@ -83,7 +85,7 @@ func TestJunkIndexedDiscoveryUsesExistingVolumeAndSkipsMFTWhenUnelevated(t *test
 	}
 
 	opened = map[string]int{}
-	missing := BeginJunkIndex(context.Background(), true, home, []VolumeID{volume}, nil, []ScanTarget{target}, acquire)
+	missing := BeginJunkIndex(context.Background(), true, home, []diskindex.VolumeID{volume}, nil, []ScanTarget{target}, acquire)
 	_ = missing.Discover(context.Background(), rules)
 	if opened[normMount(volume.MountPoint())] == 0 {
 		t.Fatalf("elevated scan without an index did not acquire the volume: %v", opened)
@@ -93,7 +95,7 @@ func TestJunkIndexedDiscoveryUsesExistingVolumeAndSkipsMFTWhenUnelevated(t *test
 func junkItemSize(cats []CategorySummary, path string) (uint64, bool) {
 	for _, cat := range cats {
 		for _, item := range cat.Items {
-			if Norm(item.Path) == Norm(path) {
+			if cleaner.Norm(item.Path) == cleaner.Norm(path) {
 				return item.Size, true
 			}
 		}
@@ -104,7 +106,7 @@ func junkItemSize(cats []CategorySummary, path string) (uint64, bool) {
 func discoverPath(t *testing.T, items []ScanItem, path string) ScanItem {
 	t.Helper()
 	for _, item := range items {
-		if Norm(item.Path) == Norm(path) {
+		if cleaner.Norm(item.Path) == cleaner.Norm(path) {
 			return item
 		}
 	}
@@ -124,7 +126,7 @@ func TestDiscoverWithinMarksOnlyBudgetExpiryPartial(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, "node_modules", "dep", "index.js"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,12 +163,12 @@ func TestPartialIndexDiscoveryWalksOnlyUncoveredBranches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(missing, "node_modules", "payload"), []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	tree := SizeTreeFromSnapshot(VolumeFromMountPoint(home), []TreeSnapshotEntry{
+	tree := diskindex.SizeTreeFromSnapshot(diskindex.VolumeFromMountPoint(home), []diskindex.TreeSnapshotEntry{
 		{Path: filepath.Join(home, "work"), IsDir: true},
 		{Path: healthy, IsDir: true},
 	})
 	tree.SetBlockedSubtrees([]string{missing})
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,12 +176,12 @@ func TestPartialIndexDiscoveryWalksOnlyUncoveredBranches(t *testing.T) {
 	defer func() { rules.RuleLstat = previous }()
 	var probes atomic.Int64
 	rules.RuleLstat = func(path string) (os.FileInfo, error) {
-		if pathWithin(path, healthy) {
+		if diskindex.PathWithin(path, healthy) {
 			probes.Add(1)
 		}
 		return previous(path)
 	}
-	plan := BeginJunkIndex(context.Background(), false, home, nil, []*SizeTree{tree}, nil, nil)
+	plan := BeginJunkIndex(context.Background(), false, home, nil, []*diskindex.SizeTree{tree}, nil, nil)
 	items, expired := plan.DiscoverWithin(context.Background(), snapshot, time.Minute)
 	if expired {
 		t.Fatal("small discovery exhausted budget")
@@ -192,14 +194,14 @@ func TestPartialIndexDiscoveryWalksOnlyUncoveredBranches(t *testing.T) {
 
 func TestJunkCoveragePreparesGapsOncePerDiscovery(t *testing.T) {
 	root := t.TempDir()
-	volume := VolumeFromMountPoint(root)
-	tree := NewSizeTree(volume, []TreeIndexEntry{{Used: true, IsDir: true, Name: "root"}, {Used: true, IsDir: true, Name: "healthy"}, {Used: true, IsDir: true, Name: "project"}, {Parent: 2, Used: true, IsDir: true, Name: "cloud"}, {Parent: 2, Used: true, IsDir: true, Name: "cloud-x"}})
+	volume := diskindex.VolumeFromMountPoint(root)
+	tree := diskindex.NewSizeTree(volume, []diskindex.TreeIndexEntry{{Used: true, IsDir: true, Name: "root"}, {Used: true, IsDir: true, Name: "healthy"}, {Used: true, IsDir: true, Name: "project"}, {Parent: 2, Used: true, IsDir: true, Name: "cloud"}, {Parent: 2, Used: true, IsDir: true, Name: "cloud-x"}})
 	blocked := []string{filepath.Join(root, "project", "cloud", "unknown")}
 	for i := range 128 {
 		blocked = append(blocked, filepath.Join(root, fmt.Sprintf("OTHER-GAP-%d", i), "UNKNOWN"))
 	}
 	tree.SetBlockedSubtrees(blocked)
-	covered := newJunkCoverage([]*SizeTree{tree})
+	covered := newJunkCoverage([]*diskindex.SizeTree{tree})
 	path := filepath.Join(root, "healthy")
 	if allocs := testing.AllocsPerRun(3, func() {
 		if !covered(path) {

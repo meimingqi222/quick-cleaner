@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	_ "golang.org/x/image/webp"
 )
 
@@ -55,28 +57,28 @@ func (g PhotoGroup) SelectedCount() int {
 }
 
 type photoCandidate struct {
-	IndexedFile
+	diskindex.IndexedFile
 	dimensions [2]uint32
 	hash       *[2]uint64
 	stem       string
 	parent     string
 }
 
-func ScanSimilarPhotos(ctx context.Context, s *RuleSnapshot, roots []string, query FileIndexQuery) []PhotoGroup {
+func ScanSimilarPhotos(ctx context.Context, s *rules.RuleSnapshot, roots []string, query diskindex.FileIndexQuery) []PhotoGroup {
 	if query == nil {
-		query = NewFSIndexEngine(nil)
+		query = diskindex.NewFSIndexEngine(nil)
 	}
-	files := query.QueryFiles(ctx, NewQueryFilter(roots).WithMaxDepth(int(s.Number("engine", "photo_max_depth", 20))).WithSizeRange(s.Number("engine", "photo_min_size", 10000), s.Number("engine", "photo_max_size", 200000000)))
-	dirs := map[string][]IndexedFile{}
+	files := query.QueryFiles(ctx, diskindex.NewQueryFilter(roots).WithMaxDepth(int(s.Number("engine", "photo_max_depth", 20))).WithSizeRange(s.Number("engine", "photo_min_size", 10000), s.Number("engine", "photo_max_size", 200000000)))
+	dirs := map[string][]diskindex.IndexedFile{}
 	var order []string
-	var all []IndexedFile
+	var all []diskindex.IndexedFile
 	for _, file := range files {
 		if !declutterExtension(s, "photo_extensions", file.Path) {
 			continue
 		}
 		ignored := false
 		for _, part := range strings.Split(filepath.ToSlash(file.Path), "/") {
-			ignored = ignored || IsPhotoIgnoredDirName(part, s.List)
+			ignored = ignored || diskindex.IsPhotoIgnoredDirName(part, s.List)
 		}
 		if ignored {
 			continue
@@ -89,8 +91,8 @@ func ScanSimilarPhotos(ctx context.Context, s *RuleSnapshot, roots []string, que
 		all = append(all, file)
 	}
 	seen := map[string]bool{}
-	var selected []IndexedFile
-	push := func(file IndexedFile) {
+	var selected []diskindex.IndexedFile
+	push := func(file diskindex.IndexedFile) {
 		if !seen[file.Path] {
 			seen[file.Path] = true
 			selected = append(selected, file)
@@ -230,7 +232,7 @@ func estimatePhotoDimensions(size uint64) [2]uint32 {
 	}
 }
 
-func photosSimilar(s *RuleSnapshot, a, b photoCandidate) bool {
+func photosSimilar(s *rules.RuleSnapshot, a, b photoCandidate) bool {
 	aspect := a.dimensions[1] > 0 && b.dimensions[1] > 0 && float32(math.Abs(float64(float32(a.dimensions[0])/float32(a.dimensions[1])-float32(b.dimensions[0])/float32(b.dimensions[1])))) < float32(0.08)
 	if !aspect {
 		return false

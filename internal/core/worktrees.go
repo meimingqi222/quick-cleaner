@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,7 +22,7 @@ func worktreeText(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !md.Mode().IsRegular() || ruleEvidenceLink(md) || md.Size() > 8192 {
+	if !md.Mode().IsRegular() || cleaner.IsLink(md) || md.Size() > 8192 {
 		return "", errors.New("Invalid worktree metadata")
 	}
 	f, err := os.Open(path)
@@ -89,7 +91,7 @@ func InspectWorktree(path string) (WorktreeRegistration, error) {
 	}
 	resolvedBacklink, err := resolveWorktreePath(admin, backlink)
 	regular := func(path string) bool { md, err := os.Stat(path); return err == nil && md.Mode().IsRegular() }
-	if err != nil || Norm(filepath.Dir(admin)) != Norm(filepath.Join(common, "worktrees")) || Norm(resolvedBacklink) != Norm(marker) || !regular(filepath.Join(common, "HEAD")) || !regular(filepath.Join(admin, "HEAD")) {
+	if err != nil || cleaner.Norm(filepath.Dir(admin)) != cleaner.Norm(filepath.Join(common, "worktrees")) || cleaner.Norm(resolvedBacklink) != cleaner.Norm(marker) || !regular(filepath.Join(common, "HEAD")) || !regular(filepath.Join(admin, "HEAD")) {
 		return entry, errors.New("Worktree registration mismatch")
 	}
 	return WorktreeRegistration{admin, common, target, backlink}, nil
@@ -105,7 +107,7 @@ func DiscoverWorktrees(container string) []string {
 		}
 		budget--
 		md, err := os.Lstat(path)
-		if err != nil || !md.IsDir() || ruleEvidenceLink(md) {
+		if err != nil || !md.IsDir() || cleaner.IsLink(md) {
 			return
 		}
 		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
@@ -153,12 +155,12 @@ func worktreeGit(common string, args []string, timeout time.Duration) (ProcRun, 
 }
 
 func worktreeMetadataRemovable(path string, budget *int) bool {
-	if *budget <= 0 || IsProtected(path) {
+	if *budget <= 0 || cleaner.IsProtected(path) {
 		return false
 	}
 	*budget--
 	md, err := os.Lstat(path)
-	if err != nil || ruleEvidenceLink(md) {
+	if err != nil || cleaner.IsLink(md) {
 		return false
 	}
 	if md.Mode().IsRegular() {
@@ -189,37 +191,37 @@ func worktreeMetadataRemovable(path string, budget *int) bool {
 }
 
 // Ignored files and submodules also count as user data, not regenerable output.
-func (w WorktreeRegistration) CheckReady() FailReason {
-	if IsManagedAgentWorktree(w.target) {
-		return FailWorktreeManaged
+func (w WorktreeRegistration) CheckReady() cleaner.FailReason {
+	if cleaner.IsManagedAgentWorktree(w.target) {
+		return cleaner.FailWorktreeManaged
 	}
 	if _, err := os.Lstat(filepath.Join(w.Admin, "locked")); err == nil {
-		return FailWorktreeLocked
+		return cleaner.FailWorktreeLocked
 	} else if !os.IsNotExist(err) {
-		return FailWorktreeUnverified
+		return cleaner.FailWorktreeUnverified
 	}
 	budget := 1024
 	current, err := InspectWorktree(w.target)
-	if IsProtected(w.target) || !worktreeMetadataRemovable(w.Admin, &budget) || err != nil || current != w {
-		return FailWorktreeUnverified
+	if cleaner.IsProtected(w.target) || !worktreeMetadataRemovable(w.Admin, &budget) || err != nil || current != w {
+		return cleaner.FailWorktreeUnverified
 	}
 	if _, err := os.Lstat(filepath.Join(w.Admin, "locked")); !os.IsNotExist(err) {
-		return FailWorktreeUnverified
+		return cleaner.FailWorktreeUnverified
 	}
 	status, ok := worktreeGit(w.Admin, []string{"--work-tree", w.target, "status", "--porcelain", "--untracked-files=all", "--ignored", "--ignore-submodules=none"}, 10*time.Second)
 	if !ok || !status.OK {
-		return FailWorktreeUnverified
+		return cleaner.FailWorktreeUnverified
 	}
 	if len(status.Stdout) != 0 {
-		return FailWorktreeDirty
+		return cleaner.FailWorktreeDirty
 	}
 	index, ok := worktreeGit(w.Admin, []string{"ls-files", "--stage", "-z"}, 10*time.Second)
 	if !ok || !index.OK {
-		return FailWorktreeUnverified
+		return cleaner.FailWorktreeUnverified
 	}
 	for _, item := range bytes.Split(index.Stdout, []byte{0}) {
 		if bytes.HasPrefix(item, []byte("160000 ")) {
-			return FailWorktreeUnverified
+			return cleaner.FailWorktreeUnverified
 		}
 	}
 	return ""
@@ -246,16 +248,16 @@ func (w WorktreeRegistration) unregister() error {
 	return nil
 }
 
-func (w WorktreeRegistration) completion() Evidence {
+func (w WorktreeRegistration) completion() rules.Evidence {
 	checkout := FilesystemCompletion(CompletionCondition{Kind: "path_absent", Path: w.target})
 	registration := FilesystemCompletion(CompletionCondition{Kind: "path_absent", Path: w.Admin})
-	if checkout == Confirmed && registration == Confirmed {
-		return Confirmed
+	if checkout == rules.Confirmed && registration == rules.Confirmed {
+		return rules.Confirmed
 	}
-	if checkout == Unknown || registration == Unknown {
-		return Unknown
+	if checkout == rules.Unknown || registration == rules.Unknown {
+		return rules.Unknown
 	}
-	return Absent
+	return rules.Absent
 }
 
 type worktreeExecutor struct {
@@ -264,12 +266,12 @@ type worktreeExecutor struct {
 }
 
 func (e *worktreeExecutor) Supports(t PlannedTarget) bool {
-	return t.Operation.Kind == OpGitWorktree && t.Disposal == Permanent
+	return t.Operation.Kind == OpGitWorktree && t.Disposal == cleaner.Permanent
 }
 func (e *worktreeExecutor) Prepare(t PlannedTarget) (string, error) {
 	entry, err := InspectWorktree(t.Path)
-	reason := FailWorktreeUnverified
-	if err == nil && Norm(entry.Admin) == Norm(t.Operation.Registration) {
+	reason := cleaner.FailWorktreeUnverified
+	if err == nil && cleaner.Norm(entry.Admin) == cleaner.Norm(t.Operation.Registration) {
 		reason = entry.CheckReady()
 	}
 	if reason != "" {
@@ -281,9 +283,9 @@ func (e *worktreeExecutor) Prepare(t PlannedTarget) (string, error) {
 }
 func (e *worktreeExecutor) Apply(t PlannedTarget) CleanReport {
 	current, err := InspectWorktree(t.Path)
-	if t.Identity == nil || !t.Identity.Recheck(t.Path) || IsProtected(t.Path) || err != nil || e.entry == nil || current != *e.entry {
+	if t.Identity == nil || !t.Identity.Recheck(t.Path) || cleaner.IsProtected(t.Path) || err != nil || e.entry == nil || current != *e.entry {
 		var report CleanReport
-		report.Record(t.Path, e.Progress.Fail(t.Path, FailWorktreeUnverified))
+		report.Record(t.Path, e.Progress.Fail(t.Path, cleaner.FailWorktreeUnverified))
 		return report
 	}
 	return e.FilesystemExecutor.Apply(t)
@@ -294,15 +296,15 @@ func (e *worktreeExecutor) Unregister(t PlannedTarget, registration string) erro
 	}
 	return e.entry.unregister()
 }
-func (e *worktreeExecutor) Verify(c CompletionCondition) Evidence {
+func (e *worktreeExecutor) Verify(c CompletionCondition) rules.Evidence {
 	if c.Kind == "path_absent" {
 		return FilesystemCompletion(c)
 	}
 	if c.Kind == "worktree_and_registration_absent" && e.entry != nil && e.entry.Admin == c.Registration {
 		return e.entry.completion()
 	}
-	return Unknown
+	return rules.Unknown
 }
-func ExecuteWorktreePlan(plan *CleanupPlan, index int, p *CleanProgress, occupancy SpotCheck) CleanReport {
+func ExecuteWorktreePlan(plan *CleanupPlan, index int, p *cleaner.CleanProgress, occupancy cleaner.SpotCheck) CleanReport {
 	return ExecuteCapability(plan, index, p, occupancy, &worktreeExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}})
 }

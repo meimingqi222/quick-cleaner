@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -42,7 +43,7 @@ func PythonInterpreters(run DevToolRunner) []DevAssetItem {
 		if facts.Prefix != nil {
 			key = *facts.Prefix
 		}
-		key = Norm(key)
+		key = cleaner.Norm(key)
 		if seen[key] {
 			continue
 		}
@@ -72,15 +73,15 @@ func pythonInterpreterRows(name, program string, facts InterpreterFacts, seen ma
 	var items []DevAssetItem
 	for _, row := range rows {
 		k := DevAssetKind{Type: DevPythonInterpreter, Name: display, Version: facts.Version, Scope: row.scope, Python: program}
-		item := DevAssetItem{ID: "python:" + Norm(program), Kind: k, Path: program, Source: AssetLayout}
+		item := DevAssetItem{ID: "python:" + cleaner.Norm(program), Kind: k, Path: program, Source: AssetLayout}
 		if row.path != nil {
 			p := *row.path
-			if !devIsDir(p) || seen[Norm(p)] {
+			if !devIsDir(p) || seen[cleaner.Norm(p)] {
 				continue
 			}
-			seen[Norm(p)] = true
+			seen[cleaner.Norm(p)] = true
 			count := countDistributions(p)
-			item.ID = "python:" + Norm(p)
+			item.ID = "python:" + cleaner.Norm(p)
 			item.Path = p
 			item.Source = AssetTool
 			item.Kind.SitePackages = row.path
@@ -120,7 +121,7 @@ func VirtualEnvs(roots []VenvRoot, poetryPaths []string) []DevAssetItem {
 	var items []DevAssetItem
 	seen := map[string]bool{}
 	push := func(path string, manager VenvManager) {
-		if seen[Norm(path)] {
+		if seen[cleaner.Norm(path)] {
 			return
 		}
 		id := CaptureVenvIdentity(path)
@@ -132,13 +133,13 @@ func VirtualEnvs(roots []VenvRoot, poetryPaths []string) []DevAssetItem {
 			return
 		}
 		kind := DevAssetKind{Type: DevVirtualEnv, Name: filepath.Base(path), Version: venvCfgValue(string(cfg), "version"), BasePython: venvCfgValue(string(cfg), "home"), VenvManager: manager, Identity: id}
-		item := DevAssetItem{ID: "venv:" + Norm(path), Kind: kind, Path: path, Source: AssetTool}
+		item := DevAssetItem{ID: "venv:" + cleaner.Norm(path), Kind: kind, Path: path, Source: AssetTool}
 		if site, ok := VenvSitePackages(path); ok {
 			count := countDistributions(site)
 			item.Kind.PackageCount = &count
 			item.LastChange = devEvidence(site, TimeSitePackages)
 		}
-		seen[Norm(path)] = true
+		seen[cleaner.Norm(path)] = true
 		items = append(items, item)
 	}
 	for _, root := range roots {
@@ -217,7 +218,7 @@ func PipPackages(sitePackages, python string) []DevAssetItem {
 		if v, ok := MetadataField(string(b), "Version"); ok {
 			version = &v
 		}
-		items = append(items, DevAssetItem{ID: "pip:" + Norm(p), Kind: DevAssetKind{Type: DevPipPackage, Python: python, Name: name, Version: version}, Path: p, LastChange: devEvidence(p, TimePackageManifest), Source: AssetTool})
+		items = append(items, DevAssetItem{ID: "pip:" + cleaner.Norm(p), Kind: DevAssetKind{Type: DevPipPackage, Python: python, Name: name, Version: version}, Path: p, LastChange: devEvidence(p, TimePackageManifest), Source: AssetTool})
 	}
 	devSort(items)
 	return items

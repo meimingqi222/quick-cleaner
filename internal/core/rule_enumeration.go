@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,10 +45,10 @@ func (e *ruleEnumeration) manifest(anchor, path string) any {
 		return nil
 	}
 	e.manifestReads++
-	if ok, err := ConfinedRuleFile(anchor, path); !ok || err != nil {
+	if ok, err := rules.ConfinedRuleFile(anchor, path); !ok || err != nil {
 		return nil
 	}
-	data, err := readRuleEvidence(path)
+	data, err := rules.ReadRuleEvidence(path)
 	if err != nil {
 		return nil
 	}
@@ -69,11 +71,11 @@ func (e *ruleEnumeration) directory(anchor, path string) (bool, error) {
 	if len(e.probes) >= 512 {
 		return false, errors.New("Directory probe budget exhausted")
 	}
-	ok, err := ConfinedRulePath(anchor, path)
+	ok, err := rules.ConfinedRulePath(anchor, path)
 	if ok && err == nil {
 		md, statErr := os.Lstat(path)
 		err = statErr
-		if err == nil && (ruleEvidenceLink(md) || !md.IsDir()) {
+		if err == nil && (cleaner.IsLink(md) || !md.IsDir()) {
 			err = errors.New("Not a confined directory")
 		}
 	}
@@ -121,7 +123,7 @@ func (e *ruleEnumeration) children(anchor, path string) ([]ruleChild, bool) {
 			if err != nil {
 				return nil, false
 			}
-			if ruleEvidenceLink(md) || (!md.IsDir() && !md.Mode().IsRegular()) {
+			if cleaner.IsLink(md) || (!md.IsDir() && !md.Mode().IsRegular()) {
 				continue
 			}
 			children = append(children, ruleChild{child, entry.Name(), md.IsDir()})
@@ -140,19 +142,19 @@ func (e *ruleEnumeration) emit(out *[]ScanTarget, target ScanTarget, kind string
 		return
 	}
 	e.candidates++
-	protected := IsProtectedResidualPath(target.Path)
+	protected := cleaner.IsProtectedResidualPath(target.Path)
 	if target.Operation.Kind == OpContents {
-		protected = IsContentsProtected(target.Path)
+		protected = cleaner.IsContentsProtected(target.Path)
 	}
 	if protected || target.Rule.scope == "" {
 		return
 	}
-	ok, err := ConfinedRulePath(target.Rule.scope, target.Path)
+	ok, err := rules.ConfinedRulePath(target.Rule.scope, target.Path)
 	if !ok || err != nil {
 		return
 	}
 	md, err := os.Lstat(target.Path)
-	if err != nil || ruleEvidenceLink(md) {
+	if err != nil || cleaner.IsLink(md) {
 		return
 	}
 	if kind == "directory" && !md.IsDir() || kind == "file" && !md.Mode().IsRegular() || !md.IsDir() && !md.Mode().IsRegular() {

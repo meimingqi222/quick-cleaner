@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
 
@@ -45,7 +47,7 @@ func TestPruneDeclutterKeepsFailedRows(t *testing.T) {
 		{Path: still, Selected: true},
 		{Path: filepath.Join(dir, "unselected.txt")},
 	}
-	r.pruneDeclutter(view.DeclutterLargeFiles, core.CleanReport{Failed: []core.CleanFailure{{Path: still}}})
+	r.pruneDeclutter(view.DeclutterLargeFiles, core.CleanReport{Failed: []cleaner.CleanFailure{{Path: still}}})
 	// The stat check runs off the UI thread; its result arrives as a posted frame.
 	dispatchNext(t, queue)
 	if len(r.declutter.LargeFiles) != 2 {
@@ -60,17 +62,17 @@ func TestDeclutterIndexSelectionRejectsStaleAndReusesFreshSearchTrees(t *testing
 	homeVolDir := t.TempDir()
 	otherVolDir := t.TempDir()
 	home := filepath.Join(homeVolDir, "alice")
-	homeVol := core.VolumeFromMountPoint(homeVolDir)
-	otherVol := core.VolumeFromMountPoint(otherVolDir)
-	freshHome := core.SizeTreeFromSnapshot(homeVol, []core.TreeSnapshotEntry{
+	homeVol := diskindex.VolumeFromMountPoint(homeVolDir)
+	otherVol := diskindex.VolumeFromMountPoint(otherVolDir)
+	freshHome := diskindex.SizeTreeFromSnapshot(homeVol, []diskindex.TreeSnapshotEntry{
 		{Path: homeVolDir, IsDir: true},
 		{Path: home, IsDir: true},
 	})
-	staleHome := core.SizeTreeFromSnapshot(homeVol, []core.TreeSnapshotEntry{
+	staleHome := diskindex.SizeTreeFromSnapshot(homeVol, []diskindex.TreeSnapshotEntry{
 		{Path: homeVolDir, IsDir: true},
 		{Path: home, IsDir: true},
 	})
-	freshOther := core.SizeTreeFromSnapshot(otherVol, []core.TreeSnapshotEntry{
+	freshOther := diskindex.SizeTreeFromSnapshot(otherVol, []diskindex.TreeSnapshotEntry{
 		{Path: otherVolDir, IsDir: true},
 	})
 
@@ -82,7 +84,7 @@ func TestDeclutterIndexSelectionRejectsStaleAndReusesFreshSearchTrees(t *testing
 		r.searchTreeStale[homeVol.Mount] = true
 		r.disk.Volumes = []view.DiskPageVolume{{ID: homeVol}}
 		r.diskOwner = &stubDiskOwner{
-			peeked: map[string]*core.ScanResult{
+			peeked: map[string]*diskindex.ScanResult{
 				homeVol.Mount: {Volume: homeVol, Tree: staleHome, Stale: false},
 			},
 		}
@@ -113,7 +115,7 @@ func TestDeclutterIndexSelectionRejectsStaleAndReusesFreshSearchTrees(t *testing
 		r, _ := testRoot(t)
 		r.disk.Volumes = []view.DiskPageVolume{{ID: homeVol}}
 		owner := &stubDiskOwner{
-			peeked: map[string]*core.ScanResult{
+			peeked: map[string]*diskindex.ScanResult{
 				homeVol.Mount: {Volume: homeVol, Tree: freshHome, Stale: false},
 			},
 		}
@@ -124,7 +126,7 @@ func TestDeclutterIndexSelectionRejectsStaleAndReusesFreshSearchTrees(t *testing
 		}
 
 		owner.mu.Lock()
-		owner.peeked[homeVol.Mount] = &core.ScanResult{Volume: homeVol, Tree: staleHome, Stale: true}
+		owner.peeked[homeVol.Mount] = &diskindex.ScanResult{Volume: homeVol, Tree: staleHome, Stale: true}
 		owner.mu.Unlock()
 		tree, o, vols, stale = r.snapshotDeclutterIndex(home)
 		if got := resolveDeclutterTree(home, tree, o, vols, stale); got != nil {

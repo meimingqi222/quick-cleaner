@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"io"
 	"os"
 	"path/filepath"
@@ -37,9 +39,9 @@ func (g DuplicateGroup) CleanableSize() uint64 {
 	return bytes
 }
 
-func ScanDuplicateFiles(ctx context.Context, s *RuleSnapshot, roots []string, query FileIndexQuery) []DuplicateGroup {
+func ScanDuplicateFiles(ctx context.Context, s *rules.RuleSnapshot, roots []string, query diskindex.FileIndexQuery) []DuplicateGroup {
 	if query == nil {
-		query = NewFSIndexEngine(nil)
+		query = diskindex.NewFSIndexEngine(nil)
 	}
 	buckets := query.QueryDuplicateBuckets(ctx, roots, s.Number("engine", "duplicate_min_size", 65536))
 	var sizes []uint64
@@ -62,7 +64,7 @@ func ScanDuplicateFiles(ctx context.Context, s *RuleSnapshot, roots []string, qu
 					continue
 				}
 				size := sizes[index]
-				groups := map[[2]uint64][]DuplicateCandidate{}
+				groups := map[[2]uint64][]diskindex.DuplicateCandidate{}
 				for _, file := range buckets[size] {
 					hashes, err := duplicateHashes(ctx, file.Path, size)
 					if err == nil {
@@ -75,7 +77,7 @@ func ScanDuplicateFiles(ctx context.Context, s *RuleSnapshot, roots []string, qu
 					}
 					// Above 2 MiB the hashes only sample the file: confirm byte
 					// equality before anything is pre-selected for removal.
-					sets := [][]DuplicateCandidate{candidates}
+					sets := [][]diskindex.DuplicateCandidate{candidates}
 					if size > duplicateSampledAbove {
 						sets = verifyDuplicateContent(ctx, candidates)
 					}
@@ -124,9 +126,9 @@ const duplicateSampledAbove = 2 * 1024 * 1024
 // verifyDuplicateContent splits sampled-hash candidates into sets whose full
 // contents are identical, keeping only sets of two or more. A file that cannot
 // be read completely is left out: it cannot be proven a duplicate.
-func verifyDuplicateContent(ctx context.Context, candidates []DuplicateCandidate) [][]DuplicateCandidate {
+func verifyDuplicateContent(ctx context.Context, candidates []diskindex.DuplicateCandidate) [][]diskindex.DuplicateCandidate {
 	index := map[[sha256.Size]byte]int{}
-	var sets [][]DuplicateCandidate
+	var sets [][]diskindex.DuplicateCandidate
 	for _, file := range candidates {
 		sum, err := duplicateContentDigest(ctx, file.Path)
 		if err != nil {
@@ -140,7 +142,7 @@ func verifyDuplicateContent(ctx context.Context, candidates []DuplicateCandidate
 		}
 		sets[i] = append(sets[i], file)
 	}
-	return slices.DeleteFunc(sets, func(set []DuplicateCandidate) bool { return len(set) < 2 })
+	return slices.DeleteFunc(sets, func(set []diskindex.DuplicateCandidate) bool { return len(set) < 2 })
 }
 
 func duplicateContentDigest(ctx context.Context, path string) ([sha256.Size]byte, error) {

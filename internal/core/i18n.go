@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type Language uint8
@@ -87,3 +89,9 @@ func (t Text) Get(lang Language) string {
 	return t.en
 }
 func Bilingual(f func(Language) string) Text { return NewText(f(Chinese), f(English)) }
+
+// ResidualSourceLabel returns the localized display label for a ResidualSource value.
+func ResidualSourceLabel(s rules.ResidualSource, l Language) string {
+	zh, en := s.LabelText()
+	return NewText(zh, en).Get(l)
+}

@@ -7,15 +7,16 @@ import (
 	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 type cachedDiskOwner interface {
-	Cached(context.Context, core.VolumeID) (*core.ScanResult, error)
+	Cached(context.Context, diskindex.VolumeID) (*diskindex.ScanResult, error)
 }
 
 type peekDiskOwner interface {
-	Peek(core.VolumeID) *core.ScanResult
+	Peek(diskindex.VolumeID) *diskindex.ScanResult
 }
 
 func sizeVolumeKey(mount string) string {
@@ -26,20 +27,20 @@ func sizeVolumeKey(mount string) string {
 	return cleaned
 }
 
-func sizeCandidateVolumes(volumes []core.VolumeID) []core.VolumeID {
+func sizeCandidateVolumes(volumes []diskindex.VolumeID) []diskindex.VolumeID {
 	if len(volumes) > 0 {
 		return volumes
 	}
-	return []core.VolumeID{core.VolumeFromMountPoint("/")}
+	return []diskindex.VolumeID{diskindex.VolumeFromMountPoint("/")}
 }
 
 // Captured owner/trees are worker inputs; no UI-owned maps are read here.
-func withCachedSizes(ctx context.Context, owner diskOwner, trees []*core.SizeTree) context.Context {
+func withCachedSizes(ctx context.Context, owner diskOwner, trees []*diskindex.SizeTree) context.Context {
 	return core.WithSizeIndexes(ctx, collectCachedSizeTrees(ctx, owner, trees, platform.ListVolumes()))
 }
 
-func collectCachedSizeTrees(ctx context.Context, owner diskOwner, trees []*core.SizeTree, volumes []core.VolumeID) []*core.SizeTree {
-	merged := append([]*core.SizeTree(nil), trees...)
+func collectCachedSizeTrees(ctx context.Context, owner diskOwner, trees []*diskindex.SizeTree, volumes []diskindex.VolumeID) []*diskindex.SizeTree {
+	merged := append([]*diskindex.SizeTree(nil), trees...)
 	if cached, ok := owner.(cachedDiskOwner); ok {
 		seen := make(map[string]bool, len(merged))
 		for _, t := range merged {
@@ -47,7 +48,7 @@ func collectCachedSizeTrees(ctx context.Context, owner diskOwner, trees []*core.
 				seen[sizeVolumeKey(t.Volume().MountPoint())] = true
 			}
 		}
-		var extras []*core.SizeTree
+		var extras []*diskindex.SizeTree
 		for _, v := range sizeCandidateVolumes(volumes) {
 			key := sizeVolumeKey(v.MountPoint())
 			if seen[key] {
@@ -66,12 +67,12 @@ func collectCachedSizeTrees(ctx context.Context, owner diskOwner, trees []*core.
 }
 
 // Residual detection should not wait for a cold multi-million-entry index.
-func withAvailableSizes(ctx context.Context, owner diskOwner, trees []*core.SizeTree) context.Context {
+func withAvailableSizes(ctx context.Context, owner diskOwner, trees []*diskindex.SizeTree) context.Context {
 	return core.WithSizeIndexes(ctx, collectAvailableSizeTrees(owner, trees, platform.ListVolumes()))
 }
 
-func collectAvailableSizeTrees(owner diskOwner, trees []*core.SizeTree, volumes []core.VolumeID) []*core.SizeTree {
-	merged := append([]*core.SizeTree(nil), trees...)
+func collectAvailableSizeTrees(owner diskOwner, trees []*diskindex.SizeTree, volumes []diskindex.VolumeID) []*diskindex.SizeTree {
+	merged := append([]*diskindex.SizeTree(nil), trees...)
 	if peek, ok := owner.(peekDiskOwner); ok {
 		seen := make(map[string]bool, len(merged))
 		for _, t := range merged {
@@ -79,7 +80,7 @@ func collectAvailableSizeTrees(owner diskOwner, trees []*core.SizeTree, volumes 
 				seen[sizeVolumeKey(t.Volume().MountPoint())] = true
 			}
 		}
-		var extras []*core.SizeTree
+		var extras []*diskindex.SizeTree
 		for _, v := range sizeCandidateVolumes(volumes) {
 			key := sizeVolumeKey(v.MountPoint())
 			if seen[key] {

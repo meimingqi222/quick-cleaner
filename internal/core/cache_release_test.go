@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,12 +18,12 @@ func cacheReleaseFixture(t *testing.T) CacheReleasePlan {
 	if err := os.WriteFile(filepath.Join(path, "sentinel"), []byte("retain until vacancy"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	id, ok := CaptureIdentity(path)
+	id, ok := cleaner.CaptureIdentity(path)
 	if !ok {
 		t.Fatal("identity unavailable")
 	}
 	rule := EngineRuleRef()
-	item := ScanItem{Path: path, Operation: Operation{Kind: OpContents}, Disposal: Permanent, Category: UserCache, Recommended: true, Identity: &id, Rule: rule}
+	item := ScanItem{Path: path, Operation: Operation{Kind: OpContents}, Disposal: cleaner.Permanent, Category: UserCache, Recommended: true, Identity: &id, Rule: rule}
 	item = item.FreezePlan()
 	if err := validateCacheRelease(item); err != nil {
 		t.Fatal(err)
@@ -34,7 +35,7 @@ func TestCacheReleaseKnownVacancyRetainsOriginalPlan(t *testing.T) {
 	p := cacheReleaseFixture(t)
 	for _, force := range []bool{false, true} {
 		calls, exits := 0, 0
-		out, err := executeCacheRelease(p, force, &CleanProgress{}, func(string) ([]CacheOccupant, error) {
+		out, err := executeCacheRelease(p, force, &cleaner.CleanProgress{}, func(string) ([]CacheOccupant, error) {
 			calls++
 			if calls == 1 {
 				return p.Occupants(), nil
@@ -46,8 +47,8 @@ func TestCacheReleaseKnownVacancyRetainsOriginalPlan(t *testing.T) {
 				t.Fatal("changed consent")
 			}
 			return nil
-		}, 0, func(targets []CleanTarget, _ *CleanProgress) CleanReport {
-			if len(targets) != 1 || targets[0].Plans[0] != p.item.Plans[0] || targets[0].Identity == nil || *targets[0].Identity != *p.item.Identity || targets[0].Path != p.item.Path || targets[0].RemoveDir || targets[0].Disposal != Permanent || targets[0].Operation != p.item.Operation {
+		}, 0, func(targets []CleanTarget, _ *cleaner.CleanProgress) CleanReport {
+			if len(targets) != 1 || targets[0].Plans[0] != p.item.Plans[0] || targets[0].Identity == nil || *targets[0].Identity != *p.item.Identity || targets[0].Path != p.item.Path || targets[0].RemoveDir || targets[0].Disposal != cleaner.Permanent || targets[0].Operation != p.item.Operation {
 				t.Fatal("cleanup authority changed")
 			}
 			return CleanReport{}
@@ -60,8 +61,8 @@ func TestCacheReleaseKnownVacancyRetainsOriginalPlan(t *testing.T) {
 
 func TestCacheReleaseOrdinaryCleanerRechecksDisposableContents(t *testing.T) {
 	p := cacheReleaseFixture(t)
-	progress := &CleanProgress{}
-	occupancy := SpotCheckInUse([]string{p.item.Path})[p.item.Path]
+	progress := &cleaner.CleanProgress{}
+	occupancy := cleaner.SpotCheckInUse([]string{p.item.Path})[p.item.Path]
 	out, err := executeCacheRelease(p, false, progress, func(string) ([]CacheOccupant, error) {
 		return nil, nil
 	}, func(CacheOccupant, bool) error {
@@ -73,7 +74,7 @@ func TestCacheReleaseOrdinaryCleanerRechecksDisposableContents(t *testing.T) {
 	}
 	// Linux /proc visibility can be incomplete in an orb. A release probe's
 	// vacancy must not override the unchanged cleaner's independent uncertainty.
-	if occupancy != SpotClear {
+	if occupancy != cleaner.SpotClear {
 		if len(out.Cleaned.Failed) != 1 || len(out.Cleaned.FailInfo) != 1 {
 			t.Fatalf("ordinary occupancy gate bypassed: %+v", out.Cleaned)
 		}
@@ -95,7 +96,7 @@ func TestCacheReleaseRefusalsNeverCleanOrAutoForce(t *testing.T) {
 	for _, scenario := range []string{"busy", "unknown", "new", "reused", "executable", "zero-id", "wait-unknown", "wait-new", "cancel-before", "cancel-probe", "cancel-exit", "cancel-vacancy", "changed-before", "changed-exit", "changed-vacancy", "invalid-plan", "exit-error"} {
 		t.Run(scenario, func(t *testing.T) {
 			p := cacheReleaseFixture(t)
-			progress := &CleanProgress{}
+			progress := &cleaner.CleanProgress{}
 			changed := false
 			replace := func() {
 				if changed {
@@ -170,7 +171,7 @@ func TestCacheReleaseRefusalsNeverCleanOrAutoForce(t *testing.T) {
 					return errors.New("quit failed")
 				}
 				return nil
-			}, 0, func([]CleanTarget, *CleanProgress) CleanReport { t.Fatal("unsafe clean"); return CleanReport{} })
+			}, 0, func([]CleanTarget, *cleaner.CleanProgress) CleanReport { t.Fatal("unsafe clean"); return CleanReport{} })
 			if scenario == "busy" {
 				if err != nil || !out.StillBusy || exits != 1 {
 					t.Fatalf("busy: %+v %v", out, err)
@@ -201,7 +202,7 @@ func TestCacheReleaseConfirmationCopiesCannotExpandAuthority(t *testing.T) {
 	p := cacheReleaseFixture(t)
 	item := p.Item()
 	item.Path = "/other"
-	*item.Identity = TargetIdentity{}
+	*item.Identity = cleaner.TargetIdentity{}
 	item.Busy = &Busy{Unknown: true}
 	item.Plans[0] = nil
 	owners := p.Occupants()
@@ -212,7 +213,7 @@ func TestCacheReleaseConfirmationCopiesCannotExpandAuthority(t *testing.T) {
 	if p.owners[0].PID != 40 || p.item.Plans[0] == nil {
 		t.Fatal("confirmation changed authority")
 	}
-	_, err := executeCacheRelease(CacheReleasePlan{}, false, &CleanProgress{}, func(string) ([]CacheOccupant, error) { t.Fatal("zero plan probed"); return nil, nil }, nil, time.Second, nil)
+	_, err := executeCacheRelease(CacheReleasePlan{}, false, &cleaner.CleanProgress{}, func(string) ([]CacheOccupant, error) { t.Fatal("zero plan probed"); return nil, nil }, nil, time.Second, nil)
 	if err == nil {
 		t.Fatal("zero plan accepted")
 	}

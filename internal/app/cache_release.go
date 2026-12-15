@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
@@ -46,7 +47,7 @@ func (r *Root) confirmCacheRelease(plan core.CacheReleasePlan, force bool) {
 		detail += "\n\n" + r.tr("强制结束可能丢失未保存的数据。", "Force quitting can lose unsaved data.")
 	}
 	r.askKind(view.ConfirmReleaseCache, title, detail, func() {
-		p := core.NewCleanProgress(item.FileCount, item.Size)
+		p := cleaner.NewCleanProgress(item.FileCount, item.Size)
 		r.junk.Cleaning = true
 		r.start(true, p, func(context.Context) func() {
 			outcome, err := core.ExecuteCacheRelease(plan, force, p)

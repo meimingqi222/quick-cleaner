@@ -3,14 +3,15 @@ package app
 import (
 	"path/filepath"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
-func prioritizeJunkIndex(trees []*core.SizeTree, fresh *core.SizeTree) []*core.SizeTree {
-	return append([]*core.SizeTree{fresh}, trees...)
+func prioritizeJunkIndex(trees []*diskindex.SizeTree, fresh *diskindex.SizeTree) []*diskindex.SizeTree {
+	return append([]*diskindex.SizeTree{fresh}, trees...)
 }
 
-func (r *Root) rememberJunkIndex(tree *core.SizeTree) {
+func (r *Root) rememberJunkIndex(tree *diskindex.SizeTree) {
 	if tree == nil {
 		return
 	}
@@ -30,7 +31,7 @@ func normMount(mount string) string {
 	if mount == "/" {
 		return mount
 	}
-	mount = core.Norm(mount)
+	mount = cleaner.Norm(mount)
 	if mount == "" || mount == "." {
 		return ""
 	}
@@ -45,15 +46,15 @@ func mountContainsPath(mount, path string) bool {
 	if m == "/" {
 		return filepath.IsAbs(path)
 	}
-	return core.AtOrUnder(core.Norm(path), m)
+	return cleaner.AtOrUnder(cleaner.Norm(path), m)
 }
 
-func dropMountIndexes(trees []*core.SizeTree, mount string) []*core.SizeTree {
+func dropMountIndexes(trees []*diskindex.SizeTree, mount string) []*diskindex.SizeTree {
 	target := normMount(mount)
 	if target == "" || len(trees) == 0 {
 		return trees
 	}
-	var out []*core.SizeTree
+	var out []*diskindex.SizeTree
 	for _, t := range trees {
 		if t == nil || normMount(t.Volume().MountPoint()) == target {
 			continue

@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,7 +21,7 @@ func devRemovalFixture(t *testing.T) DevAssetItem {
 	if err := os.Mkdir(path, 0755); err != nil {
 		t.Fatal(err)
 	}
-	return DevAssetItem{Path: path, Kind: DevAssetKind{Type: DevCondaEnv, Name: "work"}, Source: AssetTool, InUse: SpotClear}
+	return DevAssetItem{Path: path, Kind: DevAssetKind{Type: DevCondaEnv, Name: "work"}, Source: AssetTool, InUse: cleaner.SpotClear}
 }
 
 func devTestJSON(value any) ProcRun {
@@ -37,8 +38,8 @@ func TestDevRemovalAuthorityGates(t *testing.T) {
 		{"base", func(i *DevAssetItem) { i.Kind.IsBase = true }, RemovalProtectedEnvironment},
 		{"active", func(i *DevAssetItem) { i.IsActiveEnv = true }, RemovalProtectedEnvironment},
 		{"layout", func(i *DevAssetItem) { i.Source = AssetLayout }, RemovalUnverifiedSource},
-		{"busy", func(i *DevAssetItem) { i.InUse = SpotBusy }, RemovalBusy},
-		{"unknown", func(i *DevAssetItem) { i.InUse = SpotUnknown }, RemovalBusy},
+		{"busy", func(i *DevAssetItem) { i.InUse = cleaner.SpotBusy }, RemovalBusy},
+		{"unknown", func(i *DevAssetItem) { i.InUse = cleaner.SpotUnknown }, RemovalBusy},
 		{"bun", func(i *DevAssetItem) { i.Kind.Type = DevNodePackage; i.Kind.Manager = "bun" }, RemovalUnsupportedTool},
 		{"interpreter", func(i *DevAssetItem) { i.Kind.Type = DevPythonInterpreter; i.Kind.Scope = SiteUser }, RemovalUnsupportedTool},
 	} {
@@ -239,9 +240,9 @@ func TestRemoveDevAssetVenvIdentityAndProtectedChildren(t *testing.T) {
 				if err := os.WriteFile(keep, []byte("sentinel"), 0600); err != nil {
 					t.Fatal(err)
 				}
-				old := CurrentWhitelist()
-				t.Cleanup(func() { ReloadWhitelist(old) })
-				ReloadWhitelist([]string{keep})
+				old := cleaner.CurrentWhitelist()
+				t.Cleanup(func() { cleaner.ReloadWhitelist(old) })
+				cleaner.ReloadWhitelist([]string{keep})
 			case "replaced":
 				if err := os.Rename(i.Path, i.Path+"-original"); err != nil {
 					t.Fatal(err)
@@ -326,7 +327,7 @@ esac
 	}
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("QC_DEV_TEST_PREFIX", prefix)
-	i := DevAssetItem{Path: path, Source: AssetTool, Kind: DevAssetKind{Type: DevNodePackage, Manager: "npm", Name: "@qc/tool"}, InUse: SpotClear}
+	i := DevAssetItem{Path: path, Source: AssetTool, Kind: DevAssetKind{Type: DevNodePackage, Manager: "npm", Name: "@qc/tool"}, InUse: cleaner.SpotClear}
 	if got := RemoveDevAsset(i); got.Status != AssetRemoved {
 		t.Fatal(got)
 	}

@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestJunkLockAfterScanIsSkippedWithoutFailure(t *testing.T) {
 	path := writeFixture(t, t.TempDir(), "cache/data.bin", "keep locked data")
-	rules, err := core.CurrentRules()
+	rules, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +32,7 @@ func TestJunkLockAfterScanIsSkippedWithoutFailure(t *testing.T) {
 	}
 	defer f.Close()
 	// Inspect reporting without writing the real user's history.
-	p := core.NewCleanProgress(1, items[0].Size)
+	p := cleaner.NewCleanProgress(1, items[0].Size)
 	report := core.CleanTargets([]core.CleanTarget{items[0].CleanTarget()}, p)
 	result := cleanupOutcome(report, p)
 	if len(result.Failed) != 0 || result.Skipped != 1 || len(result.SkippedItems) != 1 {

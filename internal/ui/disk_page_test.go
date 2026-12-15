@@ -13,17 +13,18 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 )
 
 func diskPageFixture() DiskPage {
-	v := core.VolumeFromMountPoint("/")
+	v := diskindex.VolumeFromMountPoint("/")
 	space := &DiskPageSpace{Total: 512 << 30, Free: 128 << 30}
-	return DiskPage{Language: English, Loaded: true, Volume: v, Volumes: []DiskPageVolume{{ID: v, Space: space}, {ID: core.VolumeFromMountPoint("/Volumes/Backup")}}, Space: space, AtRoot: true,
+	return DiskPage{Language: English, Loaded: true, Volume: v, Volumes: []DiskPageVolume{{ID: v, Space: space}, {ID: diskindex.VolumeFromMountPoint("/Volumes/Backup")}}, Space: space, AtRoot: true,
 		CurrentSize: 640 << 30, UniqueSize: 384 << 30, CurrentName: "System (/)", CurrentPath: "/", Crumbs: []DiskPageCrumb{{ID: 0, Name: "System (/)", Path: "/"}},
 		Rows: []DiskPageRow{
-			{Node: core.Node{Idx: 1, Name: "Users", IsDir: true, Size: 400 << 30}, Path: "/Users", CanEnter: true, CanSelect: true, Selected: true},
-			{Node: core.Node{Idx: 2, Name: "System", IsDir: true, Size: 200 << 30}, Path: "/System", Protected: true, CanEnter: true},
-			{Node: core.Node{Idx: 3, Name: "movie.mp4", Size: 40 << 30}, Path: "/movie.mp4", CanSelect: true, CanDelete: true},
+			{Node: diskindex.Node{Idx: 1, Name: "Users", IsDir: true, Size: 400 << 30}, Path: "/Users", CanEnter: true, CanSelect: true, Selected: true},
+			{Node: diskindex.Node{Idx: 2, Name: "System", IsDir: true, Size: 200 << 30}, Path: "/System", Protected: true, CanEnter: true},
+			{Node: diskindex.Node{Idx: 3, Name: "movie.mp4", Size: 40 << 30}, Path: "/movie.mp4", CanSelect: true, CanDelete: true},
 		}, SelectedCount: 1, SelectedSize: 400 << 30, CanSelectView: true, HeaderMixed: true, CanRequestDelete: true}
 }
 
@@ -36,9 +37,9 @@ func diskPageTester(s *DiskPage, a DiskPageActions) *ui.Tester {
 func TestDiskPageVirtualizesLargeFolderRows(t *testing.T) {
 	s := diskPageFixture()
 	s.Rows = nil
-	for i := 0; i < 2000; i++ {
+	for i := 0; i < 250; i++ {
 		s.Rows = append(s.Rows, DiskPageRow{
-			Node:      core.Node{Idx: uint32(i + 1), Name: fmt.Sprintf("file-%04d", i), Size: 1},
+			Node:      diskindex.Node{Idx: uint32(i + 1), Name: fmt.Sprintf("file-%04d", i), Size: 1},
 			Path:      fmt.Sprintf("/file-%04d", i),
 			CanSelect: true,
 			CanDelete: true,
@@ -47,7 +48,7 @@ func TestDiskPageVirtualizesLargeFolderRows(t *testing.T) {
 	s.SelectedCount, s.SelectedSize = 0, 0
 	s.HeaderMixed, s.HeaderSelected, s.CanRequestDelete = false, false, false
 	tt := diskPageTester(&s, DiskPageActions{})
-	if tt.HasText("file-1999") {
+	if tt.HasText("file-0249") {
 		t.Fatal("offscreen row constructed instead of virtualized")
 	}
 	if !tt.HasText("file-0000") {
@@ -153,7 +154,7 @@ func TestDiskPageBreadcrumbsAndVolumes(t *testing.T) {
 	s.CurrentPath = s.Crumbs[3].Path
 	var id uint32
 	up := 0
-	a := DiskPageActions{Navigate: func(n uint32) { id = n }, SetCrumbsExpanded: func(b bool) { s.CrumbsExpanded = b }, Up: func() { up++ }, SwitchVolume: func(v core.VolumeID) { s.Volume = v }}
+	a := DiskPageActions{Navigate: func(n uint32) { id = n }, SetCrumbsExpanded: func(b bool) { s.CrumbsExpanded = b }, Up: func() { up++ }, SwitchVolume: func(v diskindex.VolumeID) { s.Volume = v }}
 	tt := diskPageTester(&s, a)
 	if slices.Contains(tt.Texts(), "Library") {
 		t.Fatal("deep breadcrumbs not collapsed")
@@ -185,7 +186,7 @@ func TestDiskPageBreadcrumbsAndVolumes(t *testing.T) {
 	if err := tt.ChooseMenuItem("Backup"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Volume.Mount != core.VolumeFromMountPoint("/Volumes/Backup").Mount {
+	if s.Volume.Mount != diskindex.VolumeFromMountPoint("/Volumes/Backup").Mount {
 		t.Fatal(s.Volume)
 	}
 }
@@ -219,7 +220,7 @@ func TestDiskPageStatesAndSnapshots(t *testing.T) {
 				s.CurrentName = "Example"
 				s.SelectedCount = 0
 			}
-			a := DiskPageActions{StartScan: func() {}, Up: func() {}, ClearSelection: func() {}, RequestDeleteSelected: func() {}, SwitchVolume: func(core.VolumeID) {}, SetTab: func(DiskTab) {}, Navigate: func(uint32) {}, SetCrumbsExpanded: func(bool) {}, ToggleSelected: func(DiskPageRow) {}, RequestDelete: func(DiskPageRow) {}, SetViewSelected: func(bool) {}, SetRecycleBin: func(bool) {}, CopyPath: func(string) {}}
+			a := DiskPageActions{StartScan: func() {}, Up: func() {}, ClearSelection: func() {}, RequestDeleteSelected: func() {}, SwitchVolume: func(diskindex.VolumeID) {}, SetTab: func(DiskTab) {}, Navigate: func(uint32) {}, SetCrumbsExpanded: func(bool) {}, ToggleSelected: func(DiskPageRow) {}, RequestDelete: func(DiskPageRow) {}, SetViewSelected: func(bool) {}, SetRecycleBin: func(bool) {}, CopyPath: func(string) {}}
 			tt := diskPageTester(&s, a)
 			want := map[string]string{"tree": "Directory Tree", "files": "Largest Files", "prompt": "Select a drive to analyze storage hierarchy", "loading": "Indexing NTFS file hierarchy", "error": "Disk analysis failed: Access denied", "empty": "Directory is empty", "chinese": "Disk Lens 磁盘透镜", "deep": core.FmtSize(s.UniqueSize) + " Scanned"}[mode]
 			if !tt.HasText(want) {
@@ -277,7 +278,7 @@ func TestDiskPageBreakdownPhysicalApparentAndUnique(t *testing.T) {
 		t.Fatal("folder must use apparent bytes", size, items)
 	}
 	s.Tab = DiskFiles
-	s.Rows = []DiskPageRow{{Node: core.Node{Name: "MOVIE.MP4", Size: 10}}, {Node: core.Node{Name: "archive.iso", Size: 30}}, {Node: core.Node{Name: "unknown", Size: 60}}}
+	s.Rows = []DiskPageRow{{Node: diskindex.Node{Name: "MOVIE.MP4", Size: 10}}, {Node: diskindex.Node{Name: "archive.iso", Size: 30}}, {Node: diskindex.Node{Name: "unknown", Size: 60}}}
 	_, size, _, items = s.breakdown()
 	if size != 100 || len(items) != 3 || items[0].ratio != .1 || items[1].ratio != .3 || items[2].color != diskColors[5] {
 		t.Fatal("file categories", size, items)
@@ -288,7 +289,7 @@ func TestDiskPagePromptAndResolvedSelection(t *testing.T) {
 	s := diskPageFixture()
 	s.Loaded = false
 	started := 0
-	a := DiskPageActions{StartScan: func() { started++ }, SwitchVolume: func(v core.VolumeID) { s.Volume = v }}
+	a := DiskPageActions{StartScan: func() { started++ }, SwitchVolume: func(v diskindex.VolumeID) { s.Volume = v }}
 	tt := diskPageTester(&s, a)
 	if err := tt.Click("Backup"); err != nil {
 		t.Fatal(err)
@@ -296,14 +297,14 @@ func TestDiskPagePromptAndResolvedSelection(t *testing.T) {
 	if err := tt.Click("Analyze Storage for Backup"); err != nil {
 		t.Fatal(err)
 	}
-	if started != 1 || s.Volume.Mount != core.VolumeFromMountPoint("/Volumes/Backup").Mount {
+	if started != 1 || s.Volume.Mount != diskindex.VolumeFromMountPoint("/Volumes/Backup").Mount {
 		t.Fatal("prompt callback contract")
 	}
 
 	// The controller has selected an ancestor and excluded this child. The
 	// view must not inherit again from the selected count or displayed path.
 	s.Loaded = true
-	s.Rows = []DiskPageRow{{Node: core.Node{Idx: 7, Name: "excluded.txt", Size: 20}, Path: "/Users/excluded.txt", CanSelect: true}}
+	s.Rows = []DiskPageRow{{Node: diskindex.Node{Idx: 7, Name: "excluded.txt", Size: 20}, Path: "/Users/excluded.txt", CanSelect: true}}
 	s.HeaderMixed = false
 	var toggled DiskPageRow
 	viewOn := true

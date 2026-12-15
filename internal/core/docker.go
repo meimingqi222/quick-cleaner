@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"math"
 	"slices"
 	"sort"
@@ -172,7 +173,7 @@ func SelectDockerJunk(images []DockerImage, refs []string) []DockerJunk {
 	return out
 }
 
-func DockerScanTargets(s *RuleSnapshot) []ScanTarget {
+func DockerScanTargets(s *rules.RuleSnapshot) []ScanTarget {
 	inventory, ok := RunToolWithTimeout("docker", []string{"images", "--format", dockerImagesFormat}, 5*time.Second)
 	if !ok || !inventory.OK {
 		return nil
@@ -225,13 +226,13 @@ func removeDockerImageAction(reference string) (bool, error) {
 	return strings.Contains(string(result.Stdout), "Deleted:"), nil
 }
 
-func dockerReferenceAbsence(reference string) Evidence {
+func dockerReferenceAbsence(reference string) rules.Evidence {
 	if !ValidDockerReference(reference) {
-		return Unknown
+		return rules.Unknown
 	}
 	result, ok := RunToolWithTimeout("docker", []string{"images", "--no-trunc", "--format", dockerImagesFormat}, 120*time.Second)
 	if !ok || !result.OK || !utf8.Valid(result.Stdout) {
-		return Unknown
+		return rules.Unknown
 	}
 	stdout := string(result.Stdout)
 	images := ParseDockerImages(stdout)
@@ -242,7 +243,7 @@ func dockerReferenceAbsence(reference string) Evidence {
 		}
 	}
 	if len(images) != lines {
-		return Unknown
+		return rules.Unknown
 	}
 	id := strings.TrimPrefix(reference, "sha256:")
 	idReference := len(id) >= 12 && len(id) <= 64 && strings.IndexFunc(id, func(c rune) bool { return !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') }) < 0
@@ -251,8 +252,8 @@ func dockerReferenceAbsence(reference string) Evidence {
 	}
 	for _, image := range images {
 		if idReference && strings.HasPrefix(image.ID, id) || image.Repository+":"+image.Tag == reference || image.Repository+"@"+image.Digest == reference {
-			return Absent
+			return rules.Absent
 		}
 	}
-	return Confirmed
+	return rules.Confirmed
 }

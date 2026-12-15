@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -25,8 +27,8 @@ func TestParallelCleanerDeletesHardlinkNamesWithoutFalseOccupancy(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	p := NewCleanProgress(128, 0)
-	if result := DeleteTree(root, p); result != CleanOK || p.Files.Load() != 128 || p.Failed.Load() != 0 {
+	p := cleaner.NewCleanProgress(128, 0)
+	if result := cleaner.DeleteTree(root, p); result != cleaner.CleanOK || p.Files.Load() != 128 || p.Failed.Load() != 0 {
 		t.Fatalf("hardlink cleanup=%v progress=%+v reasons=%v", result, p.Snapshot(), p.Reasons())
 	}
 	if _, err := os.Lstat(root); !os.IsNotExist(err) {
@@ -38,7 +40,7 @@ func TestParallelCleanerDeletesHardlinkNamesWithoutFalseOccupancy(t *testing.T) 
 }
 
 func TestCleanerParallelBudgetCoversNestedWorkAndDrains(t *testing.T) {
-	p := &CleanProgress{}
+	p := &cleaner.CleanProgress{}
 	var active, peak, finished atomic.Int32
 	p.CleanParallel(16, func(int) {
 		p.CleanParallel(16, func(int) {
@@ -68,7 +70,7 @@ func TestCleanTargetsSurvivesDirectoryChurnAndVanishedFiles(t *testing.T) {
 	if err := os.Chtimes(cacheDir, oldStamp, oldStamp); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +96,9 @@ func TestCleanTargetsSurvivesDirectoryChurnAndVanishedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := NewCleanProgress(2, 10)
+	p := cleaner.NewCleanProgress(2, 10)
 	// Vanished file must count as CleanSkipped, never FailOther.
-	if got := cleanFile(filepath.Join(root, "already-vanished.tmp"), 4, p); got != CleanSkipped || p.Failed.Load() != 0 {
+	if got := cleaner.CleanFile(filepath.Join(root, "already-vanished.tmp"), 4, p); got != cleaner.CleanSkipped || p.Failed.Load() != 0 {
 		t.Fatalf("vanished file result=%v failed=%d; want CleanSkipped with 0 failures", got, p.Failed.Load())
 	}
 

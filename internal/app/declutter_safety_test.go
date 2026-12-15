@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
 )
@@ -120,8 +121,8 @@ func TestCancelledReadOnlyJobShowsLocalizedStatus(t *testing.T) {
 func TestDeclutterCleanAlwaysUsesTrashWhileDiskLensFollowsSetting(t *testing.T) {
 	r, q := testRoot(t)
 	r.settings.DeleteToRecycleBin = false
-	var got []core.Disposal
-	r.cleanArbitrary = func(items []core.ArbitraryTarget, disposal core.Disposal, _ *core.CleanProgress) core.CleanReport {
+	var got []cleaner.Disposal
+	r.cleanArbitrary = func(items []core.ArbitraryTarget, disposal cleaner.Disposal, _ *cleaner.CleanProgress) core.CleanReport {
 		got = append(got, disposal)
 		return core.CleanReport{}
 	}
@@ -137,7 +138,7 @@ func TestDeclutterCleanAlwaysUsesTrashWhileDiskLensFollowsSetting(t *testing.T) 
 	for r.job != nil {
 		dispatchNext(t, q)
 	}
-	if len(got) != 2 || got[0] != core.RecycleBin || got[1] != core.Permanent {
+	if len(got) != 2 || got[0] != cleaner.RecycleBin || got[1] != cleaner.Permanent {
 		t.Fatalf("disposals = %v, want [RecycleBin Permanent] (declutter, then disk lens with the setting off)", got)
 	}
 }

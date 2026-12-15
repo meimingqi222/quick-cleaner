@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
@@ -102,7 +103,7 @@ type DevAssetItem struct {
 	Path        string
 	Size        AssetStorageSize
 	LastChange  *TimedEvidence
-	InUse       SpotCheck
+	InUse       cleaner.SpotCheck
 	IsActiveEnv bool
 	Source      AssetSource
 }
@@ -133,7 +134,7 @@ func CaptureVenvIdentity(path string) *VenvIdentity {
 			return nil
 		}
 		md, err := os.Lstat(current)
-		if err != nil || !md.IsDir() || ruleEvidenceLink(md) {
+		if err != nil || !md.IsDir() || cleaner.IsLink(md) {
 			return nil
 		}
 		if current == root {

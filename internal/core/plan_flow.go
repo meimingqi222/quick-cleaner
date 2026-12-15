@@ -3,6 +3,8 @@ package core
 import (
 	"errors"
 	"fmt"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type StepStatus string
@@ -38,17 +40,17 @@ type PlanExecutor interface {
 	Prepare(PlannedTarget) (string, error)
 	Effective(PlanAction, PlannedTarget) PlanAction
 	Apply(PlannedTarget) CleanReport
-	Verify(CompletionCondition) Evidence
+	Verify(CompletionCondition) rules.Evidence
 	FailureReason() string
 	Unregister(PlannedTarget, string) error
-	Source(SourceAction) error
+	Source(rules.SourceAction) error
 }
 
 // ExecuteCapability executes one target entry of plan through a capability-owned PlanExecutor.
-func ExecuteCapability(plan *CleanupPlan, index int, p *CleanProgress, occupancy SpotCheck, capability PlanExecutor) CleanReport {
+func ExecuteCapability(plan *CleanupPlan, index int, p *cleaner.CleanProgress, occupancy cleaner.SpotCheck, capability PlanExecutor) CleanReport {
 	var report CleanReport
 	if index < 0 || index >= len(plan.targets) {
-		report.RecordTarget(CleanFailure{ID: fmt.Sprintf("plan:%s:target:%d", plan.rule.id, index)}, CleanFailed)
+		report.RecordTarget(cleaner.CleanFailure{ID: fmt.Sprintf("plan:%s:target:%d", plan.rule.id, index)}, cleaner.CleanFailed)
 		return report
 	}
 	target := plan.targets[index]
@@ -70,9 +72,9 @@ func ExecuteCapability(plan *CleanupPlan, index int, p *CleanProgress, occupancy
 			switch step.Action.Kind {
 			case "revalidate":
 				supported := capability.Supports(target) && (target.Operation.Kind == OpOfficialUninstall || target.Operation.ValidateTarget(target.Path, target.Operation.Kind != OpContents))
-				if capability.RequiresOccupancy() && occupancy != SpotClear {
+				if capability.RequiresOccupancy() && occupancy != cleaner.SpotClear {
 					status, reason = StepBlocked, "Target occupancy is busy or unconfirmed"
-					if occupancy == SpotUnknown {
+					if occupancy == cleaner.SpotUnknown {
 						status = StepUnknown
 					}
 				} else if !supported {
@@ -100,8 +102,8 @@ func ExecuteCapability(plan *CleanupPlan, index int, p *CleanProgress, occupancy
 					break
 				}
 				switch capability.Verify(*step.Action.Condition) {
-				case Confirmed:
-				case Absent:
+				case rules.Confirmed:
+				case rules.Absent:
 					status, reason = StepFailed, "Cleanup completion condition is not met"
 				default:
 					status, reason = StepUnknown, "Cleanup completion could not be confirmed"
@@ -136,11 +138,11 @@ func ExecuteCapability(plan *CleanupPlan, index int, p *CleanProgress, occupancy
 	if dependencyFailed && len(report.Failed) == 0 && len(report.SkippedItems) == 0 && len(report.Manual) == 0 {
 		report.OK = 0
 		if p.Cancelled() {
-			report.Record(target.Path, CleanSkipped)
+			report.Record(target.Path, cleaner.CleanSkipped)
 		} else {
 			reason, exists := p.Reason(target.Path)
 			if !exists {
-				reason = FailUnverified
+				reason = cleaner.FailUnverified
 			}
 			report.Record(target.Path, p.Fail(target.Path, reason))
 		}
@@ -150,10 +152,10 @@ func ExecuteCapability(plan *CleanupPlan, index int, p *CleanProgress, occupancy
 }
 
 // FilesystemExecutor provides default PlanExecutor behavior for filesystem targets.
-type FilesystemExecutor struct{ Progress *CleanProgress }
+type FilesystemExecutor struct{ Progress *cleaner.CleanProgress }
 
 func (e FilesystemExecutor) Supports(t PlannedTarget) bool {
-	return (t.Operation.Kind == OpFile || t.Operation.Kind == OpTree || t.Operation.Kind == OpContents) && (t.Operation.Kind != OpContents || t.Disposal == Permanent)
+	return (t.Operation.Kind == OpFile || t.Operation.Kind == OpTree || t.Operation.Kind == OpContents) && (t.Operation.Kind != OpContents || t.Disposal == cleaner.Permanent)
 }
 func (FilesystemExecutor) RequiresOccupancy() bool                            { return true }
 func (FilesystemExecutor) Prepare(PlannedTarget) (string, error)              { return "", nil }
@@ -163,19 +165,21 @@ func (e FilesystemExecutor) Apply(t PlannedTarget) CleanReport {
 		return CleanDirContents(t.Path, e.Progress)
 	}
 	var report CleanReport
-	report.Record(t.Path, Dispose(t.Path, t.Disposal, e.Progress))
+	report.Record(t.Path, cleaner.Dispose(t.Path, t.Disposal, e.Progress))
 	return report
 }
-func (FilesystemExecutor) Verify(c CompletionCondition) Evidence { return FilesystemCompletion(c) }
-func (FilesystemExecutor) FailureReason() string                 { return "" }
+func (FilesystemExecutor) Verify(c CompletionCondition) rules.Evidence {
+	return FilesystemCompletion(c)
+}
+func (FilesystemExecutor) FailureReason() string { return "" }
 func (FilesystemExecutor) Unregister(PlannedTarget, string) error {
 	return errors.New("Step requires its worktree capability executor")
 }
-func (FilesystemExecutor) Source(SourceAction) error {
+func (FilesystemExecutor) Source(rules.SourceAction) error {
 	return errors.New("Step requires its source capability executor")
 }
 
-func ExecuteFilesystemPlan(plan *CleanupPlan, index int, p *CleanProgress, occupancy SpotCheck) CleanReport {
+func ExecuteFilesystemPlan(plan *CleanupPlan, index int, p *cleaner.CleanProgress, occupancy cleaner.SpotCheck) CleanReport {
 	return ExecuteCapability(plan, index, p, occupancy, FilesystemExecutor{Progress: p})
 }
 
@@ -188,7 +192,7 @@ type ownerExecutor struct {
 }
 
 func (e *ownerExecutor) Supports(t PlannedTarget) bool {
-	return (t.Operation.Kind == OpGo || t.Operation.Kind == OpPnpm) && t.Disposal == Permanent
+	return (t.Operation.Kind == OpGo || t.Operation.Kind == OpPnpm) && t.Disposal == cleaner.Permanent
 }
 func (e *ownerExecutor) Prepare(t PlannedTarget) (string, error) {
 	e.owner = prepareOwner(t.Path, t.Operation)
@@ -214,9 +218,9 @@ func (e *ownerExecutor) Effective(a PlanAction, t PlannedTarget) PlanAction {
 }
 func (e *ownerExecutor) Apply(t PlannedTarget) CleanReport {
 	var report CleanReport
-	if !RootIdentityHolds(t.Path, t.Identity) || IsProtected(t.Path) {
+	if !cleaner.RootIdentityHolds(t.Path, t.Identity) || cleaner.IsProtected(t.Path) {
 		e.error = "Target identity or protection changed during owner preflight"
-		report.Record(t.Path, e.Progress.Fail(t.Path, FailChanged))
+		report.Record(t.Path, e.Progress.Fail(t.Path, cleaner.FailChanged))
 		return report
 	}
 	if e.fallback {
@@ -224,25 +228,25 @@ func (e *ownerExecutor) Apply(t PlannedTarget) CleanReport {
 	}
 	if err := e.owner.apply(); err != nil {
 		e.error = err.Error()
-		report.Record(t.Path, e.Progress.Fail(t.Path, FailOther))
+		report.Record(t.Path, e.Progress.Fail(t.Path, cleaner.FailOther))
 	} else {
-		report.Record(t.Path, CleanOK)
+		report.Record(t.Path, cleaner.CleanOK)
 	}
 	return report
 }
-func (e *ownerExecutor) Verify(c CompletionCondition) Evidence {
+func (e *ownerExecutor) Verify(c CompletionCondition) rules.Evidence {
 	if e.fallback {
 		return FilesystemCompletion(c)
 	}
 	evidence := e.owner.completion()
-	if evidence == Confirmed {
+	if evidence == rules.Confirmed {
 		e.Progress.Files.Add(1)
 		e.Progress.Bytes.Add(e.sizeHint)
 	}
 	return evidence
 }
 func (e *ownerExecutor) FailureReason() string { return e.error }
-func ExecuteOwnerPlan(plan *CleanupPlan, index int, p *CleanProgress, occupancy SpotCheck, sizeHint uint64) CleanReport {
+func ExecuteOwnerPlan(plan *CleanupPlan, index int, p *cleaner.CleanProgress, occupancy cleaner.SpotCheck, sizeHint uint64) CleanReport {
 	return ExecuteCapability(plan, index, p, occupancy, &ownerExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}, sizeHint: sizeHint})
 }
 
@@ -254,7 +258,7 @@ type nativeExecutor struct {
 }
 
 func (*nativeExecutor) Supports(t PlannedTarget) bool {
-	return (t.Operation.Kind == OpDocker || t.Operation.Kind == OpBrew || t.Operation.Kind == OpSnapshot) && t.Disposal == Permanent
+	return (t.Operation.Kind == OpDocker || t.Operation.Kind == OpBrew || t.Operation.Kind == OpSnapshot) && t.Disposal == cleaner.Permanent
 }
 func (*nativeExecutor) RequiresOccupancy() bool { return false }
 func (e *nativeExecutor) Apply(t PlannedTarget) CleanReport {
@@ -274,14 +278,14 @@ func (e *nativeExecutor) Apply(t PlannedTarget) CleanReport {
 	}
 	if err != nil {
 		e.error = err.Error()
-		report.Record(t.Path, e.Progress.Fail(t.Path, FailOther))
+		report.Record(t.Path, e.Progress.Fail(t.Path, cleaner.FailOther))
 	} else {
-		report.Record(t.Path, CleanOK)
+		report.Record(t.Path, cleaner.CleanOK)
 	}
 	return report
 }
-func (e *nativeExecutor) Verify(c CompletionCondition) Evidence {
-	evidence := Unknown
+func (e *nativeExecutor) Verify(c CompletionCondition) rules.Evidence {
+	evidence := rules.Unknown
 	switch c.Kind {
 	case "docker_reference_absent":
 		evidence = dockerReferenceAbsence(c.Reference)
@@ -290,7 +294,7 @@ func (e *nativeExecutor) Verify(c CompletionCondition) Evidence {
 	case "brew_preview_empty":
 		evidence = brewCleanupCompletion()
 	}
-	if evidence == Confirmed {
+	if evidence == rules.Confirmed {
 		if c.Kind == "brew_preview_empty" {
 			recordBrewCleanup()
 		}
@@ -303,53 +307,53 @@ func (e *nativeExecutor) Verify(c CompletionCondition) Evidence {
 }
 func (e *nativeExecutor) FailureReason() string { return e.error }
 
-func ExecuteNativePlan(plan *CleanupPlan, index int, p *CleanProgress, sizeHint uint64) CleanReport {
-	return ExecuteCapability(plan, index, p, SpotUnknown, &nativeExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}, sizeHint: sizeHint})
+func ExecuteNativePlan(plan *CleanupPlan, index int, p *cleaner.CleanProgress, sizeHint uint64) CleanReport {
+	return ExecuteCapability(plan, index, p, cleaner.SpotUnknown, &nativeExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}, sizeHint: sizeHint})
 }
 
 type registeredExecutor struct {
 	FilesystemExecutor
 	run        func() error
-	completion func(CompletionCondition) Evidence
+	completion func(CompletionCondition) rules.Evidence
 	error      string
 }
 
 func (*registeredExecutor) Supports(t PlannedTarget) bool {
-	return t.Operation.Kind == OpOfficialUninstall && t.Disposal == Permanent
+	return t.Operation.Kind == OpOfficialUninstall && t.Disposal == cleaner.Permanent
 }
 func (*registeredExecutor) RequiresOccupancy() bool { return false }
 func (e *registeredExecutor) Apply(t PlannedTarget) CleanReport {
 	var report CleanReport
 	if err := e.run(); err != nil {
 		e.error = err.Error()
-		report.Record(t.Path, e.Progress.Fail(t.Path, FailOther))
+		report.Record(t.Path, e.Progress.Fail(t.Path, cleaner.FailOther))
 	} else {
-		report.Record(t.Path, CleanOK)
+		report.Record(t.Path, cleaner.CleanOK)
 	}
 	return report
 }
-func (e *registeredExecutor) Verify(c CompletionCondition) Evidence { return e.completion(c) }
-func (e *registeredExecutor) FailureReason() string                 { return e.error }
+func (e *registeredExecutor) Verify(c CompletionCondition) rules.Evidence { return e.completion(c) }
+func (e *registeredExecutor) FailureReason() string                       { return e.error }
 
-func ExecuteRegisteredPlan(plan *CleanupPlan, index int, p *CleanProgress, run func() error, verify func(CompletionCondition) Evidence) CleanReport {
-	return ExecuteCapability(plan, index, p, SpotUnknown, &registeredExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}, run: run, completion: verify})
+func ExecuteRegisteredPlan(plan *CleanupPlan, index int, p *cleaner.CleanProgress, run func() error, verify func(CompletionCondition) rules.Evidence) CleanReport {
+	return ExecuteCapability(plan, index, p, cleaner.SpotUnknown, &registeredExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}, run: run, completion: verify})
 }
 
 type sourceExecutor struct {
 	FilesystemExecutor
-	run       func(SourceAction) error
+	run       func(rules.SourceAction) error
 	lifecycle bool
 }
 
 func (e *sourceExecutor) Supports(t PlannedTarget) bool {
-	return e.lifecycle && t.Operation.Kind == OpOfficialUninstall && t.Disposal == Permanent
+	return e.lifecycle && t.Operation.Kind == OpOfficialUninstall && t.Disposal == cleaner.Permanent
 }
-func (*sourceExecutor) RequiresOccupancy() bool            { return false }
-func (e *sourceExecutor) Source(action SourceAction) error { return e.run(action) }
+func (*sourceExecutor) RequiresOccupancy() bool                  { return false }
+func (e *sourceExecutor) Source(action rules.SourceAction) error { return e.run(action) }
 
-func ExecuteSourcePlan(plan *CleanupPlan, index int, p *CleanProgress, run func(SourceAction) error) CleanReport {
+func ExecuteSourcePlan(plan *CleanupPlan, index int, p *cleaner.CleanProgress, run func(rules.SourceAction) error) CleanReport {
 	definition := plan.rule.snapshot.Definition(plan.rule.id)
-	return ExecuteCapability(plan, index, p, SpotUnknown, &sourceExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}, run: run, lifecycle: definition != nil && definition.App != nil})
+	return ExecuteCapability(plan, index, p, cleaner.SpotUnknown, &sourceExecutor{FilesystemExecutor: FilesystemExecutor{Progress: p}, run: run, lifecycle: definition != nil && definition.App != nil})
 }
 
 func ExecutionResult(report CleanReport) error {

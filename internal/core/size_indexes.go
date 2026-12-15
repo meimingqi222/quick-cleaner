@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"os"
 )
 
@@ -9,11 +11,11 @@ type sizeIndexesKey struct{}
 
 // WithSizeIndexes attaches immutable snapshots for advisory size estimates only.
 // Discovery, ownership, target identity and deletion checks must remain live.
-func WithSizeIndexes(ctx context.Context, trees []*SizeTree) context.Context {
+func WithSizeIndexes(ctx context.Context, trees []*diskindex.SizeTree) context.Context {
 	if len(trees) == 0 {
 		return ctx
 	}
-	return context.WithValue(ctx, sizeIndexesKey{}, indexQuery{trees: append([]*SizeTree(nil), trees...)})
+	return context.WithValue(ctx, sizeIndexesKey{}, indexQuery{trees: append([]*diskindex.SizeTree(nil), trees...)})
 }
 
 func indexedSize(ctx context.Context, path string) (uint64, bool) {
@@ -38,7 +40,7 @@ func indexedSize(ctx context.Context, path string) (uint64, bool) {
 // IndexedDirectorySize returns the cached directory size when path is an existing non-link directory.
 func IndexedDirectorySize(ctx context.Context, path string) (uint64, bool) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.IsDir() || ruleEvidenceLink(info) {
+	if err != nil || !info.IsDir() || cleaner.IsLink(info) {
 		return 0, false
 	}
 	return indexedSize(ctx, path)

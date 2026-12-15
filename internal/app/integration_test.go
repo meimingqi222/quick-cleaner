@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"github.com/meimingqi222/quick-cleaner/internal/residuals"
 	view "github.com/meimingqi222/quick-cleaner/internal/ui"
@@ -34,13 +35,13 @@ func TestCancelAfterReadCompletesRejectsQueuedSnapshot(t *testing.T) {
 
 type volumesDiskOwner struct {
 	calls []string
-	trees map[string]*core.SizeTree
+	trees map[string]*diskindex.SizeTree
 }
 
 func (f *volumesDiskOwner) Close() {}
-func (f *volumesDiskOwner) Load(_ context.Context, v core.VolumeID) (*core.ScanResult, error) {
+func (f *volumesDiskOwner) Load(_ context.Context, v diskindex.VolumeID) (*diskindex.ScanResult, error) {
 	f.calls = append(f.calls, v.Mount)
-	return &core.ScanResult{Tree: f.trees[v.Mount]}, nil
+	return &diskindex.ScanResult{Tree: f.trees[v.Mount]}, nil
 }
 
 func TestUnelevatedSearchWithoutAnIndexAsksForAdmin(t *testing.T) {
@@ -51,7 +52,7 @@ func TestUnelevatedSearchWithoutAnIndexAsksForAdmin(t *testing.T) {
 	if r.diskOwner == nil {
 		t.Fatal("expected Windows disk index owner")
 	}
-	r.disk.Volumes = []view.DiskPageVolume{{ID: core.VolumeFromMountPoint(`C:\`)}}
+	r.disk.Volumes = []view.DiskPageVolume{{ID: diskindex.VolumeFromMountPoint(`C:\`)}}
 	r.scanSearch(false)
 	dispatchNext(t, q)
 	if r.job != nil || r.search.Indexing || r.search.Ready || r.search.Stale || !strings.Contains(r.dashboard.StatusText, "$MFT") {
@@ -66,12 +67,12 @@ func TestUnelevatedSearchWithoutAnIndexAsksForAdmin(t *testing.T) {
 
 func TestSearchIndexesMissingVolumesWithoutChangingDiskNavigation(t *testing.T) {
 	r, q := testRoot(t)
-	owner := &volumesDiskOwner{trees: map[string]*core.SizeTree{}}
+	owner := &volumesDiskOwner{trees: map[string]*diskindex.SizeTree{}}
 	for i := 0; i < 2; i++ {
 		dir := t.TempDir()
-		v := core.VolumeFromMountPoint(dir)
+		v := diskindex.VolumeFromMountPoint(dir)
 		r.disk.Volumes = append(r.disk.Volumes, view.DiskPageVolume{ID: v})
-		owner.trees[v.Mount] = core.SizeTreeFromSnapshot(v, []core.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "needle.txt"), Size: 1}})
+		owner.trees[v.Mount] = diskindex.SizeTreeFromSnapshot(v, []diskindex.TreeSnapshotEntry{{Path: dir, IsDir: true}, {Path: filepath.Join(dir, "needle.txt"), Size: 1}})
 	}
 	r.diskOwner = owner
 	r.disk.Volume = r.disk.Volumes[0].ID
