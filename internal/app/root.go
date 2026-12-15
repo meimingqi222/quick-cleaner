@@ -379,6 +379,7 @@ func (r *Root) Close() {
 	if r.tray != nil {
 		r.tray.Destroy()
 	}
+	core.SyncProductLog()
 }
 
 func (r *Root) ask(title, detail string, accept func()) {

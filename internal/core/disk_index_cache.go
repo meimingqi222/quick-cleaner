@@ -128,7 +128,16 @@ func lockDiskIndexVolume(base string) func() {
 	}
 	diskIndexWrites.mu.Unlock()
 	volMu.Lock()
+	// Only attach the cross-process lock when the cache directory already
+	// exists so read-only Load calls never create directories on disk.
+	var fileLock *platform.FileLock
+	if info, err := os.Stat(filepath.Dir(base)); err == nil && info.IsDir() {
+		fileLock, _ = platform.LockFileWait(base+".lock", 10*time.Second)
+	}
 	return func() {
+		if fileLock != nil {
+			_ = fileLock.Close()
+		}
 		volMu.Unlock()
 		diskIndexWrites.RUnlock()
 	}
@@ -326,9 +335,6 @@ func (c *DiskIndexCache) PersistIncrementalWatermark(volume VolumeID, tree *Size
 }
 
 func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWatermark, incremental bool) (DiskIndexSaveResult, error) {
-	base, delta := c.Paths(volume)
-	unlock := lockDiskIndexVolume(base)
-	defer unlock()
 	var result DiskIndexSaveResult
 	if tree == nil || tree.prunedHardLinks != nil {
 		return result, ErrDiskIndexIncomplete
@@ -339,6 +345,12 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWaterm
 	if _, _, err := canonicalDiskIndexCoverage(volume.Mount, tree.blocked); err != nil {
 		return result, err
 	}
+	if err := os.MkdirAll(c.root, 0o700); err != nil {
+		return result, err
+	}
+	base, delta := c.Paths(volume)
+	unlock := lockDiskIndexVolume(base)
+	defer unlock()
 	if prev, ok := getDiskIndexWatermark(base); ok && watermarkIsStale(wm, prev) {
 		return result, ErrDiskIndexStale
 	}

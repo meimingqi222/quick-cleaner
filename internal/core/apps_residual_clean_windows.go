@@ -30,7 +30,14 @@ func CleanAppResiduals(ctx context.Context, items []ResidualItem, progress *Clea
 			return r.DeleteRegistry(kind.Root.Label(), kind.Path, kind.Name, kind.Type == ResidualRegistryValue)
 		},
 		dispose: func(path string, disposal Disposal, p *CleanProgress) CleanResult {
-			return recyclePathWith(path, p, r.MoveToTrash)
+			switch disposal {
+			case RecycleBin:
+				return recyclePathWith(path, p, r.MoveToTrash)
+			case Permanent:
+				return CleanPath(path, p)
+			default:
+				return p.fail(path, FailOther)
+			}
 		},
 		wait: windowsResidualWait,
 	})

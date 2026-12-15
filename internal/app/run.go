@@ -20,6 +20,14 @@ func Run() error {
 	if runtime.GOOS != "windows" && !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
+	// MyGo's socket keys on bundle identity, so a signed .app and `go run`
+	// would otherwise run concurrently on the same config and index cache.
+	if runtime.GOOS != "windows" {
+		if !platform.AcquireInstance() {
+			return nil
+		}
+		defer platform.ReleaseInstance()
+	}
 	mygo.App.WhenReady(func() {
 		// Rust sets the Dock icon from assets/icon-512.png before the first
 		// window. SetIcon needs the running backend, so it goes here.

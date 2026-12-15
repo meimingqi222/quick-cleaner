@@ -55,10 +55,24 @@ func InitProductLog(version string, elevated bool, pid int) {
 	log.Printf("===== QuickCleaner v%s 启动 | 提权=%s | pid=%d =====", version, state, pid)
 }
 
-// LogPanic records a recovered panic. It never panics.
+// LogPanic records a recovered panic and flushes the log immediately. It never panics.
 func LogPanic(where string, recovered any, stack []byte) {
 	defer func() { recover() }()
 	log.Printf("!!!!! panic 于 %s: %v\n调用栈:\n%s", where, recovered, stack)
+	SyncProductLog()
+}
+
+// SyncProductLog flushes buffered product log writes to disk.
+func SyncProductLog() {
+	defaultProductLog.sync()
+}
+
+func (w *productLogWriter) sync() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file != nil {
+		_ = w.file.Sync()
+	}
 }
 
 func (w *productLogWriter) setTarget(dir string, file *os.File, size int64) {
@@ -76,6 +90,7 @@ func (w *productLogWriter) close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.file != nil {
+		_ = w.file.Sync()
 		_ = w.file.Close()
 		w.file = nil
 		w.size = 0
@@ -115,7 +130,6 @@ func (w *productLogWriter) Write(p []byte) (int, error) {
 	if err == nil {
 		w.size += int64(n)
 	}
-	_ = w.file.Sync()
 	return len(p), nil
 }
 

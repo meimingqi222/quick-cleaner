@@ -202,6 +202,7 @@ func (c *DiskIndexCache) PruneOrphansKeeping(keep ...VolumeID) (int, error) {
 				removed++
 				delete(diskIndexWrites.watermarks, path)
 				delete(diskIndexWrites.volumes, path)
+				_ = dir.Remove(filepath.Base(path) + ".lock")
 			}
 		}
 	}

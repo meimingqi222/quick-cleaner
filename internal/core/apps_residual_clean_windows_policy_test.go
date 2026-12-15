@@ -286,3 +286,27 @@ func TestWindowsResidualCleanPlanReusesItemRuleWithoutClone(t *testing.T) {
 		t.Fatalf("plan construction deep-cloned the rule bundle: %.0f allocations, want <= 100", allocs)
 	}
 }
+
+func TestWindowsResidualExecutorMatchesPlanDisposal(t *testing.T) {
+	root, trash := t.TempDir(), t.TempDir()
+	file := filepath.Join(root, "dump.dmp")
+	windowsCleanFixtureFile(t, file, "crash")
+	item := CertainResidual(ResidualKind{Type: ResidualFile, Path: file}, ResidualCrashDump)
+	plan := windowsResidualCleanPlan(item)
+	if len(plan.targets) != 1 || plan.targets[0].Disposal != RecycleBin {
+		t.Fatalf("expected RecycleBin plan for Windows crash dump: %+v", plan.targets)
+	}
+	native := windowsCleanFixtureNative(t, trash)
+	var observed Disposal
+	var disposed bool
+	baseDispose := native.dispose
+	native.dispose = func(path string, d Disposal, p *CleanProgress) CleanResult {
+		disposed = true
+		observed = d
+		return baseDispose(path, d, p)
+	}
+	report := cleanWindowsResidualsWith(context.Background(), []ResidualItem{item}, NewCleanProgress(1, 0), native)
+	if report.OK != 1 || !disposed || observed != plan.targets[0].Disposal {
+		t.Fatalf("executor disposal=%s != plan disposal=%s (disposed=%v report=%+v)", observed, plan.targets[0].Disposal, disposed, report)
+	}
+}
