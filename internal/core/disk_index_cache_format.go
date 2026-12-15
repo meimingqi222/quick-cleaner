@@ -456,7 +456,10 @@ func BuildMacWalkSpillIndexWatermark(cache *DiskIndexCache, volume VolumeID, roo
 	if err := out.Close(); err != nil {
 		return nil, err
 	}
-	unlock := lockDiskIndexVolume(base)
+	unlock, err := lockDiskIndexVolumeWrite(base)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 	if prev, ok := getDiskIndexWatermark(base); ok && watermarkIsStale(wm, prev) {
 		return nil, ErrDiskIndexStale

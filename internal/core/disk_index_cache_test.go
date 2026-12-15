@@ -683,3 +683,70 @@ func TestDiskIndexCacheDifferentVolumesDoNotBlockEachOther(t *testing.T) {
 		t.Fatal("volume B Load/Save blocked behind volume A cache lock")
 	}
 }
+
+func TestDiskIndexCacheReadOnlyLoadNoLockAndWriteLockContention(t *testing.T) {
+	dir := t.TempDir()
+	cache, err := NewDiskIndexCache(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol := shortTestVolume('A')
+
+	// Read-only Load on an existing cache directory must not create a .lock file.
+	if _, err := cache.Load(vol); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty dir Load=%v want os.ErrNotExist", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("read-only Load created files in %s: %+v", dir, entries)
+	}
+
+	base, _ := cache.Paths(vol)
+	held, ok, err := platform.AcquireFileLock(base + ".lock")
+	if err != nil || !ok || held == nil {
+		t.Fatalf("AcquireFileLock failed: ok=%v err=%v", ok, err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+
+	origTimeout := diskIndexLockTimeout
+	diskIndexLockTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { diskIndexLockTimeout = origTimeout })
+
+	tree := NewSizeTree(vol, []TreeIndexEntry{
+		{Name: vol.Mount, Used: true, IsDir: true},
+		{Parent: 0, Name: "a.bin", Used: true, Size: 100},
+	})
+	wm := IndexWatermark{Position: 1, Identity: 1}
+	if _, err := cache.SaveWatermark(vol, tree, wm); err == nil {
+		t.Fatal("SaveWatermark succeeded while external volume lock was held")
+	}
+	if _, err := os.Stat(base); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("contended SaveWatermark left base file behind: stat err=%v", err)
+	}
+
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.SaveWatermark(vol, tree, wm); err != nil {
+		t.Fatalf("SaveWatermark after lock release failed: %v", err)
+	}
+	if err := os.Remove(base + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	loaded, err := cache.Load(vol)
+	if err != nil {
+		t.Fatalf("Load after SaveWatermark failed: %v", err)
+	}
+	if loaded.Scan.Tree.base != nil && loaded.Scan.Tree.base.mapped != nil {
+		t.Cleanup(loaded.Scan.Tree.base.mapped.close)
+	}
+	if loaded.TotalSize != 100 || loaded.Watermark() != wm {
+		t.Fatalf("loaded metadata mismatch: total=%d wm=%+v", loaded.TotalSize, loaded.Watermark())
+	}
+	if _, err := os.Stat(base + ".lock"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read-only Load recreated .lock file on populated dir: err=%v", err)
+	}
+}

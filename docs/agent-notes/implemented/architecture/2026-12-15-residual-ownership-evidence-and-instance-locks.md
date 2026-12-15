@@ -19,7 +19,7 @@ Status: implemented
 - **计划与执行器严格一致（[apps_residual_clean_windows.go](internal/core/apps_residual_clean_windows.go)）**：`dispose` 适配器必须按传入 `Disposal` 分发，不再静默忽略。
 - **跨进程实例锁与卷级索引文件锁（[single_instance_unix.go](internal/platform/single_instance_unix.go)、[disk_index_cache.go](internal/core/disk_index_cache.go)）**：
   - 非 Windows GUI 启动除 MyGo 锁外同步获取 `<dataDir>/QuickCleaner/instance.lock` 排他锁（在 `OnQuit` / `Run` 返回时释放）；
-  - `lockDiskIndexVolume` 在缓存根目录已存在时附加 `base + ".lock"` 跨进程锁（只读 `Load` 绝不提前建目录；写操作前置合法校验后建目录加锁），`PruneOrphansKeeping` 随孤儿卷一并清理 `.lock`。
+  - `lockDiskIndexVolumeWrite` 在写路径（`persist` 与 spill 发布）先完成前置校验并确保缓存目录存在后，再附加 `base + ".lock"` 跨进程锁并在锁超时时 fail-closed 返回错误；只读 `Load` 仅持进程内 `lockDiskIndexVolume` 锁，绝不创建或写入任何文件（含 `.lock`）；`PruneOrphansKeeping` 随孤儿卷一并清理 `.lock`。
 - **日志按崩溃与关闭刷盘（[log.go](internal/core/log.go)）**：去掉逐行 `Sync()`，保留 `0600` 权限与轮转，在 `LogPanic`、日志关闭及 `Root.Close` 时调用 `SyncProductLog`。
 - **消除包级全局 plist reader 状态**：`macResidualEvidence.readPlist` 显式注入替代测试对全局 `launchAgentReader` 的篡改。
 
@@ -37,4 +37,5 @@ Status: implemented
 
 - `internal/core/apps_residual_clean_test.go::TestOwnershipEvidenceMatrixForDisposalRelaxationAndMacScan`
 - `internal/core/apps_residual_clean_windows_policy_test.go::TestWindowsResidualExecutorMatchesPlanDisposal`
+- `internal/core/disk_index_cache_test.go::TestDiskIndexCacheReadOnlyLoadNoLockAndWriteLockContention`
 - `internal/platform/file_lock_unix_test.go::TestAcquireFileLockContentionAndUnixSingleInstance`

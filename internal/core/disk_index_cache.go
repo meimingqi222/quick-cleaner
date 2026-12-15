@@ -35,8 +35,9 @@ func diskIndexCompactThreshold(baseNodes int) int {
 }
 
 // DiskIndexCache owns paths, not trees. Callers must serialize tree mutation
-// with Load/Save/PersistIncremental. Publication is serialized across instances
-// in this process; multiple writer processes are not supported.
+// with Load/Save/PersistIncremental. Publication is serialized both in-process
+// and across processes via per-volume .lock files, while reads stay strictly
+// read-only.
 type DiskIndexCache struct{ root string }
 
 // DiskIndexCacheRoot is also the path FSEvents must exclude from observation.
@@ -118,6 +119,8 @@ func init() {
 	diskIndexWrites.watermarks = make(map[string]IndexWatermark)
 }
 
+var diskIndexLockTimeout = 10 * time.Second
+
 func lockDiskIndexVolume(base string) func() {
 	diskIndexWrites.RLock()
 	diskIndexWrites.mu.Lock()
@@ -128,19 +131,23 @@ func lockDiskIndexVolume(base string) func() {
 	}
 	diskIndexWrites.mu.Unlock()
 	volMu.Lock()
-	// Only attach the cross-process lock when the cache directory already
-	// exists so read-only Load calls never create directories on disk.
-	var fileLock *platform.FileLock
-	if info, err := os.Stat(filepath.Dir(base)); err == nil && info.IsDir() {
-		fileLock, _ = platform.LockFileWait(base+".lock", 10*time.Second)
-	}
 	return func() {
-		if fileLock != nil {
-			_ = fileLock.Close()
-		}
 		volMu.Unlock()
 		diskIndexWrites.RUnlock()
 	}
+}
+
+func lockDiskIndexVolumeWrite(base string) (func(), error) {
+	unlockInProc := lockDiskIndexVolume(base)
+	fileLock, err := platform.LockFileWait(base+".lock", diskIndexLockTimeout)
+	if err != nil {
+		unlockInProc()
+		return nil, err
+	}
+	return func() {
+		_ = fileLock.Close()
+		unlockInProc()
+	}, nil
 }
 
 func getDiskIndexWatermark(base string) (IndexWatermark, bool) {
@@ -349,7 +356,10 @@ func (c *DiskIndexCache) persist(volume VolumeID, tree *SizeTree, wm IndexWaterm
 		return result, err
 	}
 	base, delta := c.Paths(volume)
-	unlock := lockDiskIndexVolume(base)
+	unlock, err := lockDiskIndexVolumeWrite(base)
+	if err != nil {
+		return result, err
+	}
 	defer unlock()
 	if prev, ok := getDiskIndexWatermark(base); ok && watermarkIsStale(wm, prev) {
 		return result, ErrDiskIndexStale
