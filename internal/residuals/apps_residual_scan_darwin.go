@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // ScanAppResiduals is read-only; discovered candidates do not authorize disposal.
@@ -19,7 +19,7 @@ func ScanAppResiduals(ctx context.Context, app InstalledApp) (ResidualScanResult
 	if !known {
 		return ResidualScanResult{AppName: app.Name, AppID: app.ID}, nil
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return ResidualScanResult{}, err
 	}

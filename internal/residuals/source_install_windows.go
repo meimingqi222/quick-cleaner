@@ -10,6 +10,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func sourcePowerShell() string {
@@ -20,7 +21,7 @@ func sourcePowerShell() string {
 	return filepath.Join(root, `System32\WindowsPowerShell\v1.0\powershell.exe`)
 }
 
-func nativeInspectSourceApp(target string, snapshot *core.RuleSnapshot) *InstalledApp {
+func nativeInspectSourceApp(target string, snapshot *rules.RuleSnapshot) *InstalledApp {
 	roaming, _ := platform.UserDataDir()
 	return inspectSourceApp(target, snapshot, platform.CanonicalAppPath, roaming, sourcePowerShell())
 }
@@ -28,7 +29,7 @@ func nativeInspectSourceApp(target string, snapshot *core.RuleSnapshot) *Install
 func RunDiscoveredAppUninstallerReported(app InstalledApp) UninstallOutcome {
 	out := runSourceAppUninstaller(app)
 	if out.Result != nil && len(out.PlanExecutions) == 0 && app.Discovery != nil && app.Discovery.Plan != nil {
-		report := core.ExecuteSourcePlan(app.Discovery.Plan, 0, cleaner.NewCleanProgress(0, 0), func(core.SourceAction) error { return out.Result })
+		report := core.ExecuteSourcePlan(app.Discovery.Plan, 0, cleaner.NewCleanProgress(0, 0), func(rules.SourceAction) error { return out.Result })
 		out.PlanExecutions = report.PlanExecutions
 	}
 	return out

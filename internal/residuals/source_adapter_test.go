@@ -10,15 +10,15 @@ import (
 	"testing"
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestSourceAppDiscoveryFreezesOfficialRouteAndInstance(t *testing.T) {
 	for _, scenario := range []string{"source", "no-module", "no-python", "sealed", "recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newSourceFixture(t)
-			snapshot, err := core.CurrentRules()
+			snapshot, err := rules.CurrentRules()
 			if err != nil {
 				t.Fatal(err)
 			}

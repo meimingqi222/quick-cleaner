@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func ListInstalledApps(ctx context.Context) ([]InstalledApp, error) {
@@ -66,7 +66,7 @@ func ListInstalledAppsProgress(ctx context.Context, onList func([]InstalledApp))
 		apps = append(apps, app)
 	}
 	candidates := platform.ReadWindowsAppShortcuts(ctx)
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return nil, err
 	}

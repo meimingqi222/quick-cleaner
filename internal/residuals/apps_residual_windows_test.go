@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,7 +48,7 @@ func TestWindowsResidualPublicVerificationKeepsFrozenIdentity(t *testing.T) {
 // 应用名带版本号（Windows 的 DisplayName 常见写法）时，短目录名仍必须匹配上。
 // 少了这一步，%APPDATA%\MiniMax 这种真实残留会因为 7*2 < 15 被拒，界面显示 0 项。
 func TestVersionedDisplayNameStillMatchesShortAppDataFolder(t *testing.T) {
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestSuiteInstallTreeDemotedWhileFamilyProductsRegistered(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(install, "devenv.exe"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

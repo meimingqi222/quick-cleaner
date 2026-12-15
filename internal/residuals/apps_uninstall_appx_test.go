@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestStoreAppModelAndInventoryRules(t *testing.T) {
@@ -171,7 +171,7 @@ func TestStoreAppResidualScanProtectsWindowsAppsAndTracksSandboxData(t *testing.
 	if err := os.WriteFile(filepath.Join(pkgSandbox, "settings.dat"), []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestStoreAppResidualPackageNameHintsArePossibleOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

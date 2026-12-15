@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,7 +40,7 @@ func macLaunchServiceFixture(t *testing.T) (macLaunchServiceRoots, string, strin
 
 func TestMacLaunchServiceScanUsesExactAssociatedBundle(t *testing.T) {
 	roots, owner, label, helper := macLaunchServiceFixture(t)
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidence(t *testing.T) {
 			}
 			plist := filepath.Join(roots.daemons, tc.label+".plist")
 			sourceFixtureFile(t, plist, marshalLaunchServicePlist(t, tc.label, program, tc.owner))
-			snapshot, err := core.CurrentRules()
+			snapshot, err := rules.CurrentRules()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +106,7 @@ func TestMacLaunchServiceScanRejectsLooseOrMismatchedEvidence(t *testing.T) {
 
 func TestMacLaunchServiceCleanupRechecksFrozenEvidence(t *testing.T) {
 	roots, _, _, _ := macLaunchServiceFixture(t)
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

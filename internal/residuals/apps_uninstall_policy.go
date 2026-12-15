@@ -1,11 +1,11 @@
 package residuals
 
 import (
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
-func ReviewedScriptUninstaller(bundleID string) *core.ScriptUninstaller {
-	snapshot, err := core.CurrentRules()
+func ReviewedScriptUninstaller(bundleID string) *rules.ScriptUninstaller {
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return nil
 	}
@@ -24,8 +24,8 @@ func ReviewedScriptUninstaller(bundleID string) *core.ScriptUninstaller {
 	return nil
 }
 
-func ReviewedBinaryUninstaller(bundleID string) *core.BinaryUninstaller {
-	snapshot, err := core.CurrentRules()
+func ReviewedBinaryUninstaller(bundleID string) *rules.BinaryUninstaller {
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return nil
 	}
@@ -42,7 +42,7 @@ func ReviewedBinaryUninstaller(bundleID string) *core.BinaryUninstaller {
 
 func RequiresManualUninstall(app InstalledApp) bool {
 	return app.Discovery == nil && !app.IsSystemComponent && app.RegistryRoot == AppHKCU &&
-		member(app.RegistrySubpath, core.RuleList("residual-macos", "manual_uninstall_bundle_ids"))
+		member(app.RegistrySubpath, rules.RuleList("residual-macos", "manual_uninstall_bundle_ids"))
 }
 
 func UninstallDeletesUserData(app InstalledApp) bool {
@@ -54,7 +54,7 @@ func UninstallDeletesUserData(app InstalledApp) bool {
 			return true
 		}
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return false
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func RunMacAppUninstaller(app InstalledApp) error {
@@ -54,7 +55,7 @@ func runMacAppUninstallerWith(app InstalledApp, brew func(InstalledApp) (bool, e
 	if handled, err := brew(app); err != nil || handled {
 		return err
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return err
 	}
@@ -66,7 +67,7 @@ func runMacAppUninstallerWith(app InstalledApp, brew func(InstalledApp) (bool, e
 		}
 	} else {
 		uninstaller := *app.UninstallString
-		confined, err := core.ConfinedRulePath(location, uninstaller)
+		confined, err := rules.ConfinedRulePath(location, uninstaller)
 		info, statErr := os.Stat(uninstaller)
 		if err != nil || !confined || statErr != nil || !info.IsDir() {
 			return errors.New("embedded uninstaller missing or redirected; no fallback deletion performed")

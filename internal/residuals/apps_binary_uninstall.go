@@ -11,6 +11,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 const elevatedBinaryUninstallScript = `on run argv
@@ -43,11 +44,11 @@ func RunReviewedBinaryUninstaller(app InstalledApp, trash func(string) error) (h
 
 func runReviewedBinaryIn(
 	app InstalledApp,
-	spec core.BinaryUninstaller,
+	spec rules.BinaryUninstaller,
 	home string,
 	metadata func(string) (*string, *string),
 	verify func(bundle, binary, teamID string) error,
-	execute func(binary string, spec core.BinaryUninstaller, home string) error,
+	execute func(binary string, spec rules.BinaryUninstaller, home string) error,
 	trash func(string) error,
 ) error {
 	if app.InstallLocation == nil {
@@ -75,7 +76,7 @@ func runReviewedBinaryIn(
 		}
 	}
 	plist := filepath.Join(location, "Contents", "Info.plist")
-	if confined, err := core.ConfinedRuleFile(location, plist); err != nil || !confined {
+	if confined, err := rules.ConfinedRuleFile(location, plist); err != nil || !confined {
 		return fmt.Errorf("application identity unavailable: %s", location)
 	}
 	id, _ := metadata(plist)
@@ -83,7 +84,7 @@ func runReviewedBinaryIn(
 		return fmt.Errorf("application bundle identity changed: %s", location)
 	}
 	binary := filepath.Join(location, filepath.FromSlash(spec.Binary))
-	if confined, err := core.ConfinedRuleFile(location, binary); err != nil || !confined {
+	if confined, err := rules.ConfinedRuleFile(location, binary); err != nil || !confined {
 		return errors.New("official uninstaller binary unavailable; no fallback deletion performed")
 	}
 	binInfo, err := os.Lstat(binary)
@@ -157,7 +158,7 @@ func parseCodesignTeamID(out []byte) string {
 	return ""
 }
 
-func executeReviewedAppBinary(binary string, spec core.BinaryUninstaller, home string) error {
+func executeReviewedAppBinary(binary string, spec rules.BinaryUninstaller, home string) error {
 	program := "/usr/bin/env"
 	args := []string{"-i", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home, binary}
 	if spec.Elevated {

@@ -1,4 +1,4 @@
-package core
+package rules
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	bundled "github.com/meimingqi222/quick-cleaner/rules"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -20,9 +21,34 @@ const MaxRulePackage = 8 * 1024 * 1024
 
 var ruleCapabilities = []string{"file", "providers", "source_install", "python_module", "registration", "chromium", "build_markers", "docker", "snapshot", "owner", "declutter", "variables", "source_flow", "directory_selection", "updater_artifacts", "version_retention"}
 
+type ruleSnapshotCapture struct {
+	origin, frozen *RuleSnapshot
+}
+
 type RuleSnapshot struct {
 	Bundle  RuleBundle
 	capture *ruleSnapshotCapture
+}
+
+// Capture returns a wrapper holding a frozen deep copy of s.Bundle alongside s as origin.
+// Re-capturing an already captured snapshot returns s unchanged.
+func (s *RuleSnapshot) Capture() *RuleSnapshot {
+	if s == nil || s.capture != nil {
+		return s
+	}
+	var bundleCopy RuleBundle
+	b, _ := json.Marshal(s.Bundle)
+	_ = json.Unmarshal(b, &bundleCopy)
+	frozen := &RuleSnapshot{Bundle: bundleCopy}
+	return &RuleSnapshot{Bundle: frozen.Bundle, capture: &ruleSnapshotCapture{origin: s, frozen: frozen}}
+}
+
+// CaptureParts returns the original source snapshot and plain frozen snapshot when s was created by Capture.
+func (s *RuleSnapshot) CaptureParts() (origin, frozen *RuleSnapshot, ok bool) {
+	if s == nil || s.capture == nil {
+		return nil, nil, false
+	}
+	return s.capture.origin, s.capture.frozen, true
 }
 
 func (s *RuleSnapshot) Definition(id string) *RuleDefinition {
@@ -192,7 +218,7 @@ func RuleRelative(s string) bool {
 func validRuleRoot(s string) bool {
 	return member(s, []string{"home", "local", "roaming", "cache", "temp", "user_temp", "system", "app_containers"}) || len(s) == 7 && strings.HasPrefix(s, "drive:") && s[6] >= 'A' && s[6] <= 'Z'
 }
-func validDisposal(d Disposal) bool { return d == "permanent" || d == "recycle_bin" }
+func validDisposal(d cleaner.Disposal) bool { return d == "permanent" || d == "recycle_bin" }
 func (b RuleBundle) Validate() error {
 	if b.Schema != RuleSchema || b.Sequence == 0 || len(b.Rules) == 0 || len(b.Rules) > 4096 {
 		return errors.New("unsupported rule bundle")

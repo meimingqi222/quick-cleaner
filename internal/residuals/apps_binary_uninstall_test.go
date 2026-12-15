@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestDockerBinaryUninstallerPolicyAndDataWarning(t *testing.T) {
@@ -73,7 +73,7 @@ func TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess(t *tes
 				verified = b == bundle && bin == binPath && team == "9BNSXJN65R"
 				return nil
 			},
-			func(bin string, got core.BinaryUninstaller, _ string) error {
+			func(bin string, got rules.BinaryUninstaller, _ string) error {
 				executed = bin == binPath && !got.Elevated
 				// Official Docker uninstall removes system services/data but leaves Docker.app intact.
 				return nil
@@ -100,7 +100,7 @@ func TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess(t *tes
 		executed, trashed := false, false
 		err := runReviewedBinaryIn(app, spec, t.TempDir(), meta,
 			func(string, string, string) error { return errors.New("team mismatch") },
-			func(string, core.BinaryUninstaller, string) error { executed = true; return nil },
+			func(string, rules.BinaryUninstaller, string) error { executed = true; return nil },
 			func(string) error { trashed = true; return nil },
 		)
 		if err == nil || !strings.Contains(err.Error(), "signature verification failed") {
@@ -120,7 +120,7 @@ func TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess(t *tes
 		trashed := false
 		err := runReviewedBinaryIn(app, spec, t.TempDir(), meta,
 			func(string, string, string) error { return nil },
-			func(string, core.BinaryUninstaller, string) error { return errors.New("user cancelled") },
+			func(string, rules.BinaryUninstaller, string) error { return errors.New("user cancelled") },
 			func(string) error { trashed = true; return os.RemoveAll(bundle) },
 		)
 		if err == nil {
@@ -149,7 +149,7 @@ func TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess(t *tes
 		app := InstalledApp{RegistryRoot: AppHKCU, RegistrySubpath: spec.BundleID, InstallLocation: &bundle}
 		err := runReviewedBinaryIn(app, spec, t.TempDir(), meta,
 			func(string, string, string) error { return nil },
-			func(string, core.BinaryUninstaller, string) error { t.Fatal("symlink binary executed"); return nil },
+			func(string, rules.BinaryUninstaller, string) error { t.Fatal("symlink binary executed"); return nil },
 			func(string) error { t.Fatal("symlink binary trashed bundle"); return nil },
 		)
 		if err == nil {
@@ -162,7 +162,7 @@ func TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess(t *tes
 		app := InstalledApp{RegistryRoot: AppHKCU, RegistrySubpath: spec.BundleID, InstallLocation: &bundle}
 		err := runReviewedBinaryIn(app, spec, t.TempDir(), meta,
 			func(string, string, string) error { return nil },
-			func(string, core.BinaryUninstaller, string) error { return nil },
+			func(string, rules.BinaryUninstaller, string) error { return nil },
 			func(string) error { return nil },
 		)
 		if err == nil {
@@ -176,7 +176,7 @@ func TestReviewedBinaryUninstallerVerifiesSignatureAndTrashesAfterSuccess(t *tes
 			app := InstalledApp{RegistryRoot: AppHKCU, RegistrySubpath: spec.BundleID, InstallLocation: &bad}
 			err := runReviewedBinaryIn(app, spec, t.TempDir(), meta,
 				func(string, string, string) error { return nil },
-				func(string, core.BinaryUninstaller, string) error {
+				func(string, rules.BinaryUninstaller, string) error {
 					t.Fatalf("must not execute for %s", bad)
 					return nil
 				},
@@ -208,7 +208,7 @@ func TestReviewedBinaryUninstallerPreflightMatchesRealApplicationsBundle(t *test
 	}
 	stopSentinel := errors.New("preflight-passed-stop-before-exec")
 	err := runReviewedBinaryIn(app, spec, home, platform.ReadBundleMetadata, verifySignedAppBinary,
-		func(binary string, got core.BinaryUninstaller, gotHome string) error {
+		func(binary string, got rules.BinaryUninstaller, gotHome string) error {
 			wantBin := filepath.Join(location, "Contents", "MacOS", "uninstall")
 			if binary != wantBin || gotHome != home || got.Elevated {
 				t.Fatalf("unexpected execution args: binary=%q home=%q spec=%+v", binary, gotHome, got)
@@ -228,22 +228,22 @@ func TestReviewedBinaryUninstallerPreflightMatchesRealApplicationsBundle(t *test
 func TestRuleValidationRejectsBadBinaryUninstaller(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		spec core.BinaryUninstaller
+		spec rules.BinaryUninstaller
 		list []string
 	}{
-		{"bad-team", core.BinaryUninstaller{BundleID: "com.example.bad", Binary: "Contents/MacOS/uninstall", TeamID: "bad-team"}, nil},
-		{"outside-contents", core.BinaryUninstaller{BundleID: "com.example.bad", Binary: "MacOS/uninstall", TeamID: "9BNSXJN65R"}, nil},
-		{"overlap-manual", core.BinaryUninstaller{BundleID: "com.example.bad", Binary: "Contents/MacOS/uninstall", TeamID: "9BNSXJN65R"}, []string{"com.example.bad"}},
+		{"bad-team", rules.BinaryUninstaller{BundleID: "com.example.bad", Binary: "Contents/MacOS/uninstall", TeamID: "bad-team"}, nil},
+		{"outside-contents", rules.BinaryUninstaller{BundleID: "com.example.bad", Binary: "MacOS/uninstall", TeamID: "9BNSXJN65R"}, nil},
+		{"overlap-manual", rules.BinaryUninstaller{BundleID: "com.example.bad", Binary: "Contents/MacOS/uninstall", TeamID: "9BNSXJN65R"}, []string{"com.example.bad"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			def := core.RuleDefinition{
+			def := rules.RuleDefinition{
 				ID:                 "residual-macos",
 				Version:            6,
 				Platform:           "macos",
 				Lists:              map[string][]string{"manual_uninstall_bundle_ids": tc.list},
-				BinaryUninstallers: []core.BinaryUninstaller{tc.spec},
+				BinaryUninstallers: []rules.BinaryUninstaller{tc.spec},
 			}
-			if err := core.ValidateRuleDeclarations(&def); err == nil {
+			if err := rules.ValidateRuleDeclarations(&def); err == nil {
 				t.Fatalf("%s: invalid binary uninstaller must be rejected", tc.name)
 			}
 		})

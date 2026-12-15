@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"testing"
@@ -194,7 +195,7 @@ func TestResidualLabelOwnedByComponentBoundary(t *testing.T) {
 }
 
 func TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation(t *testing.T) {
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func TestMacResidualBootoutKeepsSiblingDatabaseGuard(t *testing.T) {
 	sibling := filepath.Join(home, "Library", "Caches", "com.vendor.Other")
 	sourceFixtureFile(t, filepath.Join(sibling, "cache.sqlite"), "db")
 	sourceFixtureFile(t, filepath.Join(sibling, "cache.sqlite-wal"), "fresh wal")
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

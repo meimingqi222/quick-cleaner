@@ -2,7 +2,7 @@ package residuals
 
 import (
 	"context"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +12,7 @@ import (
 
 func TestOrphanResidualScanKeepsLiveFamiliesAndRejectsFilenameNoise(t *testing.T) {
 	home := t.TempDir()
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestOrphanClassificationRequiresExactRemovedOwnerAndFreshWholeBatchGate(t *
 // 归因，父目录本身绝不能成为残留目标（P31）。
 func TestOrphanScanAttributesSharedSDKParentsByChildOnly(t *testing.T) {
 	home := t.TempDir()
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

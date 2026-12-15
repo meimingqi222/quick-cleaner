@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 )
 
 type sourceInstallPlan struct {
-	rule        core.SourceInstallRule
+	rule        rules.SourceInstallRule
 	home        string
 	paths       []string
 	state       string
@@ -140,7 +141,7 @@ func sourceReadJSON(path string) (any, error) {
 	return value, err
 }
 
-func sourceGatewayReference(text, home string, rule core.SourceInstallRule) bool {
+func sourceGatewayReference(text, home string, rule rules.SourceInstallRule) bool {
 	text = strings.ReplaceAll(appLower(text), "/", `\`)
 	for _, dir := range []string{rule.GatewayDir, rule.Source} {
 		path := strings.ReplaceAll(cleaner.Norm(filepath.Join(home, filepath.FromSlash(dir))), "/", `\`)
@@ -153,7 +154,7 @@ func sourceGatewayReference(text, home string, rule core.SourceInstallRule) bool
 
 // Planning is read-only. Existing source signatures or an exact dependency
 // receipt establish program ownership; names and shortcut locations never do.
-func buildSourceInstallPlan(code string, sourceOwned bool, rule core.SourceInstallRule, canonical func(string) (string, bool), roaming string) (*sourceInstallPlan, error) {
+func buildSourceInstallPlan(code string, sourceOwned bool, rule rules.SourceInstallRule, canonical func(string) (string, bool), roaming string) (*sourceInstallPlan, error) {
 	code, ok := canonicalSourceTarget(code, canonical)
 	if !ok {
 		return nil, errors.New("invalid source installation path")
@@ -183,7 +184,7 @@ func buildSourceInstallPlan(code string, sourceOwned bool, rule core.SourceInsta
 		if err != nil {
 			return nil, fmt.Errorf("unreadable installation receipt: %w", err)
 		}
-		value, _ := core.JSONPointer(facts, rule.EnvironmentPointer)
+		value, _ := rules.JSONPointer(facts, rule.EnvironmentPointer)
 		environment, ok := value.(string)
 		if !ok {
 			return nil, errors.New("missing environment receipt")
@@ -217,7 +218,7 @@ func buildSourceInstallPlan(code string, sourceOwned bool, rule core.SourceInsta
 			if err != nil {
 				return nil, fmt.Errorf("unreadable tool ownership receipt: %w", err)
 			}
-			value, _ := core.JSONPointer(facts, "/packages")
+			value, _ := rules.JSONPointer(facts, "/packages")
 			packages, ok := value.(map[string]any)
 			if !ok {
 				return nil, errors.New("invalid tool ownership receipt")

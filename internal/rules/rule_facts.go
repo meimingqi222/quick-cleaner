@@ -1,4 +1,4 @@
-package core
+package rules
 
 import (
 	"encoding/json"
@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 )
 
 type Evidence string
@@ -234,18 +236,20 @@ func JSONPointer(v any, p string) (any, bool) {
 
 func jsonPointer(v any, p string) (any, bool) { return JSONPointer(v, p) }
 
-// ruleLstat is the default ancestor probe; tests count calls through it.
-var ruleLstat = os.Lstat
+// RuleLstat is the default ancestor probe; tests count calls through it.
+var RuleLstat = os.Lstat
 
 func ConfinedRuleFile(root, target string) (bool, error) {
-	return confinedRulePath(root, target, true, nil, nil)
+	return ConfinedRulePathWith(root, target, true, nil, nil)
 }
 func ConfinedRulePath(root, target string) (bool, error) {
-	return confinedRulePath(root, target, false, nil, nil)
+	return ConfinedRulePathWith(root, target, false, nil, nil)
 }
-func confinedRulePath(root, target string, fileOnly bool, lstat func(string) (os.FileInfo, error), eval func(string) (string, error)) (bool, error) {
+
+// ConfinedRulePathWith validates that target stays lexically and physically confined under root without symlink traversal.
+func ConfinedRulePathWith(root, target string, fileOnly bool, lstat func(string) (os.FileInfo, error), eval func(string) (string, error)) (bool, error) {
 	if lstat == nil {
-		lstat = ruleLstat
+		lstat = RuleLstat
 	}
 	if eval == nil {
 		eval = filepath.EvalSymlinks
@@ -268,7 +272,7 @@ func confinedRulePath(root, target string, fileOnly bool, lstat func(string) (os
 	if err != nil {
 		return false, err
 	}
-	if ruleEvidenceLink(md) {
+	if cleaner.IsLink(md) {
 		return false, errors.New("redirected evidence root")
 	}
 	real, err := eval(root)
@@ -288,7 +292,7 @@ func confinedRulePath(root, target string, fileOnly bool, lstat func(string) (os
 		if err != nil {
 			return false, err
 		}
-		if ruleEvidenceLink(md) {
+		if cleaner.IsLink(md) {
 			return false, errors.New("redirected evidence")
 		}
 		if i == len(parts)-1 {

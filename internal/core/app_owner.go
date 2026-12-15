@@ -1,13 +1,13 @@
 package core
 
 import (
-	"errors"
 	"log"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // AppOwner names the application whose cache a target is. It is display and
@@ -18,41 +18,13 @@ type AppOwner struct {
 	Processes []string
 }
 
-const ownerProcessesPrefix = "owner_processes_"
-
-func ownerProcessesKey(en string) string { return ownerProcessesPrefix + strings.ToLower(en) }
-
 // browserOwner reads the declared process names for a browsers catalog row.
 func browserOwner(s *RuleSnapshot, row Layout) *AppOwner {
-	names := s.List("browsers", ownerProcessesKey(row.En))
+	names := s.List("browsers", rules.OwnerProcessesKey(row.En))
 	if len(names) == 0 {
 		return nil
 	}
 	return &AppOwner{Name: NewText(row.Zh, row.En), Processes: names}
-}
-
-// validateOwnerProcesses keeps owner lists bound to an existing Windows
-// browser row and to bare image names, so a list can never name a path or a
-// process the rule does not describe.
-func validateOwnerProcesses(r *RuleDefinition) error {
-	rows := map[string]bool{}
-	for _, row := range r.Catalogs["windows_user_data"] {
-		rows[ownerProcessesKey(row.En)] = true
-	}
-	for key, names := range r.Lists {
-		if !strings.HasPrefix(key, ownerProcessesPrefix) {
-			continue
-		}
-		if r.ID != "browsers" || !rows[key] || len(names) == 0 || len(names) > 8 {
-			return errors.New("invalid owner processes")
-		}
-		for _, name := range names {
-			if len(name) > 64 || !strings.HasSuffix(strings.ToLower(name), ".exe") || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "" {
-				return errors.New("invalid owner process name")
-			}
-		}
-	}
-	return nil
 }
 
 // RunningApp is one owner application with live processes this user may ask

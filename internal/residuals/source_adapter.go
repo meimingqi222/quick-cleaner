@@ -11,9 +11,10 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
-func inspectSourceApp(target string, snapshot *core.RuleSnapshot, canonical func(string) (string, bool), roaming, powershell string) *InstalledApp {
+func inspectSourceApp(target string, snapshot *rules.RuleSnapshot, canonical func(string) (string, bool), roaming, powershell string) *InstalledApp {
 	for _, definition := range snapshot.Bundle.Rules {
 		if definition.App == nil {
 			continue
@@ -65,7 +66,7 @@ func inspectSourceApp(target string, snapshot *core.RuleSnapshot, canonical func
 		}
 		app := &InstalledApp{Name: rule.Name, RegistryRoot: AppUnregistered}
 		if stamp, err := sourceReadJSON(filepath.Join(code, rule.Stamp)); err == nil {
-			if value, ok := core.JSONPointer(stamp, rule.VersionPointer); ok {
+			if value, ok := rules.JSONPointer(stamp, rule.VersionPointer); ok {
 				app.Version, _ = value.(string)
 			}
 		}
@@ -108,7 +109,7 @@ func inspectSourceApp(target string, snapshot *core.RuleSnapshot, canonical func
 
 const sourcePythonLauncher = "import os,runpy,sys;root,home,variable,module,relative=sys.argv[1:6];args=sys.argv[6:];sys.path.insert(0,root);os.environ[variable]=home;os.environ.pop('PYTHONPATH',None);sys.argv=[module]+args;os.path.isfile(os.path.join(root,relative)) and runpy.run_module(module,run_name='__main__')"
 
-func sourceExternalPython(home, code string, rule core.SourceInstallRule, canonical func(string) (string, bool)) string {
+func sourceExternalPython(home, code string, rule rules.SourceInstallRule, canonical func(string) (string, bool)) string {
 	f, err := os.Open(filepath.Join(home, rule.ToolsDir))
 	if err != nil {
 		return ""
@@ -134,7 +135,7 @@ func sourceExternalPython(home, code string, rule core.SourceInstallRule, canoni
 	return ""
 }
 
-func sourceInstallIdle(home string, rule core.SourceInstallRule, processes []platform.AppRunningProcess, err error) error {
+func sourceInstallIdle(home string, rule rules.SourceInstallRule, processes []platform.AppRunningProcess, err error) error {
 	if err != nil {
 		return err
 	}

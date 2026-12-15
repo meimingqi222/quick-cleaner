@@ -42,18 +42,10 @@ func ClonePlanValue[T any](v T) T {
 
 func clonePlanValue[T any](v T) T { return ClonePlanValue(v) }
 
-type ruleSnapshotCapture struct {
-	origin, frozen *RuleSnapshot
-}
-
 // The enumeration wrapper is local to one scan. Returned refs hold only the
 // plain frozen snapshot and original identity, preserving Merge semantics.
 func captureRuleSnapshot(source *RuleSnapshot) *RuleSnapshot {
-	if source == nil || source.capture != nil {
-		return source
-	}
-	frozen := &RuleSnapshot{Bundle: clonePlanValue(source.Bundle)}
-	return &RuleSnapshot{Bundle: frozen.Bundle, capture: &ruleSnapshotCapture{source, frozen}}
+	return source.Capture()
 }
 
 func NewRuleRef(snapshot *RuleSnapshot, id, scope string) RuleRef {
@@ -62,8 +54,8 @@ func NewRuleRef(snapshot *RuleSnapshot, id, scope string) RuleRef {
 		r.blocked = "Missing rule snapshot"
 		return r
 	}
-	if capture := snapshot.capture; capture != nil {
-		r.origin, r.snapshot = capture.origin, capture.frozen
+	if origin, frozen, ok := snapshot.CaptureParts(); ok {
+		r.origin, r.snapshot = origin, frozen
 	} else {
 		r.snapshot = &RuleSnapshot{Bundle: clonePlanValue(snapshot.Bundle)}
 	}

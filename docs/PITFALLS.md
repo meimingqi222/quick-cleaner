@@ -521,7 +521,7 @@ Paths: `internal/app/root.go`
 ## P35 Windows Temp 的 contents 不能按树删除范围复核
 
 Note: `2026-10-05-protected-temp-contents-scope.md`
-Paths: `internal/cleaner/safety.go`, `internal/core/rule_paths.go`, `internal/core/rule_bundle.go`
+Paths: `internal/cleaner/safety.go`, `internal/core/rule_paths.go`, `internal/rules/rule_bundle.go`
 
 - **根因**：目录本身受保护被误作内容范围禁止；旧提供者能列出 Temp，但计划/cleaner 拒绝，规则迁移还会丢失目标。
 - **防护**：扫描、计划与内容删除复用 core safety 的 is_contents_protected。Windows Temp 根保留、子项继续逐个防护；树删除、系统子树、驱动器根、白名单和会话保护仍拒绝。不得用虚拟子路径探测或跳过 safety 替代范围判定。
@@ -1009,7 +1009,7 @@ Paths: `internal/core/devscan.go`
 ## P70 遍历发现不能对每个目录先做祖先链约束再打开 CACHEDIR.TAG
 
 Note: `2026-10-24-walk-discovery-probes.md`
-Paths: `internal/core/devscan.go`, `internal/core/rule_facts.go`
+Paths: `internal/core/devscan.go`, `internal/rules/rule_facts.go`
 
 - **症状**：未提权的垃圾扫描，同一批代码根 Rust 11–14 秒，Go 51–66 秒，结果完全一样（641 条）。
 - **根因**：没命中的目录都先对不存在的 `CACHEDIR.TAG` 做 `ConfinedRuleFile`（整条祖先链 Lstat + EvalSymlinks），失败后才打开；每进一层目录还不带缓存地重新约束一次自己；收集和称重全部串行。
@@ -1538,7 +1538,7 @@ Paths: `internal/diskindex/disk_index_macos.go`, `internal/platform/fsevents.go`
 ## P114 固定目标共享规则不能混淆 origin、scope 或目标计划
 
 Note: `2026-10-30-fixed-target-planning.md`
-Paths: `internal/core/categories.go`, `internal/core/plan_rule.go`, `internal/core/rule_bundle.go`, `internal/core/scan_providers.go`
+Paths: `internal/core/categories.go`, `internal/core/plan_rule.go`, `internal/rules/rule_bundle.go`, `internal/core/scan_providers.go`
 
 - **症状**：722 个固定目标规划约 0.89 秒、分配 280 MiB；规则复制消除后仍因逐目标对 Norm 分配约 119 MiB。
 - **根因**：每个 provider 引用深拷贝规则，规范化循环反复计算相同路径。

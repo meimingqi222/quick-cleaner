@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsResidualContext, r windowsResidualReader, roots windowsResidualRoots) []ResidualItem {
@@ -39,7 +39,7 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 		if app.PackageFamilyName != "" && roots.local != "" {
 			packagesRoot := filepath.Join(roots.local, "Packages")
 			pkgData := filepath.Join(packagesRoot, app.PackageFamilyName)
-			if confined, err := core.ConfinedRulePath(packagesRoot, pkgData); err == nil && confined {
+			if confined, err := rules.ConfinedRulePath(packagesRoot, pkgData); err == nil && confined {
 				push(pkgData, ResidualAppDataDir, Certain, true)
 			}
 		}
@@ -56,7 +56,7 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 				}
 				for _, path := range candidates {
 					md, err := os.Lstat(path)
-					confined, confErr := core.ConfinedRulePath(root, path)
+					confined, confErr := rules.ConfinedRulePath(root, path)
 					if err == nil && md.IsDir() && !cleaner.IsLink(md) && confined && confErr == nil {
 						push(path, ResidualLikelyAppDataDir, Possible, true)
 					}
@@ -102,7 +102,7 @@ func scanWindowsResidualFiles(ctx context.Context, app InstalledApp, c windowsRe
 			for _, root := range roots.data {
 				path := filepath.Join(root, alias.Directory)
 				md, err := os.Lstat(path)
-				confined, confErr := core.ConfinedRulePath(root, path)
+				confined, confErr := rules.ConfinedRulePath(root, path)
 				if err == nil && md.IsDir() && !cleaner.IsLink(md) && confined && confErr == nil {
 					push(path, ResidualAppDataDir, Possible, true)
 				}

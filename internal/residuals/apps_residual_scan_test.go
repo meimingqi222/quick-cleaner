@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func macResidualFixture(t *testing.T) (macResidualRoots, *core.RuleSnapshot) {
+func macResidualFixture(t *testing.T) (macResidualRoots, *rules.RuleSnapshot) {
 	t.Helper()
 	root := t.TempDir()
 	roots := macResidualRoots{
@@ -25,7 +25,7 @@ func macResidualFixture(t *testing.T) (macResidualRoots, *core.RuleSnapshot) {
 			t.Fatal(err)
 		}
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestMacAtomicTempSuffixDoesNotClaimSiblingProducts(t *testing.T) {
 }
 
 func TestMacAppResidualScanExcludesSharedSDKParents(t *testing.T) {
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

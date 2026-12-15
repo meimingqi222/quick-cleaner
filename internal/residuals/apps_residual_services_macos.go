@@ -11,6 +11,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type macLaunchServiceRoots struct {
@@ -47,7 +48,7 @@ func parseMacLaunchService(plistPath string, data []byte, helpers string) (label
 	if !filepath.IsAbs(program) || !diskindex.PathWithin(program, helpers) {
 		return "", "", "", false
 	}
-	confined, err := core.ConfinedRuleFile(helpers, program)
+	confined, err := rules.ConfinedRuleFile(helpers, program)
 	if err != nil || !confined {
 		return "", "", "", false
 	}
@@ -73,7 +74,7 @@ func parseMacLaunchService(plistPath string, data []byte, helpers string) (label
 
 // scanMacLaunchServicesIn finds system daemons whose explicit associated app
 // identity is no longer installed. It never guesses from a daemon name alone.
-func scanMacLaunchServicesIn(ctx context.Context, roots macLaunchServiceRoots, installed map[string]struct{}, snapshot *core.RuleSnapshot, read func(string) ([]byte, error)) ([]ResidualItem, error) {
+func scanMacLaunchServicesIn(ctx context.Context, roots macLaunchServiceRoots, installed map[string]struct{}, snapshot *rules.RuleSnapshot, read func(string) ([]byte, error)) ([]ResidualItem, error) {
 	return scanMacLaunchServicesMatching(ctx, roots, snapshot, read, func(owner string) bool {
 		return !appleOwnedBundleID(owner) &&
 			!toolNamespaceID(owner, snapshot.Definition("residual-macos")) &&
@@ -83,7 +84,7 @@ func scanMacLaunchServicesIn(ctx context.Context, roots macLaunchServiceRoots, i
 
 // scanMacLaunchServicesForOwners finds daemons explicitly associated with one
 // of the reviewed app's bundle identities, including before that app is removed.
-func scanMacLaunchServicesForOwners(ctx context.Context, roots macLaunchServiceRoots, owners []string, snapshot *core.RuleSnapshot, read func(string) ([]byte, error)) ([]ResidualItem, error) {
+func scanMacLaunchServicesForOwners(ctx context.Context, roots macLaunchServiceRoots, owners []string, snapshot *rules.RuleSnapshot, read func(string) ([]byte, error)) ([]ResidualItem, error) {
 	known := make(map[string]struct{}, len(owners))
 	for _, owner := range owners {
 		known[strings.ToLower(owner)] = struct{}{}
@@ -94,7 +95,7 @@ func scanMacLaunchServicesForOwners(ctx context.Context, roots macLaunchServiceR
 	})
 }
 
-func scanMacLaunchServicesMatching(ctx context.Context, roots macLaunchServiceRoots, snapshot *core.RuleSnapshot, read func(string) ([]byte, error), accept func(string) bool) ([]ResidualItem, error) {
+func scanMacLaunchServicesMatching(ctx context.Context, roots macLaunchServiceRoots, snapshot *rules.RuleSnapshot, read func(string) ([]byte, error), accept func(string) bool) ([]ResidualItem, error) {
 	definition := snapshot.Definition("residual-macos")
 	if definition == nil || roots.daemons == "" || roots.helpers == "" || read == nil || accept == nil {
 		return nil, ctx.Err()
@@ -116,7 +117,7 @@ func scanMacLaunchServicesMatching(ctx context.Context, roots macLaunchServiceRo
 			continue
 		}
 		plist := filepath.Join(roots.daemons, entry.Name())
-		confined, err := core.ConfinedRuleFile(roots.daemons, plist)
+		confined, err := rules.ConfinedRuleFile(roots.daemons, plist)
 		if err != nil || !confined {
 			continue
 		}

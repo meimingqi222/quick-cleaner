@@ -15,8 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type caskEvidence struct {
@@ -53,14 +53,14 @@ func caskChildren(root string) ([]string, error) {
 }
 
 func caskRead(root, path string, files *[]caskEvidence) ([]byte, error) {
-	ok, err := core.ConfinedRuleFile(root, path)
+	ok, err := rules.ConfinedRuleFile(root, path)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("Homebrew evidence missing: %s", path)
 	}
-	b, err := core.ReadRuleEvidence(path)
+	b, err := rules.ReadRuleEvidence(path)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func caskJSON(root, path string, files *[]caskEvidence) (map[string]any, error) 
 }
 
 func caskRequirePath(root, target string) error {
-	ok, err := core.ConfinedRulePath(root, target)
+	ok, err := rules.ConfinedRulePath(root, target)
 	if err != nil {
 		return err
 	}
@@ -279,7 +279,7 @@ func runAppCaskUninstaller(ctx context.Context, app InstalledApp, home string, p
 		return true, errors.New("application identity unavailable")
 	}
 	brewPath := filepath.Join(install.Prefix, "bin", "brew")
-	confined, err := core.ConfinedRuleFile(install.Prefix, brewPath)
+	confined, err := rules.ConfinedRuleFile(install.Prefix, brewPath)
 	if err != nil {
 		return true, err
 	}
@@ -297,7 +297,7 @@ func runAppCaskUninstaller(ctx context.Context, app InstalledApp, home string, p
 	if err != nil {
 		return true, err
 	}
-	confined, err = core.ConfinedRuleFile(prefix, brew)
+	confined, err = rules.ConfinedRuleFile(prefix, brew)
 	if err != nil {
 		return true, err
 	}

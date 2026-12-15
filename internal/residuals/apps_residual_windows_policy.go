@@ -15,6 +15,7 @@ import (
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -42,7 +43,7 @@ type windowsResidualContext struct {
 	shortToken string
 	nameWords  []string
 	exes       []string
-	snapshot   *core.RuleSnapshot
+	snapshot   *rules.RuleSnapshot
 	// suiteFamilyInstalled reports that products of the suite family are still
 	// registered with Windows Installer while residuals are being scanned: the
 	// install tree then holds live product files and is not safe residue.
@@ -256,7 +257,7 @@ func (c windowsResidualContext) anchor(key string) string {
 	}
 	return v[0]
 }
-func newWindowsResidualContext(app InstalledApp, snapshot *core.RuleSnapshot) windowsResidualContext {
+func newWindowsResidualContext(app InstalledApp, snapshot *rules.RuleSnapshot) windowsResidualContext {
 	name := windowsResidualShortName(app.Name)
 	c := windowsResidualContext{name: windowsResidualName(name), token: windowsResidualToken(app.Name), publisher: windowsResidualToken(app.Publisher), nameWords: windowsResidualWords(name), snapshot: snapshot}
 	if short := windowsResidualToken(name); short != c.token && IsSafeAppToken(short) {
@@ -362,7 +363,7 @@ func scanWindowsAppResiduals(ctx context.Context, app InstalledApp, reader windo
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return result, err
 	}

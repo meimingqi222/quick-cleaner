@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func buildProjectFixture(t *testing.T) string {
@@ -229,18 +231,18 @@ func TestWalkDiscoveryStatsEachDirectoryOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tagged, "payload"), []byte("cache"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := CurrentRules()
+	snapshot, err := CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int64
-	original := ruleLstat
-	ruleLstat = func(path string) (os.FileInfo, error) {
+	original := rules.RuleLstat
+	rules.RuleLstat = func(path string) (os.FileInfo, error) {
 		calls.Add(1)
 		return original(path)
 	}
-	t.Cleanup(func() { ruleLstat = original })
-	items := DiscoverBuildArtifacts(context.Background(), rules, []CodeRoot{{root, 10}}, nil)
+	t.Cleanup(func() { rules.RuleLstat = original })
+	items := DiscoverBuildArtifacts(context.Background(), snapshot, []CodeRoot{{root, 10}}, nil)
 	if len(items) != 1 || items[0].Path != tagged {
 		t.Fatalf("walk discovery must still find the signed tag only: %+v", items)
 	}

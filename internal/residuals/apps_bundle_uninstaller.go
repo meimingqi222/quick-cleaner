@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func MacAppUninstaller(bundlePath, bundleID string) *string {
@@ -16,7 +16,7 @@ func MacAppUninstaller(bundlePath, bundleID string) *string {
 			return nil
 		}
 		path := filepath.Join(bundlePath, filepath.FromSlash(spec.Script))
-		if confined, err := core.ConfinedRuleFile(bundlePath, path); err == nil && confined {
+		if confined, err := rules.ConfinedRuleFile(bundlePath, path); err == nil && confined {
 			return &path
 		}
 		return nil
@@ -27,12 +27,12 @@ func MacAppUninstaller(bundlePath, bundleID string) *string {
 			return nil
 		}
 		path := filepath.Join(bundlePath, filepath.FromSlash(spec.Binary))
-		if confined, err := core.ConfinedRuleFile(bundlePath, path); err == nil && confined {
+		if confined, err := rules.ConfinedRuleFile(bundlePath, path); err == nil && confined {
 			return &path
 		}
 		return nil
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return nil
 	}
@@ -42,7 +42,7 @@ func MacAppUninstaller(bundlePath, bundleID string) *string {
 				path := filepath.Join(bundlePath, filepath.FromSlash(location.Path))
 				info, err := os.Stat(path)
 				if err == nil && info.IsDir() && filepath.Ext(path) == ".app" {
-					if confined, err := core.ConfinedRulePath(bundlePath, path); err == nil && confined {
+					if confined, err := rules.ConfinedRulePath(bundlePath, path); err == nil && confined {
 						return &path
 					}
 				}

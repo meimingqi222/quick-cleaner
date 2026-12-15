@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,7 +61,7 @@ func residualFixtureWrite(t *testing.T, path, text string) {
 }
 func windowsResidualTestContext(t *testing.T, name string) windowsResidualContext {
 	t.Helper()
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestWindowsResidualVendorRegKeyRejectsSharedAndForeignKeys(t *testing.T) {
 		Publisher:       "Tencent",
 		InstallLocation: &install,
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +359,7 @@ func TestWindowsResidualRegistryRoutesAndViews(t *testing.T) {
 			t.Fatal("name-only Run granted authority")
 		}
 	}
-	changed := &core.RuleSnapshot{Bundle: core.ClonePlanValue(c.snapshot.Bundle)}
+	changed := &rules.RuleSnapshot{Bundle: core.ClonePlanValue(c.snapshot.Bundle)}
 	changed.Definition("residual-windows").Lists["user_environment_keys"] = nil
 	c.snapshot = changed
 	if slices.ContainsFunc(scanWindowsResidualRegistry(context.Background(), app, c, f), func(i ResidualItem) bool { return i.Source == ResidualUserEnvEntry }) {
@@ -421,7 +422,7 @@ func TestWindowsResidualCOMOwnershipAndShellLinks(t *testing.T) {
 }
 
 func TestWindowsResidualRegistryAnchorsHaveCleanPathSegments(t *testing.T) {
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +478,7 @@ func TestWindowsResidualScanAndPostUninstallVerification(t *testing.T) {
 		}
 	}
 	for _, item := range result.Items {
-		snapshot, err := core.CurrentRules()
+		snapshot, err := rules.CurrentRules()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -753,7 +754,7 @@ func TestWindowsResidualProtectsSharedEnvSystemRegAppPathsAndRegisteredApps(t *t
 	// claimed for whole-value deletion.
 	ollamaInstall := `C:\Users\alice\AppData\Local\Programs\Ollama`
 	ollamaApp := InstalledApp{Name: "Ollama version 0.40.19", InstallLocation: &ollamaInstall}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

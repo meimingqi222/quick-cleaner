@@ -2,11 +2,11 @@ package residuals
 
 import (
 	"fmt"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"strings"
 )
 
-func sourceRegistrationScript(home, environmentKey string, exclusive, tasks bool, rule core.SourceInstallRule) string {
+func sourceRegistrationScript(home, environmentKey string, exclusive, tasks bool, rule rules.SourceInstallRule) string {
 	literal := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
 	array := func(values []string) string {
 		out := make([]string, len(values))

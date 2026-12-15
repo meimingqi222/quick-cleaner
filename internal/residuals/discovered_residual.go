@@ -8,14 +8,14 @@ import (
 	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // validateDiscoveredResidualClean grants authority only for the supplied reviewed
 // items. It does not assert global application absence or replace deletion-time
 // identity checks. Live inspection may shrink ownership, never expand the review.
-func validateDiscoveredResidualClean(ctx context.Context, app InstalledApp, items []ResidualItem, inspect func(string, *core.RuleSnapshot) *InstalledApp, processes func() ([]platform.AppRunningProcess, error)) error {
+func validateDiscoveredResidualClean(ctx context.Context, app InstalledApp, items []ResidualItem, inspect func(string, *rules.RuleSnapshot) *InstalledApp, processes func() ([]platform.AppRunningProcess, error)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

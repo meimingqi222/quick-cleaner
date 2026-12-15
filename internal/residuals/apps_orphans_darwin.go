@@ -6,6 +6,7 @@ import (
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // macInstalledAndDump gathers the installed-bundle inventory and the parsed
@@ -44,7 +45,7 @@ func ScanOrphanResiduals(ctx context.Context) (*ResidualScanResult, bool) {
 	if !ok {
 		return nil, false
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return nil, false
 	}
@@ -111,7 +112,7 @@ func OrphanOwnersAllGone(ctx context.Context, items []ResidualItem) bool {
 	if !ok {
 		return false
 	}
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		return false
 	}

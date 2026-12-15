@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestJunkIndexedDiscoveryUsesExistingVolumeAndSkipsMFTWhenUnelevated(t *testing.T) {
@@ -164,21 +166,21 @@ func TestPartialIndexDiscoveryWalksOnlyUncoveredBranches(t *testing.T) {
 		{Path: healthy, IsDir: true},
 	})
 	tree.SetBlockedSubtrees([]string{missing})
-	rules, err := CurrentRules()
+	snapshot, err := CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := ruleLstat
-	defer func() { ruleLstat = previous }()
+	previous := rules.RuleLstat
+	defer func() { rules.RuleLstat = previous }()
 	var probes atomic.Int64
-	ruleLstat = func(path string) (os.FileInfo, error) {
+	rules.RuleLstat = func(path string) (os.FileInfo, error) {
 		if pathWithin(path, healthy) {
 			probes.Add(1)
 		}
 		return previous(path)
 	}
 	plan := BeginJunkIndex(context.Background(), false, home, nil, []*SizeTree{tree}, nil, nil)
-	items, expired := plan.DiscoverWithin(context.Background(), rules, time.Minute)
+	items, expired := plan.DiscoverWithin(context.Background(), snapshot, time.Minute)
 	if expired {
 		t.Fatal("small discovery exhausted budget")
 	}

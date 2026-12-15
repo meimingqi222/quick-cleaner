@@ -13,6 +13,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func isUUIDLike(value string) bool {
@@ -80,7 +81,7 @@ func appleOwnedBundleID(id string) bool {
 // bundle. The declaration is a rule list on purpose — the same name can show up
 // under any orphan root, and a shared vendor prefix is not the same claim:
 // com.google and com.jetbrains also own real products.
-func toolNamespaceID(id string, definition *core.RuleDefinition) bool {
+func toolNamespaceID(id string, definition *rules.RuleDefinition) bool {
 	if definition == nil {
 		return false
 	}
@@ -209,12 +210,12 @@ func macPathInTrash(path, trash string) bool {
 // ~/Library/LaunchAgents without owning an .app bundle; filename matching alone
 // treats their live plists as uninstalled apps. Fail closed on unreadable,
 // unparseable, relative-command, or unmounted-volume plists.
-func orphanLaunchAgentOwner(root, name, trash string, installed map[string]struct{}, definition *core.RuleDefinition, read func(string) ([]byte, error)) (string, bool) {
+func orphanLaunchAgentOwner(root, name, trash string, installed map[string]struct{}, definition *rules.RuleDefinition, read func(string) ([]byte, error)) (string, bool) {
 	if definition == nil || read == nil || !strings.EqualFold(filepath.Ext(name), ".plist") {
 		return "", false
 	}
 	path := filepath.Join(root, name)
-	confined, err := core.ConfinedRuleFile(root, path)
+	confined, err := rules.ConfinedRuleFile(root, path)
 	if err != nil || !confined {
 		return "", false
 	}
@@ -293,11 +294,11 @@ func orphanLaunchAgentOwner(root, name, trash string, installed map[string]struc
 	return owner, true
 }
 
-func scanOrphanResidualsIn(ctx context.Context, home string, installed map[string]struct{}, snapshot *core.RuleSnapshot) (ResidualScanResult, error) {
+func scanOrphanResidualsIn(ctx context.Context, home string, installed map[string]struct{}, snapshot *rules.RuleSnapshot) (ResidualScanResult, error) {
 	return scanOrphanResidualsWith(ctx, home, installed, snapshot, core.ReadPlistJSON)
 }
 
-func scanOrphanResidualsWith(ctx context.Context, home string, installed map[string]struct{}, snapshot *core.RuleSnapshot, readPlist func(string) ([]byte, error)) (ResidualScanResult, error) {
+func scanOrphanResidualsWith(ctx context.Context, home string, installed map[string]struct{}, snapshot *rules.RuleSnapshot, readPlist func(string) ([]byte, error)) (ResidualScanResult, error) {
 	result := ResidualScanResult{Scope: ResidualScopeOrphanLeftovers}
 	definition := snapshot.Definition("residual-macos")
 	if definition == nil {
@@ -422,7 +423,7 @@ func orphanOwnersGone(items []ResidualItem, installed map[string]struct{}) bool 
 	return true
 }
 
-func orphanOwnersGoneWith(items []ResidualItem, home string, installed map[string]struct{}, definition *core.RuleDefinition, readPlist func(string) ([]byte, error)) bool {
+func orphanOwnersGoneWith(items []ResidualItem, home string, installed map[string]struct{}, definition *rules.RuleDefinition, readPlist func(string) ([]byte, error)) bool {
 	if !orphanOwnersGone(items, installed) {
 		return false
 	}

@@ -3,7 +3,7 @@ package residuals
 import (
 	"crypto/sha256"
 	"fmt"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,7 +38,7 @@ func TestAppReviewedScriptFrozenBytesAndLiteralEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BASH_ENV", injection)
-	spec := core.ScriptUninstaller{BundleID: bundleID, Script: "Contents/Resources/uninstall.sh", Interpreter: "bash", SHA256: []string{fmt.Sprintf("%x", sha256.Sum256([]byte(body)))}, Arguments: []string{"--keep", "a ' $(touch injected) ; &"}, PreservesUserData: true}
+	spec := rules.ScriptUninstaller{BundleID: bundleID, Script: "Contents/Resources/uninstall.sh", Interpreter: "bash", SHA256: []string{fmt.Sprintf("%x", sha256.Sum256([]byte(body)))}, Arguments: []string{"--keep", "a ' $(touch injected) ; &"}, PreservesUserData: true}
 	metadata := func(path string) (*string, *string) {
 		bytes, err := os.ReadFile(path)
 		if err != nil {
@@ -47,7 +47,7 @@ func TestAppReviewedScriptFrozenBytesAndLiteralEnvironment(t *testing.T) {
 		id := string(bytes)
 		return &id, nil
 	}
-	err := runReviewedScriptIn(InstalledApp{InstallLocation: &bundle}, spec, home, []string{bundle}, metadata, func(verified string, spec core.ScriptUninstaller, home string, elevated bool) error {
+	err := runReviewedScriptIn(InstalledApp{InstallLocation: &bundle}, spec, home, []string{bundle}, metadata, func(verified string, spec rules.ScriptUninstaller, home string, elevated bool) error {
 		if elevated {
 			t.Fatal("user-only installation must not request elevation")
 		}
@@ -77,7 +77,7 @@ func TestAppReviewedScriptRejectsUnknownCopiesAndIncompleteRemoval(t *testing.T)
 	bundle := filepath.Join(home, "Library", "Input Methods", "Fixture.app")
 	systemCopy := filepath.Join(root, "system", "Library", "Input Methods", "Fixture.app")
 	body := "exit 0\n"
-	spec := core.ScriptUninstaller{BundleID: "fixture.inputmethod", Script: "Contents/uninstall.sh", Interpreter: "sh", SHA256: []string{fmt.Sprintf("%x", sha256.Sum256([]byte(body)))}}
+	spec := rules.ScriptUninstaller{BundleID: "fixture.inputmethod", Script: "Contents/uninstall.sh", Interpreter: "sh", SHA256: []string{fmt.Sprintf("%x", sha256.Sum256([]byte(body)))}}
 	makeBundle := func(path, id string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(path, "Contents"), 0700); err != nil {
@@ -101,7 +101,7 @@ func TestAppReviewedScriptRejectsUnknownCopiesAndIncompleteRemoval(t *testing.T)
 		return &id, nil
 	}
 	app := InstalledApp{InstallLocation: &bundle}
-	notExecuted := func(string, core.ScriptUninstaller, string, bool) error {
+	notExecuted := func(string, rules.ScriptUninstaller, string, bool) error {
 		t.Fatal("unverified script executed")
 		return nil
 	}
@@ -114,7 +114,7 @@ func TestAppReviewedScriptRejectsUnknownCopiesAndIncompleteRemoval(t *testing.T)
 	if err := runReviewedScriptIn(app, unknown, home, []string{bundle, systemCopy}, metadata, notExecuted); err == nil {
 		t.Fatal("unreviewed script was accepted")
 	}
-	if err := runReviewedScriptIn(app, spec, home, []string{bundle, systemCopy}, metadata, func(_ string, _ core.ScriptUninstaller, _ string, elevated bool) error {
+	if err := runReviewedScriptIn(app, spec, home, []string{bundle, systemCopy}, metadata, func(_ string, _ rules.ScriptUninstaller, _ string, elevated bool) error {
 		if !elevated {
 			t.Fatal("a system copy requires elevation")
 		}

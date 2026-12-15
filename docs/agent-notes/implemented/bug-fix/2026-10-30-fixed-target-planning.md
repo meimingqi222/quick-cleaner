@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`internal/core/scan_providers.go` 为一次 FilesystemScanTargets 捕获一份冻结 bundle。`internal/core/rule_bundle.go` 的私有 capture 仅存在于枚举包装器中；`internal/core/plan_rule.go` 的 NewRuleRef 在该包装器下使用普通冻结 snapshot，并保留原始 source 的 origin 身份。返回引用的 snapshot 本身没有 capture 元数据，维持 reflect.DeepEqual 和 Merge 的既有去重语义。
+`internal/core/scan_providers.go` 为一次 FilesystemScanTargets 捕获一份冻结 bundle。`internal/rules/rule_bundle.go` 的私有 capture 仅存在于枚举包装器中；`internal/core/plan_rule.go` 的 NewRuleRef 在该包装器下使用普通冻结 snapshot，并保留原始 source 的 origin 身份。返回引用的 snapshot 本身没有 capture 元数据，维持 reflect.DeepEqual 和 Merge 的既有去重语义。
 
 固定目标可能对应不同 rule、scope、provider policy 和版本保护，不能直接共用一个 RuleRef。每次 NewRuleRef 仍独立生成 observation、变量和事实；每个 ScanFixed 目标仍捕获自己的身份与 CleanupPlan。普通公开 NewRuleRef 输入继续逐次冻结；下一轮 FilesystemScanTargets 重新捕获源规则。源规则和 Observation 诊断副本不可改变已捕获的计划。
 

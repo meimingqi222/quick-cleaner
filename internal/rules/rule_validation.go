@@ -1,4 +1,4 @@
-package core
+package rules
 
 import (
 	"errors"
@@ -11,11 +11,50 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+const OwnerProcessesPrefix = "owner_processes_"
+
+// OwnerProcessesKey returns the list key binding a browsers catalog row to its owner processes.
+func OwnerProcessesKey(en string) string { return OwnerProcessesPrefix + strings.ToLower(en) }
+
+// ValidateOwnerProcesses keeps owner lists bound to declared browser rows and bare image names.
+func ValidateOwnerProcesses(r *RuleDefinition) error {
+	rows := map[string]bool{}
+	for _, row := range r.Catalogs["windows_user_data"] {
+		rows[OwnerProcessesKey(row.En)] = true
+	}
+	for key, names := range r.Lists {
+		if !strings.HasPrefix(key, OwnerProcessesPrefix) {
+			continue
+		}
+		if r.ID != "browsers" || !rows[key] || len(names) == 0 || len(names) > 8 {
+			return errors.New("invalid owner processes")
+		}
+		for _, name := range names {
+			if len(name) > 64 || !strings.HasSuffix(strings.ToLower(name), ".exe") || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "" {
+				return errors.New("invalid owner process name")
+			}
+		}
+	}
+	return nil
+}
+
+func member(s string, list []string) bool {
+	for _, v := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
 var ruleCategoryNames = strings.Fields("SystemTemp UserTemp UserCache BrowserCache PackageCache UpdaterPackages Logs RecycleBin Thumbnails BrokenLoginItems AiAgents DevBuild DevWorktrees LocalSnapshots IosBackup OldIdeData DockerImages")
 
-func ruleName(s string) bool {
+// ValidRuleName reports whether s is a single non-empty path component usable in rule declarations.
+func ValidRuleName(s string) bool {
 	return strings.TrimSpace(s) != "" && s != "." && s != ".." && len(s) <= 128 && !strings.ContainsAny(s, "/\\:\x00\n\r")
 }
+
+func ruleName(s string) bool { return ValidRuleName(s) }
 func ruleNames(v []string) bool {
 	if len(v) > 128 {
 		return false
@@ -39,7 +78,7 @@ func ruleCategory(s string) bool { return member(s, ruleCategoryNames) }
 // ValidateRuleDeclarations validates rule schema constraints for custom declarations.
 func ValidateRuleDeclarations(r *RuleDefinition) error {
 	bad := func(s string) error { return errors.New("invalid " + s) }
-	if err := validateOwnerProcesses(r); err != nil {
+	if err := ValidateOwnerProcesses(r); err != nil {
 		return err
 	}
 	if len(r.Directories) > 32 || len(r.Directories) > 0 && (len(r.Variables) > 0 || !member("directory_selection", r.Required)) {

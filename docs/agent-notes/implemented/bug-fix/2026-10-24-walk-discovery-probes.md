@@ -19,7 +19,7 @@ confined path (`os.SameFile`). Otherwise a swap after the open is refused.
 `discoverWalked` confines each hit again without the memo. Roots run
 concurrently. Hits are measured on one shared fan-out budget
 (`measurePathShared`). Output keeps root order.
-`ruleLstat` in `internal/core/rule_facts.go` is the default probe, so the
+`RuleLstat` in `internal/rules/rule_facts.go` is the default probe, so the
 test can count probes.
 
 ## Alternatives considered

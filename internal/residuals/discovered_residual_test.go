@@ -8,15 +8,16 @@ import (
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestDiscoveredResidualAuthority(t *testing.T) {
 	f := newSourceFixture(t)
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	inspect := func(target string, s *core.RuleSnapshot) *InstalledApp {
+	inspect := func(target string, s *rules.RuleSnapshot) *InstalledApp {
 		return inspectSourceApp(target, s, sourceTestCanonical, f.roaming, "powershell.exe")
 	}
 	target := filepath.Join(f.home, filepath.FromSlash(f.rule.Targets[0]))
@@ -42,7 +43,7 @@ func TestDiscoveredResidualAuthority(t *testing.T) {
 			t.Fatalf("unreviewed scope accepted: %s", path)
 		}
 	}
-	other := &core.RuleSnapshot{Bundle: core.ClonePlanValue(snapshot.Bundle)}
+	other := &rules.RuleSnapshot{Bundle: core.ClonePlanValue(snapshot.Bundle)}
 	mixed := item(f.code)
 	ref := core.NewRuleRef(other, app.Discovery.Rule.ID(), f.home)
 	mixed.Rule = &ref
@@ -83,7 +84,7 @@ func TestDiscoveredResidualAuthority(t *testing.T) {
 }
 
 func TestDiscoveredResidualUnknownAndCancelled(t *testing.T) {
-	inspect := func(string, *core.RuleSnapshot) *InstalledApp { t.Fatal("unexpected inspection"); return nil }
+	inspect := func(string, *rules.RuleSnapshot) *InstalledApp { t.Fatal("unexpected inspection"); return nil }
 	processes := func() ([]platform.AppRunningProcess, error) { t.Fatal("unexpected process read"); return nil, nil }
 	if err := validateDiscoveredResidualClean(context.Background(), InstalledApp{Discovery: &AppDiscovery{}}, nil, inspect, processes); err == nil {
 		t.Fatal("portable evidence authorized a source installation")

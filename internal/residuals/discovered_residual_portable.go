@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // Portable launch evidence owns individual files, never their containing tree.
@@ -34,7 +34,7 @@ func validatePortableResidualClean(ctx context.Context, app InstalledApp, items 
 	if !ok || cleaner.Norm(resolved) != cleaner.Norm(exe) {
 		return errors.New("portable executable redirected or unavailable")
 	}
-	var origin *core.RuleSnapshot
+	var origin *rules.RuleSnapshot
 	for _, item := range items {
 		ref := item.Rule
 		if ref == nil || ref.Origin() == nil || ref.Snapshot() == nil || ref.ID() != "residual-windows" || ref.Scope() != "" || ref.ContributorsCount() != 0 {

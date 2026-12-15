@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,7 @@ import (
 
 type sourceFixture struct {
 	home, code, state, roaming string
-	rule                       core.SourceInstallRule
+	rule                       rules.SourceInstallRule
 }
 
 func sourceFixtureFile(t *testing.T, path, text string) {
@@ -35,7 +36,7 @@ func sourceTestCanonical(path string) (string, bool) {
 
 func newSourceFixture(t *testing.T) sourceFixture {
 	t.Helper()
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestSourceInstallRejectsRedirectsCorruptFactsAndPreservedOverlap(t *testing
 
 func (f sourceFixture) scanned(t *testing.T, p *sourceInstallPlan) *core.CleanupPlan {
 	t.Helper()
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ func TestSourceInstallExecutorCannotDeleteGenericTargets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "keep.txt")
 	sourceFixtureFile(t, path, "keep")
 	plan := core.NewCleanupPlan(core.EngineRuleRef(), []core.PlannedTarget{{Path: path, Operation: core.Operation{Kind: core.OpOfficialUninstall}, Disposal: cleaner.Permanent}})
-	report := core.ExecuteSourcePlan(plan, 0, cleaner.NewCleanProgress(0, 0), func(core.SourceAction) error { t.Fatal("generic target entered source lifecycle"); return nil })
+	report := core.ExecuteSourcePlan(plan, 0, cleaner.NewCleanProgress(0, 0), func(rules.SourceAction) error { t.Fatal("generic target entered source lifecycle"); return nil })
 	if core.ExecutionResult(report) == nil {
 		t.Fatal("generic engine plan accepted by source capability")
 	}

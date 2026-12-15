@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"slices"
@@ -229,7 +230,7 @@ func TestWindowsResidualCleanNativeActualPostconditionsAndFailures(t *testing.T)
 }
 
 func TestWindowsResidualCleanRuleGenerationAndShutdownOrdering(t *testing.T) {
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

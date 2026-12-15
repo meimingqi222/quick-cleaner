@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"path/filepath"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func cleanWindowsResidualsWith(ctx context.Context, items []ResidualItem, progre
 	if ctx.Err() != nil || progress.Cancelled() {
 		return report
 	}
-	var origin *core.RuleSnapshot
+	var origin *rules.RuleSnapshot
 	for _, item := range items {
 		if item.Rule == nil {
 			continue
@@ -243,21 +244,21 @@ func (e *windowsResidualCleanExecutor) Apply(t core.PlannedTarget) core.CleanRep
 	report.Record(t.Path, e.Progress.Fail(t.Path, cleaner.FailUnverified))
 	return report
 }
-func (e *windowsResidualCleanExecutor) Verify(c core.CompletionCondition) core.Evidence {
+func (e *windowsResidualCleanExecutor) Verify(c core.CompletionCondition) rules.Evidence {
 	if e.ctx.Err() != nil {
-		return core.Unknown
+		return rules.Unknown
 	}
 	if e.item.Kind.Type == ResidualFile || e.item.Kind.Type == ResidualDirectory {
 		return core.FilesystemCompletion(c)
 	}
 	absent, known := e.native.absent(e.item.Kind)
 	if !known {
-		return core.Unknown
+		return rules.Unknown
 	}
 	if absent {
-		return core.Confirmed
+		return rules.Confirmed
 	}
-	return core.Absent
+	return rules.Absent
 }
 func (e *windowsResidualCleanExecutor) FailureReason() string { return e.err }
 

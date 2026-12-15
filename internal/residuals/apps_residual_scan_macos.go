@@ -13,6 +13,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type macResidualRoots struct {
@@ -30,11 +31,11 @@ type macResidualScan struct {
 	ctx        context.Context
 	app        InstalledApp
 	roots      macResidualRoots
-	definition *core.RuleDefinition
+	definition *rules.RuleDefinition
 	items      []ResidualItem
 }
 
-func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResidualRoots, evidence macResidualEvidence, snapshot *core.RuleSnapshot) (ResidualScanResult, error) {
+func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResidualRoots, evidence macResidualEvidence, snapshot *rules.RuleSnapshot) (ResidualScanResult, error) {
 	result := ResidualScanResult{AppName: app.Name, AppID: app.ID}
 	definition := snapshot.Definition("residual-macos")
 	if definition == nil {
@@ -217,7 +218,7 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 	return result, nil
 }
 
-func macSharedResidualPath(definition *core.RuleDefinition, library, path string) bool {
+func macSharedResidualPath(definition *rules.RuleDefinition, library, path string) bool {
 	if library == "" {
 		return false
 	}
@@ -365,7 +366,7 @@ func macAppBundleIDs(ctx context.Context, app InstalledApp, metadata func(string
 }
 
 func (s *macResidualScan) review(library, path string, source ResidualSource) {
-	confined, err := core.ConfinedRulePath(library, path)
+	confined, err := rules.ConfinedRulePath(library, path)
 	if err != nil || !confined || cleaner.IsProtectedResidualPath(path) {
 		return
 	}
@@ -452,18 +453,18 @@ func (s *macResidualScan) messaging(library string) {
 		dir.Close()
 		for _, entry := range entries {
 			path := filepath.Join(root, entry.Name())
-			confined, err := core.ConfinedRuleFile(library, path)
+			confined, err := rules.ConfinedRuleFile(library, path)
 			if filepath.Ext(path) != ".json" || err != nil || !confined {
 				continue
 			}
-			data, err := core.ReadRuleEvidence(path)
+			data, err := rules.ReadRuleEvidence(path)
 			var manifest struct {
 				Path string `json:"path"`
 			}
 			if err != nil || json.Unmarshal(data, &manifest) != nil || manifest.Path == "" {
 				continue
 			}
-			if owned, err := core.ConfinedRuleFile(*s.app.InstallLocation, manifest.Path); owned && err == nil {
+			if owned, err := rules.ConfinedRuleFile(*s.app.InstallLocation, manifest.Path); owned && err == nil {
 				s.review(library, path, row.Source)
 			}
 		}

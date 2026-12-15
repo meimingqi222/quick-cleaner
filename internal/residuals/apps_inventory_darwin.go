@@ -5,10 +5,11 @@ import (
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func ListInstalledApps(ctx context.Context) ([]InstalledApp, error) {
-	if _, err := core.CurrentRules(); err != nil {
+	if _, err := rules.CurrentRules(); err != nil {
 		return nil, err
 	}
 	records := platform.ReadMacAppRecordsSized(ctx, core.IndexedDirectorySize)

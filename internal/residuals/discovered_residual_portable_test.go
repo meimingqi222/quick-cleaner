@@ -10,6 +10,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 func TestPortableResidualAuthority(t *testing.T) {
@@ -26,7 +27,7 @@ func TestPortableResidualAuthority(t *testing.T) {
 			for _, path := range []string{exe, link, neighbor} {
 				sourceFixtureFile(t, path, "fixture")
 			}
-			snapshot, err := core.CurrentRules()
+			snapshot, err := rules.CurrentRules()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +108,7 @@ func TestPortableResidualAuthority(t *testing.T) {
 				other := core.EngineRuleRef()
 				items[0].Rule = &other
 			case "mixed snapshots":
-				other := core.NewRuleRef(&core.RuleSnapshot{Bundle: core.ClonePlanValue(snapshot.Bundle)}, "residual-windows", "")
+				other := core.NewRuleRef(&rules.RuleSnapshot{Bundle: core.ClonePlanValue(snapshot.Bundle)}, "residual-windows", "")
 				items[1].Rule = &other
 			case "missing rule":
 				items[0].Rule = nil

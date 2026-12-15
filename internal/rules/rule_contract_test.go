@@ -1,4 +1,4 @@
-package core
+package rules
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	bundled "github.com/meimingqi222/quick-cleaner/rules"
 )
 
@@ -38,7 +39,7 @@ func TestRuleBundledSourceContract(t *testing.T) {
 	var rows []struct {
 		Policy      string
 		Recommended bool
-		Disposal    Disposal
+		Disposal    cleaner.Disposal
 	}
 	if e = json.Unmarshal(data, &rows); e != nil {
 		t.Fatal(e)

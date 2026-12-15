@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,7 +37,7 @@ func sourceArtifactsRemoved(paths []string) bool {
 
 func (p *sourceInstallPlan) execute(scanned *core.CleanupPlan, shortcuts []core.InstallationArtifact, executable string, r sourceInstallRuntime, settle *core.OfficialUninstaller, budget time.Duration) UninstallOutcome {
 	progress := cleaner.NewCleanProgress(0, 0)
-	report := core.ExecuteSourcePlan(scanned, 0, progress, func(action core.SourceAction) error {
+	report := core.ExecuteSourcePlan(scanned, 0, progress, func(action rules.SourceAction) error {
 		switch action {
 		case "revalidate":
 			if err := r.idle(); err != nil {

@@ -2,7 +2,7 @@ package residuals
 
 import (
 	"context"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +15,7 @@ import (
 // happened to show up in one screenshot.
 func TestOrphanScanExcludesDeclaredToolNamespacesInEveryRoot(t *testing.T) {
 	home := t.TempDir()
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestOrphanLaunchServiceSkipsToolNamespaceOwner(t *testing.T) {
 	sourceFixtureFile(t, executable, "tool")
 	plist := filepath.Join(roots.daemons, label+".plist")
 	sourceFixtureFile(t, plist, marshalLaunchServicePlist(t, label, executable, owner))
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

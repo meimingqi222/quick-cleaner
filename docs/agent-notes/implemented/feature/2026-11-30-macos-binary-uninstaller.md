@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-- **规则与执行器**：在 `rules/residual-macos.toml` 新增 `[[binary_uninstallers]]` 声明（包含 `bundle_id`、`binary`、`team_id`、`arguments`、`elevated`、`preserves_user_data`、`trash_bundle_after`），通过 `internal/core/rule_validation.go` 校验路径受限在 `Contents/`、10 位大写字母数字 Apple Team ID 且不与 `manual_uninstall_bundle_ids` / `script_uninstallers` 冲突。
+- **规则与执行器**：在 `rules/residual-macos.toml` 新增 `[[binary_uninstallers]]` 声明（包含 `bundle_id`、`binary`、`team_id`、`arguments`、`elevated`、`preserves_user_data`、`trash_bundle_after`），通过 `internal/rules/rule_validation.go` 校验路径受限在 `Contents/`、10 位大写字母数字 Apple Team ID 且不与 `manual_uninstall_bundle_ids` / `script_uninstallers` 冲突。
 - **Docker 接入**：将 `com.docker.docker` 从 `manual_uninstall_bundle_ids` 移入 `[[binary_uninstallers]]`（`Contents/MacOS/uninstall`、`team_id = "9BNSXJN65R"`、`elevated = false`、`preserves_user_data = false`、`trash_bundle_after = true`）。Docker 官方 `uninstall` 自身内置按需提权（`sudo.WithAdministratorPrivileges`），外层包 `osascript with administrator privileges` 会丢掉父进程的 Full Disk Access TCC 权限导致清理 `~/Library/Containers/com.docker.docker/.com.apple.containermanagerd.metadata.plist` 时触发 `EPERM`，因此必须作为当前用户直接子进程运行。执行前校验 `.app` 与二进制均非符号链接且路径受限、核验 `Info.plist` Bundle ID，并对 `.app` 与二进制执行 `codesign --verify --strict` 及 `TeamIdentifier` 严格比对；执行时保留原用户 `HOME`。任何校验失败、执行失败或取消均不回退裸删；仅在官方卸载成功退出后移除残留 `.app` 外壳并核验 NotFound。因 `preserves_user_data = false`，确认弹窗事前提示数据删除风险。
 - **手动卸载引导**：对仍在 `manual_uninstall_bundle_ids` 的应用，列表按钮与右键菜单改显「卸载指引 / Guide」，点击后复用 `AppsPageApp.UninstallGuidance` 展示完整官方指引，保持不自动启动应用、不直接删除本体的约束。
 - **外接卷隔离**：`UserRuleRoots` 在 macOS 上显式提供 `volumes: "/Volumes"`，`externalVolumeTrashTargets` 按 `roots["volumes"]` 读取，空值不探测宿主机 `/Volumes`。

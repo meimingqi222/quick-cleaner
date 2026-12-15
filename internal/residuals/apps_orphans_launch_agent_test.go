@@ -3,7 +3,7 @@ package residuals
 import (
 	"context"
 	"encoding/json"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,7 +15,7 @@ func TestOrphanLaunchAgentRequiresMissingExecutable(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	agents := filepath.Join(home, "Library", "LaunchAgents")
-	snapshot, err := core.CurrentRules()
+	snapshot, err := rules.CurrentRules()
 	if err != nil {
 		t.Fatal(err)
 	}

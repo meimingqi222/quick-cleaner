@@ -14,6 +14,7 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 const elevatedAppUninstallScript = `on run argv
@@ -48,7 +49,7 @@ func RunReviewedScriptUninstaller(app InstalledApp) (handled bool, err error) {
 	return true, runReviewedScriptIn(app, *spec, home, locations, platform.ReadBundleMetadata, executeReviewedAppScript)
 }
 
-func runReviewedScriptIn(app InstalledApp, spec core.ScriptUninstaller, home string, locations []string, metadata func(string) (*string, *string), execute func(string, core.ScriptUninstaller, string, bool) error) error {
+func runReviewedScriptIn(app InstalledApp, spec rules.ScriptUninstaller, home string, locations []string, metadata func(string) (*string, *string), execute func(string, rules.ScriptUninstaller, string, bool) error) error {
 	if app.InstallLocation == nil || !member(*app.InstallLocation, locations) {
 		return errors.New("application is outside the reviewed installation locations; no fallback deletion performed")
 	}
@@ -75,8 +76,8 @@ func runReviewedScriptIn(app InstalledApp, spec core.ScriptUninstaller, home str
 			}
 		}
 		plist := filepath.Join(path, "Contents", "Info.plist")
-		confined, pathErr := core.ConfinedRulePath(anchor, path)
-		confinedPlist, plistErr := core.ConfinedRuleFile(path, plist)
+		confined, pathErr := rules.ConfinedRulePath(anchor, path)
+		confinedPlist, plistErr := rules.ConfinedRuleFile(path, plist)
 		if anchor == "" || cleaner.IsProtectedResidualPath(path) || pathErr != nil || !confined || plistErr != nil || !confinedPlist {
 			return fmt.Errorf("application identity or path cannot be verified: %s", path)
 		}
@@ -92,7 +93,7 @@ func runReviewedScriptIn(app InstalledApp, spec core.ScriptUninstaller, home str
 		return errors.New("reviewed application identity unavailable")
 	}
 	script := filepath.Join(bundle, filepath.FromSlash(spec.Script))
-	if confined, err := core.ConfinedRuleFile(bundle, script); err != nil || !confined {
+	if confined, err := rules.ConfinedRuleFile(bundle, script); err != nil || !confined {
 		return errors.New("reviewed official script unavailable")
 	}
 	body, err := os.ReadFile(script)
@@ -116,7 +117,7 @@ func runReviewedScriptIn(app InstalledApp, spec core.ScriptUninstaller, home str
 	return nil
 }
 
-func executeReviewedAppScript(body string, spec core.ScriptUninstaller, home string, elevated bool) error {
+func executeReviewedAppScript(body string, spec rules.ScriptUninstaller, home string, elevated bool) error {
 	interpreter := "/bin/sh"
 	if spec.Interpreter == "bash" {
 		interpreter = "/bin/bash"

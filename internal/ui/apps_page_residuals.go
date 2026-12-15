@@ -104,7 +104,7 @@ func (s AppsPage) residualRow(c *ui.Context, a AppsPageActions, t appsPageCopy, 
 			fg, bg = primary, primaryFixed
 		}
 		ui.Text(c, item.Confidence.LabelLang(s.Language)).Shrink(0).FontSize(12).Padding(1, 8).Radius(6).TextColor(fg).Background(bg)
-		ui.Text(c, item.Source.LabelLang(s.Language)).Shrink(0).FontSize(12).TextColor(outline)
+		ui.Text(c, residuals.ResidualSourceLabel(item.Source, s.Language)).Shrink(0).FontSize(12).TextColor(outline)
 		ui.Text(c, (residuals.ResidualKind{Type: item.Kind}).KindLabelLang(s.Language)).Shrink(0).FontSize(12).TextColor(outline)
 		ui.Text(c, item.Path).Grow(1).MinWidth(0).FontSize(12).TextColor(text)
 		ui.Text(c, item.Size).Shrink(0).FontSize(12).TextColor(outline)

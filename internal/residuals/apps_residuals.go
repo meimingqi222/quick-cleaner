@@ -173,7 +173,7 @@ func residualNeedsElevation(path string, needsPrivilege func(string) bool) bool 
 }
 func (i ResidualItem) DisplayLabel() string { return i.DisplayLabelLang(core.Chinese) }
 func (i ResidualItem) DisplayLabelLang(l core.Language) string {
-	return "[" + i.Source.LabelLang(l) + "] " + i.Kind.DisplayLabel()
+	return "[" + ResidualSourceLabel(i.Source, l) + "] " + i.Kind.DisplayLabel()
 }
 func residualKey(k ResidualKind) string {
 	switch k.Type {

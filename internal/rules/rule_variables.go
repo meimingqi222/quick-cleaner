@@ -1,4 +1,4 @@
-package core
+package rules
 
 import (
 	"crypto/sha256"
@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 )
 
 type Variable struct {
@@ -221,7 +223,7 @@ func EvaluateRuleVariables(vars map[string]Variable, root string) VariableValues
 				if e != nil {
 					return nil, false, e
 				}
-				h := sha256.Sum256([]byte(Norm(p)))
+				h := sha256.Sum256([]byte(cleaner.Norm(p)))
 				return hex.EncodeToString(h[:])[:x.Length], true, nil
 			case "json_field", "json_set":
 				ok, e := ConfinedRuleFile(root, target)

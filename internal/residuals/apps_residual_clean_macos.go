@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"strings"
 )
 
@@ -23,7 +24,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 		bootedJobs = booted[0]
 	}
 	var report core.CleanReport
-	var origin *core.RuleSnapshot
+	var origin *rules.RuleSnapshot
 	for _, item := range items {
 		if item.Rule == nil {
 			continue

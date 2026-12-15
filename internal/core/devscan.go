@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 type CodeRoot struct {
@@ -836,8 +838,10 @@ func (m *statMemo) call(path string, fn func(string) (os.FileInfo, error)) (os.F
 	return info, nil
 }
 
-func (d *discoverIO) Lstat(path string) (os.FileInfo, error) { return d.lstat.call(path, ruleLstat) }
-func (d *discoverIO) Stat(path string) (os.FileInfo, error)  { return d.stat.call(path, os.Stat) }
+func (d *discoverIO) Lstat(path string) (os.FileInfo, error) {
+	return d.lstat.call(path, rules.RuleLstat)
+}
+func (d *discoverIO) Stat(path string) (os.FileInfo, error) { return d.stat.call(path, os.Stat) }
 func (d *discoverIO) Eval(path string) (string, error) {
 	d.realMu.RLock()
 	if d.real != nil {

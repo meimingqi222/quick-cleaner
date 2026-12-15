@@ -1,4 +1,6 @@
-package core
+package rules
+
+import "github.com/meimingqi222/quick-cleaner/internal/cleaner"
 
 type PathOperation string
 type DirectoryRoot string
@@ -41,23 +43,23 @@ type RuleDefinition struct {
 	UninstallDataWarnings []RegisteredUninstallWarning  `toml:"uninstall_data_warnings" json:"uninstall_data_warnings"`
 }
 type ProviderPolicy struct {
-	Recommended bool     `toml:"recommended" json:"recommended"`
-	Disposal    Disposal `toml:"disposal" json:"disposal"`
+	Recommended bool             `toml:"recommended" json:"recommended"`
+	Disposal    cleaner.Disposal `toml:"disposal" json:"disposal"`
 }
 type CategoryPolicy struct {
 	Safety RuleSafety `toml:"safety" json:"safety"`
 	Group  RuleGroup  `toml:"group" json:"group"`
 }
 type PathRule struct {
-	Root              string        `toml:"root" json:"root"`
-	Path              string        `toml:"path" json:"path"`
-	Zh                string        `toml:"zh" json:"zh"`
-	En                string        `toml:"en" json:"en"`
-	Category          string        `toml:"category" json:"category"`
-	Recommended       bool          `toml:"recommended" json:"recommended"`
-	Operation         PathOperation `toml:"operation" json:"operation"`
-	Disposal          Disposal      `toml:"disposal" json:"disposal"`
-	MinimumAgeSeconds uint64        `toml:"minimum_age_seconds" json:"minimum_age_seconds"`
+	Root              string           `toml:"root" json:"root"`
+	Path              string           `toml:"path" json:"path"`
+	Zh                string           `toml:"zh" json:"zh"`
+	En                string           `toml:"en" json:"en"`
+	Category          string           `toml:"category" json:"category"`
+	Recommended       bool             `toml:"recommended" json:"recommended"`
+	Operation         PathOperation    `toml:"operation" json:"operation"`
+	Disposal          cleaner.Disposal `toml:"disposal" json:"disposal"`
+	MinimumAgeSeconds uint64           `toml:"minimum_age_seconds" json:"minimum_age_seconds"`
 }
 type Layout struct {
 	Path     string        `toml:"path" json:"path"`
@@ -86,17 +88,17 @@ type BuildMarker struct {
 	SiblingAny []string `toml:"sibling_any" json:"sibling_any"`
 }
 type DirectoryRule struct {
-	ID          string        `toml:"id" json:"id"`
-	Root        DirectoryRoot `toml:"root" json:"root"`
-	Paths       []string      `toml:"paths" json:"paths"`
-	Select      Selection     `toml:"select" json:"select"`
-	Zh          string        `toml:"zh" json:"zh"`
-	En          string        `toml:"en" json:"en"`
-	Category    string        `toml:"category" json:"category"`
-	Operation   PathOperation `toml:"operation" json:"operation"`
-	Disposal    Disposal      `toml:"disposal" json:"disposal"`
-	Recommended bool          `toml:"recommended" json:"recommended"`
-	LogPolicy   *LogPolicy    `toml:"log_policy" json:"log_policy"`
+	ID          string           `toml:"id" json:"id"`
+	Root        DirectoryRoot    `toml:"root" json:"root"`
+	Paths       []string         `toml:"paths" json:"paths"`
+	Select      Selection        `toml:"select" json:"select"`
+	Zh          string           `toml:"zh" json:"zh"`
+	En          string           `toml:"en" json:"en"`
+	Category    string           `toml:"category" json:"category"`
+	Operation   PathOperation    `toml:"operation" json:"operation"`
+	Disposal    cleaner.Disposal `toml:"disposal" json:"disposal"`
+	Recommended bool             `toml:"recommended" json:"recommended"`
+	LogPolicy   *LogPolicy       `toml:"log_policy" json:"log_policy"`
 }
 
 // Selection is a tagged declaration, not an executable callback. Validation rejects unknown tags.
@@ -136,36 +138,36 @@ type LogPolicy struct {
 	ExcludePrefixes []string `toml:"exclude_prefixes" json:"exclude_prefixes"`
 }
 type VersionLayout struct {
-	ID          string          `toml:"id" json:"id"`
-	Root        VersionRoot     `toml:"root" json:"root"`
-	Platform    VersionPlatform `toml:"platform" json:"platform"`
-	Path        string          `toml:"path" json:"path"`
-	Versions    string          `toml:"versions" json:"versions"`
-	Current     *string         `toml:"current" json:"current"`
-	Lock        *LockPolicy     `toml:"lock" json:"lock"`
-	Leaf        *string         `toml:"leaf" json:"leaf"`
-	Prefixes    []string        `toml:"prefixes" json:"prefixes"`
-	Exclude     []string        `toml:"exclude" json:"exclude"`
-	Zh          string          `toml:"zh" json:"zh"`
-	En          string          `toml:"en" json:"en"`
-	Category    string          `toml:"category" json:"category"`
-	Operation   PathOperation   `toml:"operation" json:"operation"`
-	Disposal    Disposal        `toml:"disposal" json:"disposal"`
-	Recommended bool            `toml:"recommended" json:"recommended"`
-	Downloads   *DownloadPolicy `toml:"downloads" json:"downloads"`
+	ID          string           `toml:"id" json:"id"`
+	Root        VersionRoot      `toml:"root" json:"root"`
+	Platform    VersionPlatform  `toml:"platform" json:"platform"`
+	Path        string           `toml:"path" json:"path"`
+	Versions    string           `toml:"versions" json:"versions"`
+	Current     *string          `toml:"current" json:"current"`
+	Lock        *LockPolicy      `toml:"lock" json:"lock"`
+	Leaf        *string          `toml:"leaf" json:"leaf"`
+	Prefixes    []string         `toml:"prefixes" json:"prefixes"`
+	Exclude     []string         `toml:"exclude" json:"exclude"`
+	Zh          string           `toml:"zh" json:"zh"`
+	En          string           `toml:"en" json:"en"`
+	Category    string           `toml:"category" json:"category"`
+	Operation   PathOperation    `toml:"operation" json:"operation"`
+	Disposal    cleaner.Disposal `toml:"disposal" json:"disposal"`
+	Recommended bool             `toml:"recommended" json:"recommended"`
+	Downloads   *DownloadPolicy  `toml:"downloads" json:"downloads"`
 }
 type LockPolicy struct {
 	Path              string `toml:"path" json:"path"`
 	MaximumAgeSeconds uint64 `toml:"maximum_age_seconds" json:"maximum_age_seconds"`
 }
 type DownloadPolicy struct {
-	Path        string        `toml:"path" json:"path"`
-	Suffixes    []string      `toml:"suffixes" json:"suffixes"`
-	Zh          string        `toml:"zh" json:"zh"`
-	En          string        `toml:"en" json:"en"`
-	Operation   PathOperation `toml:"operation" json:"operation"`
-	Disposal    Disposal      `toml:"disposal" json:"disposal"`
-	Recommended bool          `toml:"recommended" json:"recommended"`
+	Path        string           `toml:"path" json:"path"`
+	Suffixes    []string         `toml:"suffixes" json:"suffixes"`
+	Zh          string           `toml:"zh" json:"zh"`
+	En          string           `toml:"en" json:"en"`
+	Operation   PathOperation    `toml:"operation" json:"operation"`
+	Disposal    cleaner.Disposal `toml:"disposal" json:"disposal"`
+	Recommended bool             `toml:"recommended" json:"recommended"`
 }
 type ScriptUninstaller struct {
 	BundleID          string   `toml:"bundle_id" json:"bundle_id"`
