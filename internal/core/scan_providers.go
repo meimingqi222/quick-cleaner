@@ -55,15 +55,18 @@ func FilesystemScanTargets(s *RuleSnapshot, roots map[string]string, osName stri
 				}
 			}
 		case "development":
-			if home, roaming := roots["home"], roots["roaming"]; home != "" && roaming != "" {
-				targets = append(targets, chromiumAppTargets(s, roaming, claims)...)
-				if local := roots["local"]; osName == "windows" && local != "" {
-					e := &ruleEnumeration{}
-					children, _ := e.children(local, local)
-					for _, child := range children {
-						if child.directory {
-							artifacts, _ := updaterTargets(s, e, local, child.path, updaterDisplayStem(s, child.name))
-							targets = append(targets, artifacts...)
+			if home := roots["home"]; home != "" {
+				targets = append(targets, antigravityTempTargets(s, home)...)
+				if roaming := roots["roaming"]; roaming != "" {
+					targets = append(targets, chromiumAppTargets(s, roaming, claims)...)
+					if local := roots["local"]; osName == "windows" && local != "" {
+						e := &ruleEnumeration{}
+						children, _ := e.children(local, local)
+						for _, child := range children {
+							if child.directory {
+								artifacts, _ := updaterTargets(s, e, local, child.path, updaterDisplayStem(s, child.name))
+								targets = append(targets, artifacts...)
+							}
 						}
 					}
 				}

@@ -26,6 +26,20 @@ func SupplementBundleOwners(ctx context.Context, records map[string][]string, ow
 	}, func(path string) *string { return macPlistString(ctx, path, "CFBundleIdentifier", macInventoryCommand) })
 }
 
+// SupplementEmbeddedBundleOwners credits candidate reverse-DNS identifiers that
+// are literally embedded inside a live installed .app bundle (for example Tauri
+// or native apps whose runtime data identifier differs from Info.plist's
+// CFBundleIdentifier). Best-effort: unreadable bundles never become deletion
+// evidence.
+func SupplementEmbeddedBundleOwners(ctx context.Context, records map[string][]string, owners []string, installed map[string]struct{}) {
+	home, ok := UserHome()
+	if !ok {
+		return
+	}
+	bundles := macCollectInstalledBundles(ctx, home, records)
+	macSupplementEmbeddedOwners(ctx, owners, installed, bundles, macEmbeddedTotalBudget)
+}
+
 // MacRegisteredLiveIDs filters a shared registration dump to bundles that are
 // genuinely installed — the same live check the installed-ID pipeline uses.
 func MacRegisteredLiveIDs(ctx context.Context, records map[string][]string) (map[string]struct{}, bool) {

@@ -99,6 +99,10 @@ func CleanTargets(selected []CleanTarget, p *CleanProgress) CleanReport {
 			report.Record(t.Path, p.fail(t.Path, FailWorktreeManaged))
 			continue
 		}
+		if IsActiveAntigravityTemp(t.Path) {
+			report.Record(t.Path, p.fail(t.Path, FailInUse))
+			continue
+		}
 		if t.Rule != nil {
 			if err := t.Rule.Revalidate(); err != nil {
 				report.Record(t.Path, p.fail(t.Path, FailUnverified))

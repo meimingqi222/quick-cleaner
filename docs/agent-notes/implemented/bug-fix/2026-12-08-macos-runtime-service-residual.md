@@ -4,16 +4,18 @@ Status: implemented
 
 ## Problem
 
-macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存和带特权 helper 的第三方服务文件列成待核对残留，但三类对象的真实状态不同：
+macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存、带特权 helper 的第三方服务文件、CLI 守护进程的 LaunchAgent 以及异名数据目录的活应用列成待核对残留，但五类对象的真实状态不同：
 
 1. `Caches/net.java.openjdk.java` 不是应用包，而是微软 OpenJDK 的 `bin/java` 可执行文件代码签名身份。测试场景中已安装多个 JDK，缓存仍会被运行时重建。
 2. `Caches/dev.biomejs.biome` 是 Biome 守护进程的日志/socket 目录，由项目依赖或编辑器扩展创建，不是 `.app` 残留。
 3. 第三方应用本体已卸载，但它的 LaunchDaemon plist 与关联的 PrivilegedHelperTools bundle 仍在，系统服务仍在运行。原扫描只列了用户目录里的 0 B 工作目录，没有把真正的服务残留作为一个可停止、可验证的清理目标。
+4. 用户级 `~/Library/LaunchAgents/*.plist` 中存在非 `.app` 的 CLI 守护进程或服务（如 `com.bwgate.daemon.plist` 指向 `~/.local/bin/bwgate`），原孤儿扫描只拿文件名反 DNS 匹配 `.app` 清单，不验证 plist 指向的可执行文件是否仍然存在，导致活服务被误判为孤儿。
+5. 部分已安装应用（尤其是 Tauri/原生应用，如 `OrcaTerm.app` 的 `CFBundleIdentifier` 为 `com.orcaterm.app`）在运行时写入异名的反 DNS 数据目录（`com.orcaterm-desktop.app`），该标识仅嵌入在应用本体二进制或内部元数据中，不在顶层 `Info.plist` 或 Spotlight 索引里，原孤儿扫描因此将活应用的数据目录误判为孤儿。
 
-根因有五层：
+根因：
 
-- 已安装清单只来自 Spotlight/LaunchServices 的 `.app` bundle，JDK 和 CLI 工具的可执行身份不在其中。
-- 孤儿扫描没有系统 LaunchDaemon 类型；`AssociatedBundleIdentifiers` 没有被读取，服务文件只能被厂商前缀当成普通文件/目录，无法保证先 `launchctl bootout`。
+- 已安装清单只来自 Spotlight/LaunchServices 的 `.app` bundle，JDK、CLI 工具以及应用二进制内嵌的异名运行标识都不在其中。
+- 孤儿扫描没有系统 LaunchDaemon 类型；`AssociatedBundleIdentifiers` 没有被读取，服务文件只能被厂商前缀当成普通文件/目录，无法保证先 `launchctl bootout`；用户级 `LaunchAgents` 同样仅凭文件名归因，未检查 `Program`/`ProgramArguments` 可执行目标是否仍存在。
 - `NeedsResidualElevation` 只看父目录可写。root 拥有的 `~/Library/Application Support/<id>` 位于用户可写父目录下，但目录本身不可写，界面不会标“需系统授权”。
 - Homebrew cask 只要存在任何 `variations` 就拒绝 brew 卸载。Clash Verge Rev 的 cask 用 variations 选择架构下载地址，因此 QuickCleaner 会跳过官方 cask 卸载并回退到废纸篓，留下服务。
 - `residualLabelOwnedBy` 只把 label 转小写，没有把 owner 转小写；混合大小写的 Bundle ID 会被错误拒绝。
@@ -28,6 +30,8 @@ macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存和带特�
 - **提权判定覆盖只读目录。** `NeedsResidualElevation` 在父目录可写后继续检查目标目录自身是否可写；root 拥有的目录因此会正确显示“需系统授权”。
 - **Cask variations 只允许下载元数据变化。** `caskVariationsKeepArtifacts` 允许 `url`/`sha256`/`version` 等不改变 artifacts 的字段；任何 `artifacts`、`uninstall`、`zap` 或未知字段仍使 `AppOnly` 为 false，继续拒绝自动卸载。
 - **label 归属比较大小写无关。** `residualLabelOwnedBy` 同时规范化 label 和 id，保留组件边界，不做子串匹配。
+- **用户级 `LaunchAgents` 必须解析 plist 证明可执行目标已消失。** `internal/core/apps_orphans.go` 的 `orphanLaunchAgentOwner` 在准入 `~/Library/LaunchAgents/*.plist` 前读取 plist（`Program`/`ProgramArguments[0]`、`BundleProgram`、`Label`、兼容单字符串与数组格式的 `AssociatedBundleIdentifiers`）：任一关联身份存活，或绝对路径可执行文件在废纸篓之外真实存在时，一律不判孤儿；无法读取/解析、相对路径、空桩 plist 或指向未挂载 `/Volumes/<vol>` 时 fail-closed。清理前门禁 `OrphanOwnersAllGone` 通过 `orphanOwnersGoneWith` 复核 `LaunchAgent` 的可执行文件仍不存在。
+- **异名数据目录由候选驱动的已安装应用嵌入式归属验证排除。** `internal/platform/apps_orphans_embedded.go` 的 `SupplementEmbeddedBundleOwners` 仅在扫描收拢到少量候选孤儿 ID 后执行：先以非通用产品词做零 I/O 预筛，仅对命中产品词的真实已安装 `.app`（经 `macInstalledLocation` 排除废纸篓、缓存备份与挂载 DMG）流式检索元数据（`Info.plist`、嵌套 helper `Info.plist`、`package.json`）与主可执行文件；只有找到完整反 DNS 标识字面量才将该 ID 记入已安装集合，且扫描与 `OrphanOwnersAllGone` 复核共用此步骤。
 
 ## Alternatives considered
 
@@ -36,6 +40,7 @@ macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存和带特�
 - 只删 helper bundle，不 bootout：运行中的服务会继续持有或重建文件，清理结果不可信。拒绝。
 - 把服务拆成 plist 和 helper 两个普通项：用户只选 helper 时服务仍在运行，且无法原子验证。拒绝。
 - 因 variations 存在就一律拒绝 cask：Clash 等正常 cask 会被迫回退到废纸篓，正是服务残留的来源。改为只拒绝会改变 artifacts/uninstall 范围的 variation。
+- 仅靠规则逐个写异名应用别名（如只写死 `OrcaTerm`）或只靠产品词模糊匹配压掉候选：前者换一款 Tauri/原生应用就会复发，后者容易误压同产品词的真孤儿。改为产品词预筛 + 活应用包内完整反 DNS 标识字面量验证。
 
 ## Consequences
 
@@ -44,6 +49,8 @@ macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存和带特�
 - 服务项清理失败会保留原条目，不会把部分删除报成成功。
 - 旧式或自定义路径的第三方 daemon 如果没有唯一 `AssociatedBundleIdentifiers`，仍不会被自动认领；这是有意的 false-negative。
 - Cask variations 放宽只覆盖不改变卸载范围的平台/下载差异；Ruby 定义、第三方 tap、多 app、flight block 等原有拒绝条件不变。
+- 用户级 `LaunchAgents` 对 shell 包装器（`/bin/sh`、`/usr/bin/open`）、相对路径、空桩 plist、未挂载外接卷以及指向尚未清理的 `~/Library/Application Support` 残留 helper 的 plist 保持 fail-closed；这是有意的 false-negative，防止误停活 CLI 服务。
+- 嵌入式标识验证为兼容 Rust/Tauri 无空字节分隔的紧凑 `.rodata` 字符串，不做前后非字母边界限制；若本机同时存在共享产品词的活应用且其包内包含已卸载应用的完整反 DNS ID 子串（或旧版迁移代码引用），会产生有限的 false-negative，但绝不会误删活应用数据。
 
 ## Verification
 
@@ -62,6 +69,9 @@ macOS 孤儿残留巡检把 Java 运行时缓存、Biome 工具缓存和带特�
 - `internal/core/apps_orphans_test.go::TestOrphanResidualScanKeepsLiveFamiliesAndRejectsFilenameNoise`
 - `internal/core/apps_orphans_namespace_test.go::TestOrphanScanExcludesDeclaredToolNamespacesInEveryRoot`
 - `internal/core/apps_orphans_namespace_test.go::TestOrphanLaunchServiceSkipsToolNamespaceOwner`
+- `internal/core/apps_orphans_launch_agent_test.go::TestOrphanLaunchAgentRequiresMissingExecutable`
+- `internal/platform/apps_orphans_embedded_test.go::TestMacSupplementEmbeddedOwnersFindsMismatchedBundleID`
+- `internal/platform/apps_orphans_embedded_test.go::TestMacCollectInstalledBundlesExcludesTrashCachesAndDiskImages`
 
 Proved: manufactured red — removing the helper-component owner guard made the `helper_outside_owner` subtest accept `com.example.Other.bundle`; restored guard and the identical focused test passed. Logs: `docs/agent-notes-evidence/2026-12-08-macos-service-ownership-red.log` and `docs/agent-notes-evidence/2026-12-08-macos-service-ownership-green.log`.
 

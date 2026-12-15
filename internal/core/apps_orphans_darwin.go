@@ -47,7 +47,7 @@ func ScanOrphanResiduals(ctx context.Context) (*ResidualScanResult, bool) {
 	if err != nil {
 		return nil, false
 	}
-	result, err := scanOrphanResidualsIn(ctx, home, installed, snapshot)
+	result, err := scanOrphanResidualsWith(ctx, home, installed, snapshot, readPlistJSON)
 	if err != nil {
 		return nil, false
 	}
@@ -77,6 +77,7 @@ func ScanOrphanResiduals(ctx context.Context) (*ResidualScanResult, bool) {
 	if !known {
 		return nil, false
 	}
+	platform.SupplementEmbeddedBundleOwners(ctx, records, residualOwners(result.Items), installed)
 	for id := range platform.TrashedBundleIDs(ctx, home) {
 		removed[id] = struct{}{}
 	}
@@ -101,12 +102,21 @@ func OrphanOwnersAllGone(ctx context.Context, items []ResidualItem) bool {
 	if len(items) == 0 {
 		return false
 	}
+	home, ok := platform.UserHome()
+	if !ok {
+		return false
+	}
 	installed, records, ok := macInstalledAndDump(ctx)
 	if !ok {
+		return false
+	}
+	snapshot, err := CurrentRules()
+	if err != nil {
 		return false
 	}
 	if _, known := platform.SupplementBundleOwners(ctx, records, residualOwners(items), installed); !known {
 		return false
 	}
-	return ctx.Err() == nil && orphanOwnersGone(items, installed)
+	platform.SupplementEmbeddedBundleOwners(ctx, records, residualOwners(items), installed)
+	return ctx.Err() == nil && orphanOwnersGoneWith(items, home, installed, snapshot.Definition("residual-macos"), readPlistJSON)
 }

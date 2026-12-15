@@ -49,6 +49,13 @@ func DetectInUse(paths []string) map[string]Busy {
 	for path, b := range platform.DetectInUse(paths) {
 		out[path] = Busy{App: b.App, Open: b.Open, Unknown: b.Unknown}
 	}
+	for _, path := range paths {
+		if IsActiveAntigravityTemp(path) {
+			b := out[path]
+			b.Open = true
+			out[path] = b
+		}
+	}
 	return out
 }
 

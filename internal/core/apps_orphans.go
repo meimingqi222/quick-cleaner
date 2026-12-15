@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -147,7 +148,154 @@ func orphanSharedKey(path string) string {
 	return asciiLower(strings.ReplaceAll(path, `\`, "/"))
 }
 
+// macStringSlice decodes launchd plist keys (such as AssociatedBundleIdentifiers)
+// that Apple's schema allows as either a single string or an array of strings.
+type macStringSlice []string
+
+func (s *macStringSlice) UnmarshalJSON(data []byte) error {
+	var single string
+	if json.Unmarshal(data, &single) == nil {
+		*s = macStringSlice{single}
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	*s = macStringSlice(list)
+	return nil
+}
+
+type macLaunchAgentPlist struct {
+	Label                       string         `json:"Label"`
+	Program                     string         `json:"Program"`
+	ProgramArguments            []string       `json:"ProgramArguments"`
+	BundleProgram               string         `json:"BundleProgram"`
+	AssociatedBundleIdentifiers macStringSlice `json:"AssociatedBundleIdentifiers"`
+}
+
+func macVolumeRoot(path string) (string, bool) {
+	cleaned := filepath.ToSlash(filepath.Clean(path))
+	rest, ok := strings.CutPrefix(cleaned, "/Volumes/")
+	if !ok || rest == "" {
+		return "", false
+	}
+	vol, _, _ := strings.Cut(rest, "/")
+	if vol == "" || vol == "." || vol == ".." {
+		return "", false
+	}
+	return "/Volumes/" + vol, true
+}
+
+func macPathInTrash(path, trash string) bool {
+	if trash == "" {
+		return false
+	}
+	resolvedTrash := trash
+	if resolved, err := filepath.EvalSymlinks(trash); err == nil {
+		resolvedTrash = resolved
+	}
+	resolvedPath := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		resolvedPath = resolved
+	}
+	return atOrUnder(Norm(resolvedPath), Norm(resolvedTrash))
+}
+
+// orphanLaunchAgentOwner verifies a user LaunchAgent plist before admitting it
+// as an orphan candidate. CLI daemons and Homebrew services live in
+// ~/Library/LaunchAgents without owning an .app bundle; filename matching alone
+// treats their live plists as uninstalled apps. Fail closed on unreadable,
+// unparseable, relative-command, or unmounted-volume plists.
+func orphanLaunchAgentOwner(root, name, trash string, installed map[string]struct{}, definition *RuleDefinition, read func(string) ([]byte, error)) (string, bool) {
+	if definition == nil || read == nil || !strings.EqualFold(filepath.Ext(name), ".plist") {
+		return "", false
+	}
+	path := filepath.Join(root, name)
+	confined, err := ConfinedRuleFile(root, path)
+	if err != nil || !confined {
+		return "", false
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	data, err := read(path)
+	if err != nil {
+		return "", false
+	}
+	var plist macLaunchAgentPlist
+	if json.Unmarshal(data, &plist) != nil {
+		return "", false
+	}
+	ownerAlive := func(id string) bool {
+		id = asciiLower(strings.TrimSpace(id))
+		return appleOwnedBundleID(id) || toolNamespaceID(id, definition) || !orphanID(id, installed)
+	}
+	var validAssoc []string
+	for _, raw := range plist.AssociatedBundleIdentifiers {
+		assoc := strings.TrimSpace(raw)
+		if !platform.ValidBundleID(assoc) {
+			continue
+		}
+		if ownerAlive(assoc) {
+			return "", false
+		}
+		validAssoc = append(validAssoc, assoc)
+	}
+	label := strings.TrimSpace(plist.Label)
+	if platform.ValidBundleID(label) && ownerAlive(label) {
+		return "", false
+	}
+	fileID, hasFileID := orphanBundleID(name, definition.Lists["id_file_suffixes"])
+	if hasFileID && ownerAlive(fileID) {
+		return "", false
+	}
+	program := strings.TrimSpace(plist.Program)
+	if program == "" && len(plist.ProgramArguments) > 0 {
+		program = strings.TrimSpace(plist.ProgramArguments[0])
+	}
+	if program != "" {
+		if !filepath.IsAbs(program) {
+			return "", false
+		}
+		if vol, ok := macVolumeRoot(program); ok {
+			if _, err := os.Stat(vol); err != nil {
+				return "", false
+			}
+		}
+		if _, err := os.Stat(program); err == nil {
+			if !macPathInTrash(program, trash) {
+				return "", false
+			}
+		} else if !os.IsNotExist(err) {
+			return "", false
+		}
+	} else if strings.TrimSpace(plist.BundleProgram) == "" || len(validAssoc) == 0 {
+		return "", false
+	}
+	var owner string
+	switch {
+	case len(validAssoc) == 1:
+		owner = asciiLower(validAssoc[0])
+	case hasFileID:
+		owner = fileID
+	case platform.ValidBundleID(label):
+		owner = asciiLower(label)
+	default:
+		return "", false
+	}
+	if ownerAlive(owner) {
+		return "", false
+	}
+	return owner, true
+}
+
 func scanOrphanResidualsIn(ctx context.Context, home string, installed map[string]struct{}, snapshot *RuleSnapshot) (ResidualScanResult, error) {
+	return scanOrphanResidualsWith(ctx, home, installed, snapshot, launchAgentReader)
+}
+
+func scanOrphanResidualsWith(ctx context.Context, home string, installed map[string]struct{}, snapshot *RuleSnapshot, readPlist func(string) ([]byte, error)) (ResidualScanResult, error) {
 	result := ResidualScanResult{Scope: ResidualScopeOrphanLeftovers}
 	definition := snapshot.Definition("residual-macos")
 	if definition == nil {
@@ -155,6 +303,7 @@ func scanOrphanResidualsIn(ctx context.Context, home string, installed map[strin
 	}
 	rule := NewRuleRef(snapshot, "residual-macos", "")
 	suffixes := definition.Lists["id_file_suffixes"]
+	trash := filepath.Join(home, ".Trash")
 	// review_dirs 声明的共享父目录（SDK/CrashReporter 容器）不归任何应用：父目录
 	// 本身绝不是孤儿目标，只按子项的 Bundle ID 归因（P31）。
 	shared := map[string]ResidualSource{}
@@ -165,12 +314,7 @@ func scanOrphanResidualsIn(ctx context.Context, home string, installed map[strin
 	for _, row := range definition.Locations["orphan_excluded_dirs"] {
 		excluded[orphanSharedKey(row.Path)] = true
 	}
-	add := func(dir, name string, source ResidualSource) {
-		id, ok := orphanBundleID(name, suffixes)
-		if !ok || appleOwnedBundleID(id) || toolNamespaceID(id, definition) || !orphanID(id, installed) {
-			return
-		}
-		path := filepath.Join(dir, name)
+	addItem := func(path, id string, source ResidualSource) {
 		kind := ResidualKind{Type: ResidualFile, Path: path}
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
 			kind.Type = ResidualDirectory
@@ -179,6 +323,19 @@ func scanOrphanResidualsIn(ctx context.Context, home string, installed map[strin
 		item.Rule = &rule
 		item.RequiresConfirmation = true
 		result.Items = append(result.Items, item)
+	}
+	add := func(dir, name string, source ResidualSource) {
+		if source == ResidualLaunchAgent {
+			if id, ok := orphanLaunchAgentOwner(dir, name, trash, installed, definition, readPlist); ok {
+				addItem(filepath.Join(dir, name), id, source)
+			}
+			return
+		}
+		id, ok := orphanBundleID(name, suffixes)
+		if !ok || appleOwnedBundleID(id) || toolNamespaceID(id, definition) || !orphanID(id, installed) {
+			return
+		}
+		addItem(filepath.Join(dir, name), id, source)
 	}
 	for _, location := range definition.Locations["orphan_roots"] {
 		root := filepath.Join(home, "Library", filepath.FromSlash(location.Path))
@@ -258,6 +415,21 @@ func orphanOwnersGone(items []ResidualItem, installed map[string]struct{}) bool 
 		id, ok := item.Owner()
 		if !ok || !orphanID(id, installed) {
 			return false
+		}
+	}
+	return true
+}
+
+func orphanOwnersGoneWith(items []ResidualItem, home string, installed map[string]struct{}, definition *RuleDefinition, readPlist func(string) ([]byte, error)) bool {
+	if !orphanOwnersGone(items, installed) {
+		return false
+	}
+	trash := filepath.Join(home, ".Trash")
+	for _, item := range items {
+		if item.Source == ResidualLaunchAgent && item.Kind.Type == ResidualFile {
+			if _, ok := orphanLaunchAgentOwner(filepath.Dir(item.Kind.Path), filepath.Base(item.Kind.Path), trash, installed, definition, readPlist); !ok {
+				return false
+			}
 		}
 	}
 	return true
