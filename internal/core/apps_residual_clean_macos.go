@@ -84,7 +84,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 					dispose = residualDisposeRelaxed
 				}
 			}
-			report.Record(path, dispose(path, RecycleBin, progress))
+			report.Record(path, dispose(path, residualDisposal(item), progress))
 		case ResidualSystemExtension:
 			report.RecordTarget(CleanFailure{ID: item.Kind.BundleID}, native.deactivate(ctx, item.Kind))
 		case ResidualLaunchService:
@@ -115,6 +115,27 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 		}
 	}
 	return report
+}
+
+// residualDisposal deletes proven exact-owner ephemeral caches, logs, and MRU
+// lists permanently so uninstall cleanup frees space immediately instead of
+// flooding Trash. Display-name/slug matches, CrashReporter name-prefix files,
+// app data, containers, preferences, launch agents, and all Possible candidates
+// lack an independently verified bundle-ID owner and stay recoverable in
+// RecycleBin.
+func residualDisposal(item ResidualItem) Disposal {
+	if item.Confidence != Certain {
+		return RecycleBin
+	}
+	if _, exact := item.Owner(); !exact {
+		return RecycleBin
+	}
+	switch item.Source {
+	case ResidualCacheDir, ResidualLogDir, ResidualRecentDocumentList:
+		return Permanent
+	default:
+		return RecycleBin
+	}
 }
 
 // residualLabelOwnedBy matches a launchd label to a bundle identity on a

@@ -213,7 +213,7 @@ func (e *windowsResidualCleanExecutor) apply(t PlannedTarget) CleanReport {
 		return report
 	}
 	if t.Operation.Kind != OpNative {
-		report.Record(t.Path, e.native.dispose(t.Path, RecycleBin, e.progress))
+		report.Record(t.Path, e.native.dispose(t.Path, t.Disposal, e.progress))
 		return report
 	}
 	absent, known := e.native.absent(e.item.Kind)

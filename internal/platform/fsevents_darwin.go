@@ -171,6 +171,9 @@ func receiveFSEvents(_ uintptr, handle uintptr, count uintptr, paths unsafe.Poin
 		}
 		collector.add(path, flagValues[i], id)
 	}
+	if flusher, ok := collector.(interface{ flush() }); ok {
+		flusher.flush()
+	}
 }
 
 func CurrentFSEventID() (uint64, error) {
@@ -262,16 +265,55 @@ func ReadFSEventChanges(ctx context.Context, root string, since uint64, cacheDir
 	return collector.changes(since, latest, cacheDir, nil, 0)
 }
 
+const fseventForwardBatchLimit = 64
+
 type fseventForwarder struct {
-	out chan []string
+	out      chan []string
+	roots    []string
+	pending  []string
+	overflow bool
 }
 
 func (f *fseventForwarder) add(path string, _ uint32, _ uint64) {
-	if path == "" {
+	if path == "" || f.overflow {
 		return
 	}
+	if len(f.pending) >= fseventForwardBatchLimit {
+		f.overflow = true
+		f.pending = f.pending[:0]
+		return
+	}
+	f.pending = append(f.pending, path)
+}
+
+// flush emits one coalesced batch per FSEvents delivery. When a deep burst
+// exceeds the per-callback limit or out is already full, it falls back to the
+// watched roots so callers still receive a top-level rescan signal.
+func (f *fseventForwarder) flush() {
+	if !f.overflow && len(f.pending) == 0 {
+		return
+	}
+	var batch []string
+	if f.overflow {
+		batch = append([]string(nil), f.roots...)
+	} else {
+		batch = append([]string(nil), f.pending...)
+	}
+	f.pending = f.pending[:0]
+	f.overflow = false
+
 	select {
-	case f.out <- []string{path}:
+	case f.out <- batch:
+		return
+	default:
+	}
+	rescan := append([]string(nil), f.roots...)
+	select {
+	case <-f.out:
+	default:
+	}
+	select {
+	case f.out <- rescan:
 	default:
 	}
 }
@@ -328,7 +370,7 @@ func WatchDirectories(paths []string) (*FSDirWatch, error) {
 			return
 		}
 		defer fseventSystem.release(mode)
-		sink := &fseventForwarder{out: out}
+		sink := &fseventForwarder{out: out, roots: append([]string(nil), paths...)}
 		handle := uintptr(fseventSequence.Add(1))
 		fseventHandles.Store(handle, sink)
 		defer fseventHandles.Delete(handle)

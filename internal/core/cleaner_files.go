@@ -195,6 +195,10 @@ func (p *CleanProgress) cleanParallel(n int, run func(int)) {
 }
 
 func cleanFileFamilies(files []cleanEntry, p *CleanProgress) []string {
+	return cleanFileFamiliesProbing(files, p, IsLiveDatabase)
+}
+
+func cleanFileFamiliesProbing(files []cleanEntry, p *CleanProgress, liveDB func(string) bool) []string {
 	groups := make(map[string][]cleanEntry)
 	for _, f := range files {
 		key, ok := SQLiteFamilyKey(filepath.Base(f.path))
@@ -208,7 +212,7 @@ func cleanFileFamilies(files []cleanEntry, p *CleanProgress) []string {
 		families = append(families, members)
 	}
 	failures := make([][]string, len(families))
-	p.cleanParallel(len(families), func(i int) { failures[i] = cleanFileFamily(families[i], p) })
+	p.cleanParallel(len(families), func(i int) { failures[i] = cleanFileFamilyProbing(families[i], p, liveDB) })
 	var failed []string
 	for _, paths := range failures {
 		failed = append(failed, paths...)
@@ -216,7 +220,7 @@ func cleanFileFamilies(files []cleanEntry, p *CleanProgress) []string {
 	return failed
 }
 
-func cleanFileFamily(members []cleanEntry, p *CleanProgress) []string {
+func cleanFileFamilyProbing(members []cleanEntry, p *CleanProgress, liveDB func(string) bool) []string {
 	var failed []string
 	sort.SliceStable(members, func(i, j int) bool {
 		return IsSQLiteCompanionName(filepath.Base(members[i].path)) && !IsSQLiteCompanionName(filepath.Base(members[j].path))
@@ -231,7 +235,7 @@ func cleanFileFamily(members []cleanEntry, p *CleanProgress) []string {
 			mainPath = f.path
 		}
 	}
-	if hasCompanion && hasMain && IsLiveDatabase(mainPath) {
+	if hasCompanion && hasMain && liveDB(mainPath) {
 		for _, f := range members {
 			p.fail(f.path, FailInUse)
 			failed = append(failed, f.path)
@@ -261,6 +265,10 @@ func cleanFileFamily(members []cleanEntry, p *CleanProgress) []string {
 // DeleteTree is the single recursive permanent-delete exit. Links are unlinked,
 // never traversed; every recursive level asks the central safety policy again.
 func DeleteTree(path string, p *CleanProgress) CleanResult {
+	return deleteTreeProbing(path, p, IsLiveDatabase)
+}
+
+func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
 	if p.Cancelled() || IsProtected(path) || IsVirtualPath(path) {
 		return CleanSkipped
 	}
@@ -306,9 +314,9 @@ func DeleteTree(path string, p *CleanProgress) CleanResult {
 			files = append(files, c)
 		}
 	}
-	failed = append(failed, cleanFileFamilies(files, p)...)
+	failed = append(failed, cleanFileFamiliesProbing(files, p, liveDB)...)
 	results := make([]CleanResult, len(dirs))
-	p.cleanParallel(len(dirs), func(i int) { results[i] = DeleteTree(dirs[i].path, p) })
+	p.cleanParallel(len(dirs), func(i int) { results[i] = deleteTreeProbing(dirs[i].path, p, liveDB) })
 	for i, d := range dirs {
 		if results[i] == CleanFailed {
 			failed = append(failed, d.path)
@@ -335,6 +343,10 @@ func DeleteTree(path string, p *CleanProgress) CleanResult {
 }
 
 func CleanPath(path string, p *CleanProgress) CleanResult {
+	return cleanPathProbing(path, p, IsLiveDatabase)
+}
+
+func cleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
 	if IsVirtualPath(path) || p.Cancelled() {
 		return CleanSkipped
 	}
@@ -344,10 +356,10 @@ func CleanPath(path string, p *CleanProgress) CleanResult {
 	if IsProtected(path) {
 		return CleanSkipped
 	}
-	if IsLiveDatabase(path) {
+	if liveDB(path) {
 		return p.fail(path, FailInUse)
 	}
-	return DeleteTree(path, p)
+	return deleteTreeProbing(path, p, liveDB)
 }
 
 func RootIdentityHolds(path string, identity *TargetIdentity) bool {
@@ -417,10 +429,14 @@ func recyclePathWith(path string, p *CleanProgress, move func(string) error) Cle
 // guard means "a daemon wrote moments ago"; with the job unloaded it can only
 // mean "it wrote before shutdown", so the occupancy probe alone decides.
 func residualDisposeRelaxed(path string, disposal Disposal, p *CleanProgress) CleanResult {
-	if disposal != RecycleBin {
-		return Dispose(path, disposal, p)
+	switch disposal {
+	case Permanent:
+		return cleanPathProbing(path, p, isLiveDatabaseOccupied)
+	case RecycleBin:
+		return recyclePathProbing(path, p, platform.MoveToTrash, isLiveDatabaseOccupied)
+	default:
+		return p.fail(path, FailOther)
 	}
-	return recyclePathProbing(path, p, platform.MoveToTrash, isLiveDatabaseOccupied)
 }
 
 func recyclePathProbing(path string, p *CleanProgress, move func(string) error, liveDB func(string) bool) CleanResult {

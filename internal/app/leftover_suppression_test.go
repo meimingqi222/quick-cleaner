@@ -5,10 +5,12 @@ package app
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/core"
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 func orphanFixture(id, path string, size uint64) core.ResidualItem {
@@ -159,5 +161,36 @@ func TestSuppressedSettingsJSONRoundTrip(t *testing.T) {
 	}
 	if got := core.MergeSettingsJSON(`{}`); !reflect.DeepEqual(got, core.DefaultSettings()) {
 		t.Fatalf("legacy defaults changed: %+v", got)
+	}
+}
+
+func TestFilterTopLevelWatchPathsDropsNestedBundleFiles(t *testing.T) {
+	home := t.TempDir()
+	trash := home + "/.Trash"
+	apps := home + "/Applications"
+	utilities := "/Applications/Utilities"
+	if !slices.Contains(platform.MacAppWatchRoots(home), utilities) {
+		t.Fatalf("MacAppWatchRoots omitted %s: %q", utilities, platform.MacAppWatchRoots(home))
+	}
+	roots := watchRootSet(append([]string{trash}, platform.MacAppWatchRoots(home)...))
+
+	got := filterTopLevelWatchPaths(roots, []string{
+		trash + "/WorkBuddy AI.app/Contents/Frameworks/Electron Framework.framework/Electron Framework",
+		trash + "/WorkBuddy AI.app/Contents/Info.plist",
+		apps + "/OrcaTerm.app/Contents/MacOS/OrcaTerm",
+		utilities + "/Tool.app/Contents/Info.plist",
+		trash + "/WorkBuddy AI.app",
+		apps + "/OrcaTerm.app",
+		utilities + "/Tool.app",
+		trash,
+	})
+	want := []string{
+		trash + "/WorkBuddy AI.app",
+		apps + "/OrcaTerm.app",
+		utilities + "/Tool.app",
+		trash,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("filtered=%q want=%q", got, want)
 	}
 }

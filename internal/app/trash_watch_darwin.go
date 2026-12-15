@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,8 +31,9 @@ func (r *Root) startTrashWatch() {
 	if !ok {
 		return
 	}
+	candidates := append([]string{filepath.Join(home, ".Trash")}, platform.MacAppWatchRoots(home)...)
 	var roots []string
-	for _, root := range []string{home + "/.Trash", "/Applications", home + "/Applications"} {
+	for _, root := range candidates {
 		if st, err := os.Stat(root); err == nil && st.IsDir() {
 			roots = append(roots, root)
 		}
@@ -42,10 +45,43 @@ func (r *Root) startTrashWatch() {
 	}
 	r.trashWatch = watch
 	log.Printf("卸载残留监视已启动：%v", roots)
-	go r.trashWatchLoop(watch, home)
+	go r.trashWatchLoop(watch, home, roots)
 }
 
-func (r *Root) trashWatchLoop(watch *platform.FSDirWatch, home string) {
+func watchRootSet(roots []string) []string {
+	out := make([]string, 0, len(roots)*2)
+	add := func(p string) {
+		p = filepath.Clean(p)
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, root := range roots {
+		add(root)
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			add(resolved)
+		}
+	}
+	return out
+}
+
+// filterTopLevelWatchPaths keeps only the watched roots themselves and their
+// direct children. Trashing or emptying a large Electron .app emits thousands
+// of nested file events under Contents/; logging and settling on each nested
+// path causes an fsync storm without carrying new top-level app identity.
+func filterTopLevelWatchPaths(roots, paths []string) []string {
+	var relevant []string
+	for _, raw := range paths {
+		cleaned := filepath.Clean(raw)
+		parent := filepath.Dir(cleaned)
+		if slices.Contains(roots, cleaned) || slices.Contains(roots, parent) {
+			relevant = append(relevant, cleaned)
+		}
+	}
+	return relevant
+}
+
+func (r *Root) trashWatchLoop(watch *platform.FSDirWatch, home string, roots []string) {
 	// Baselines are snapshots, not reports: pre-existing trash and installs
 	// must not announce themselves on every launch.
 	baseline := platform.TrashedApps(r.ctx, home)
@@ -58,6 +94,7 @@ func (r *Root) trashWatchLoop(watch *platform.FSDirWatch, home string) {
 	installed := platform.InstalledAppNamesCached(r.ctx, home, appCache)
 	log.Printf("卸载监视基线：废纸篓 %d 个、已装应用 %d 个", len(baseline), len(installed))
 
+	watchedRoots := watchRootSet(roots)
 	// Trash/app-dir churn arrives in bursts; one settle timer collapses a
 	// batch. Short enough to answer a drag like the competition's ~1s.
 	settle := time.NewTimer(time.Hour)
@@ -67,6 +104,8 @@ func (r *Root) trashWatchLoop(watch *platform.FSDirWatch, home string) {
 	sweep := time.NewTimer(90 * time.Second)
 	defer settle.Stop()
 	defer sweep.Stop()
+	var pendingEvents int
+	var pendingSamples []string
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -75,9 +114,26 @@ func (r *Root) trashWatchLoop(watch *platform.FSDirWatch, home string) {
 			if !ok {
 				return
 			}
-			log.Printf("卸载监视事件：%v", ev)
+			relevant := filterTopLevelWatchPaths(watchedRoots, ev)
+			if len(relevant) == 0 {
+				continue
+			}
+			pendingEvents += len(relevant)
+			for _, p := range relevant {
+				if len(pendingSamples) >= 3 {
+					break
+				}
+				if !slices.Contains(pendingSamples, p) {
+					pendingSamples = append(pendingSamples, p)
+				}
+			}
 			settle.Reset(800 * time.Millisecond)
 		case <-settle.C:
+			if pendingEvents > 0 {
+				log.Printf("卸载监视触发扫描：收到 %d 条顶层变更（示例：%v）", pendingEvents, pendingSamples)
+				pendingEvents = 0
+				pendingSamples = nil
+			}
 			r.trashScanRound(home)
 			installed = r.appDiffRound(installed, appCache)
 		case <-sweep.C:

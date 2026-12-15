@@ -41,6 +41,19 @@ func macAppRoots(home string) []macAppRoot {
 	return roots
 }
 
+// MacAppWatchRoots returns the non-system application roots tracked by
+// InstalledAppNamesCached so the uninstall watcher and snapshot diff stay in
+// lockstep (including /Applications/Utilities and Input Methods).
+func MacAppWatchRoots(home string) []string {
+	var out []string
+	for _, root := range macAppRoots(home) {
+		if !root.system {
+			out = append(out, root.path)
+		}
+	}
+	return out
+}
+
 func macDefaultsValue(text, key string) *string {
 	for line := range strings.SplitSeq(text, "\n") {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(line), key+" = "); ok {

@@ -28,14 +28,18 @@ func macResidualFixtureCleaner(trash string) macResidualCleaner {
 			return recyclePathWith(path, progress, func(path string) error { return os.Rename(path, filepath.Join(trash, filepath.Base(path))) })
 		},
 		disposeRelaxed: func(path string, disposal Disposal, progress *CleanProgress) CleanResult {
+			probe := func(path string) bool {
+				return liveDatabaseWithProbe(path, func(string) (bool, bool) { return false, true }, false)
+			}
+			if disposal == Permanent {
+				return cleanPathProbing(path, progress, probe)
+			}
 			if disposal != RecycleBin {
 				return Dispose(path, disposal, progress)
 			}
 			return recyclePathProbing(path, progress,
 				func(path string) error { return os.Rename(path, filepath.Join(trash, filepath.Base(path))) },
-				func(path string) bool {
-					return liveDatabaseWithProbe(path, func(string) (bool, bool) { return false, true }, false)
-				},
+				probe,
 			)
 		},
 	}
@@ -327,5 +331,81 @@ func TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards(t *testing.T) 
 				t.Fatal("fixture was changed", err)
 			}
 		})
+	}
+}
+
+func TestResidualDisposalSeparatesProvenCachesFromUserDataAndPossibleItems(t *testing.T) {
+	owner := "com.example.app"
+	for _, src := range []ResidualSource{ResidualCacheDir, ResidualLogDir, ResidualRecentDocumentList} {
+		// Proven exact Bundle ID owner -> Permanent.
+		if got := residualDisposal(CertainResidual(ResidualKind{Type: ResidualDirectory}, src).ForBundle(owner)); got != Permanent {
+			t.Fatalf("certain exact-owner %s disposal=%s want=%s", src, got, Permanent)
+		}
+		// Display-name / slug match without exact Bundle ID owner -> RecycleBin.
+		if got := residualDisposal(CertainResidual(ResidualKind{Type: ResidualDirectory}, src)); got != RecycleBin {
+			t.Fatalf("certain name-only %s disposal=%s want=%s", src, got, RecycleBin)
+		}
+		// Possible / unverified candidate (even with owner) -> RecycleBin.
+		if got := residualDisposal(PossibleResidual(ResidualKind{Type: ResidualDirectory}, src).ForBundle(owner)); got != RecycleBin {
+			t.Fatalf("possible %s disposal=%s want=%s", src, got, RecycleBin)
+		}
+	}
+	for _, src := range []ResidualSource{ResidualAppSupportDir, ResidualContainerDir, ResidualPreferenceFile, ResidualLaunchAgent, ResidualCrashDump, ResidualPrefetchFile, ResidualOther} {
+		if got := residualDisposal(CertainResidual(ResidualKind{Type: ResidualDirectory}, src).ForBundle(owner)); got != RecycleBin {
+			t.Fatalf("certain %s disposal=%s want=%s", src, got, RecycleBin)
+		}
+	}
+
+	// Windows residual clean plan keeps filesystem targets in RecycleBin (matching MoveToTrash executor).
+	for _, src := range []ResidualSource{ResidualCacheDir, ResidualCrashDump, ResidualPrefetchFile} {
+		winItem := CertainResidual(ResidualKind{Type: ResidualFile, Path: filepath.Join(t.TempDir(), "item")}, src)
+		plan := windowsResidualCleanPlan(winItem)
+		if len(plan.targets) != 1 || plan.targets[0].Disposal != RecycleBin {
+			t.Fatalf("windows plan for %s must stay RecycleBin: %+v", src, plan.targets)
+		}
+	}
+
+	root := t.TempDir()
+	trash := t.TempDir()
+	exactCacheDir := filepath.Join(root, "com.example.app")
+	slugCacheDir := filepath.Join(root, "Foo-Bar")
+	appDataDir := filepath.Join(root, "com.example.appdata")
+	possibleCacheDir := filepath.Join(root, "com.example.possible")
+	sourceFixtureFile(t, filepath.Join(exactCacheDir, "blob.bin"), "cache-bytes")
+	sourceFixtureFile(t, filepath.Join(exactCacheDir, "Cache.db"), "sqlite")
+	sourceFixtureFile(t, filepath.Join(exactCacheDir, "Cache.db-wal"), "fresh-wal")
+	sourceFixtureFile(t, filepath.Join(slugCacheDir, "blob.bin"), "slug-cache")
+	sourceFixtureFile(t, filepath.Join(appDataDir, "user.json"), "user-data")
+	sourceFixtureFile(t, filepath.Join(possibleCacheDir, "maybe.bin"), "possible-data")
+
+	items := []ResidualItem{
+		CertainResidual(ResidualKind{Type: ResidualDirectory, Path: exactCacheDir}, ResidualCacheDir).ForBundle(owner),
+		CertainResidual(ResidualKind{Type: ResidualDirectory, Path: slugCacheDir}, ResidualCacheDir),
+		CertainResidual(ResidualKind{Type: ResidualDirectory, Path: appDataDir}, ResidualAppSupportDir).ForBundle(owner),
+		PossibleResidual(ResidualKind{Type: ResidualDirectory, Path: possibleCacheDir}, ResidualCacheDir).ForBundle(owner),
+	}
+	spot := map[string]SpotCheck{
+		exactCacheDir: SpotClear, slugCacheDir: SpotClear,
+		appDataDir: SpotClear, possibleCacheDir: SpotClear,
+	}
+	progress := NewCleanProgress(4, 0)
+	// Booted owner relaxes fresh-WAL guard recursively through permanent DeleteTree too.
+	report := cleanMacResidualsWith(context.Background(), items, progress, spot, macResidualFixtureCleaner(trash), map[string]bool{owner: true})
+	if report.OK != 4 || len(report.Failed) != 0 {
+		t.Fatalf("residual clean failed: %+v", report)
+	}
+	if _, err := os.Lstat(exactCacheDir); !os.IsNotExist(err) {
+		t.Fatalf("exact-owner cache dir with booted fresh SQLite was only partially cleaned: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(trash, filepath.Base(exactCacheDir))); !os.IsNotExist(err) {
+		t.Fatalf("exact-owner cache dir should be deleted permanently, not moved to trash: %v", err)
+	}
+	if progress.Bytes.Load() == 0 {
+		t.Fatal("permanent deletion of proven cache dir did not credit released bytes")
+	}
+	for _, keptInTrash := range []string{slugCacheDir, appDataDir, possibleCacheDir} {
+		if _, err := os.Lstat(filepath.Join(trash, filepath.Base(keptInTrash))); err != nil {
+			t.Fatalf("%s must remain recoverable in trash: %v", keptInTrash, err)
+		}
 	}
 }
