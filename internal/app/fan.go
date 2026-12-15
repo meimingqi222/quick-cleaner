@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -26,7 +27,7 @@ func (r *Root) beginFan(mode core.FanMode, allowInstall bool) {
 		return
 	}
 	previous := r.status.FanMode
-	generation := r.fanGeneration.Add(1)
+	ctx, generation := r.fanSlot.Begin(r.ctx)
 	r.status.FanMode = mode
 	r.status.FanApplying = true
 	r.status.FanStale = false
@@ -39,7 +40,7 @@ func (r *Root) beginFan(mode core.FanMode, allowInstall bool) {
 		announced := false
 		useHelper := false
 		for {
-			if r.fanGeneration.Load() != generation {
+			if ctx.Err() != nil || !r.fanSlot.IsCurrent(generation) {
 				return
 			}
 			err := applyFanOnce(mode, &useHelper, allowInstall, announced, prompt)
@@ -47,7 +48,7 @@ func (r *Root) beginFan(mode core.FanMode, allowInstall bool) {
 				restored := restoreFanAuto()
 				needsConsent := fanKind(err) == core.FanNotInstalled
 				r.publish(func() {
-					if r.fanGeneration.Load() != generation {
+					if !r.fanSlot.IsCurrent(generation) {
 						return
 					}
 					if restored {
@@ -81,7 +82,7 @@ func (r *Root) beginFan(mode core.FanMode, allowInstall bool) {
 				installed := platform.FanHelperInstalled()
 				zh, en := fanApplied(mode)
 				r.publish(func() {
-					if r.fanGeneration.Load() != generation {
+					if !r.fanSlot.IsCurrent(generation) {
 						return
 					}
 					r.status.FanApplying = false
@@ -94,7 +95,13 @@ func (r *Root) beginFan(mode core.FanMode, allowInstall bool) {
 			if mode.Kind == core.FanAuto {
 				return
 			}
-			time.Sleep(3 * time.Second)
+			timer := time.NewTimer(3 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		}
 	}()
 }
@@ -175,17 +182,13 @@ func (r *Root) requestRemoveFanHelper() {
 		r.tr("移除风扇控制组件", "Remove fan control component"),
 		r.tr("将恢复自动模式并移除特权助手。系统会要求授权。", "Restores automatic mode and removes the privileged helper. System authorization is required."),
 		func() {
-			generation := r.fanGeneration.Add(1)
 			r.status.FanApplying = true
 			r.changed()
-			go func() {
+			r.fanSlot.Run(r, "fan-uninstall", func(context.Context) func() {
 				_ = platform.SetFanMode(core.FanMode{Kind: core.FanAuto})
 				err := platform.UninstallFanHelper(prompt)
 				installed := platform.FanHelperInstalled()
-				r.publish(func() {
-					if r.fanGeneration.Load() != generation {
-						return
-					}
+				return func() {
 					r.status.FanApplying = false
 					r.status.FanHelperInstalled = installed
 					r.status.FanMode = core.FanMode{Kind: core.FanAuto}
@@ -195,7 +198,10 @@ func (r *Root) requestRemoveFanHelper() {
 						return
 					}
 					r.message("风扇控制组件已移除，风扇已交还系统调速", "Fan control component removed; fans returned to the system")
-				})
-			}()
+				}
+			}, func(rec any) {
+				r.status.FanApplying = false
+				r.failure(fmt.Errorf("internal error: %v", rec))
+			})
 		})
 }

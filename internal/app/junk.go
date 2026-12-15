@@ -485,13 +485,12 @@ func (r *Root) requestJunkClean() {
 	// them off the UI thread, and drop the answer if anything else started meanwhile.
 	r.junk.Preparing = true
 	r.changed()
-	gen := r.generation
 	find := r.findRunningApps
-	go func() {
+	r.junkPrepareSlot.Run(r, "junk-prepare", func(context.Context) func() {
 		apps := find(items)
-		r.publish(func() {
+		return func() {
 			r.junk.Preparing = false
-			if gen != r.generation || r.busy() {
+			if r.busy() {
 				return
 			}
 			if len(apps) == 0 {
@@ -499,8 +498,11 @@ func (r *Root) requestJunkClean() {
 				return
 			}
 			r.confirmCloseOwnerApps(items, apps)
-		})
-	}()
+		}
+	}, func(rec any) {
+		r.junk.Preparing = false
+		r.failure(fmt.Errorf("internal error: %v", rec))
+	})
 }
 
 // confirmCloseOwnerApps asks when running applications use selected cleanup items.

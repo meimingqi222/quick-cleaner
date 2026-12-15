@@ -20,7 +20,7 @@ func (r *Root) scanApps() {
 		return
 	}
 	r.apps.Scanning = true
-	r.appIconGen++
+	r.appIconSlot.Cancel()
 	r.appIconTried = map[string]bool{}
 	r.appIcons = map[string]*ui.Bitmap{}
 	if !r.apps.ResidualsOpen {
@@ -30,9 +30,12 @@ func (r *Root) scanApps() {
 	r.start(false, nil, func(ctx context.Context) func() {
 		ctx = withCachedSizes(ctx, owner, indexes)
 		apps, err := residuals.ListInstalledAppsProgress(ctx, func(partial []residuals.InstalledApp) {
+			if ctx.Err() != nil {
+				return
+			}
 			snapshot := partial
 			r.publish(func() {
-				if r.closed || r.job == nil {
+				if r.closed || r.job == nil || ctx.Err() != nil {
 					return
 				}
 				r.installed = snapshot
@@ -87,7 +90,7 @@ func (r *Root) kickAppIcons(apps []residuals.InstalledApp) {
 	if len(jobs) == 0 {
 		return
 	}
-	gen := r.appIconGen
+	ctx, gen := r.appIconSlot.Context(r.ctx)
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {
@@ -102,14 +105,14 @@ func (r *Root) kickAppIcons(apps []residuals.InstalledApp) {
 			got := pending
 			pending = map[string]*ui.Bitmap{}
 			r.publish(func() {
-				if r.closed || gen != r.appIconGen {
+				if r.closed || !r.appIconSlot.IsCurrent(gen) {
 					return
 				}
 				r.mergeAppIcons(got)
 			})
 		}
 		for _, job := range jobs {
-			if r.ctx.Err() != nil {
+			if ctx.Err() != nil {
 				break
 			}
 			data := platform.AppIconPNG(job.path)
@@ -418,7 +421,7 @@ func (r *Root) scanDev() {
 		return
 	}
 	r.dev.Scanning = true
-	r.devGeneration++ // a pending re-measure would overwrite the fresh scan
+	r.devMeasureSlot.Cancel() // a pending re-measure would overwrite the fresh scan
 	r.message("正在扫描开发环境…", "Scanning developer environments…")
 	r.start(false, nil, func(ctx context.Context) func() {
 		result := core.DiscoverDevAssets()
@@ -695,18 +698,16 @@ func (r *Root) dropRemovedDevAssets(items []core.DevAssetItem, outcomes []core.R
 // It is not a busy job, so the page stays usable; a newer scan or removal, or
 // a changed asset list, discards the result.
 func (r *Root) remeasureDev() {
-	r.devGeneration++
-	gen := r.devGeneration
 	ids := make([]string, len(r.dev.Assets))
 	dirs := make([]string, len(r.dev.Assets))
 	for i, item := range r.dev.Assets {
 		ids[i], dirs[i] = item.ID, item.Path
 	}
 	measure := r.measureDevStorage
-	go func() {
+	r.devMeasureSlot.Run(r, "dev-remeasure", func(context.Context) func() {
 		total, sizes := measure(dirs)
-		r.publish(func() {
-			if gen != r.devGeneration || len(sizes) != len(ids) || len(r.dev.Assets) != len(ids) {
+		return func() {
+			if len(sizes) != len(ids) || len(r.dev.Assets) != len(ids) {
 				return
 			}
 			for i := range ids {
@@ -724,8 +725,8 @@ func (r *Root) remeasureDev() {
 					r.dev.TotalReclaimable += item.Size.ExclusiveReclaimableBytes
 				}
 			}
-		})
-	}()
+		}
+	}, nil)
 }
 
 func satSub(a, b uint64) uint64 {

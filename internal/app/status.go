@@ -217,14 +217,21 @@ func (r *Root) copyProcessCommand(cmd string) {
 	mygo.Clipboard.WriteText(cmd)
 	r.status.CommandCopied = true
 	r.changed()
-	gen := r.generation
-	time.AfterFunc(1500*time.Millisecond, func() {
+	ctx, gen := r.copiedSlot.Begin(r.ctx)
+	go func() {
+		timer := time.NewTimer(1500 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
 		r.publish(func() {
-			if gen == r.generation {
+			if r.copiedSlot.IsCurrent(gen) {
 				r.status.CommandCopied = false
 			}
 		})
-	})
+	}()
 }
 
 func (r *Root) statusActions() view.StatusPageActions {

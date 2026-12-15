@@ -81,9 +81,8 @@ func (r *Root) togglePopover() {
 		return
 	}
 	controller := view.NewTrayOverviewController()
-	ctx, cancel := context.WithCancel(r.ctx)
+	ctx, trayGen := r.traySlot.Begin(r.ctx)
 	r.trayController = controller
-	r.trayCancel = cancel
 	controller.SetSuppressed(r.suppressedTrayEntries())
 	controller.SetLeftovers(r.trayLeftoverInfos())
 	snapshot := view.TrayPopover{Language: r.settings.Language}
@@ -99,12 +98,13 @@ func (r *Root) togglePopover() {
 	})})
 	r.popover = window
 	window.OnClosed(func() {
-		cancel()
+		if r.traySlot.IsCurrent(trayGen) {
+			r.traySlot.Cancel()
+		}
 		controller.Close()
 		if r.popover == window {
 			r.popover = nil
 			r.trayController = nil
-			r.trayCancel = nil
 		}
 	})
 	go func() {

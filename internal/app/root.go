@@ -47,97 +47,19 @@ type rebindableDiskOwner interface {
 var diskOwnerFlushTimeout = 1500 * time.Millisecond
 
 type Root struct {
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	post                  func(func())
-	invalidate            func()
-	window                *mygo.Window
-	tray                  *mygo.Tray
-	popover               *mygo.Window
-	trayController        *view.TrayOverviewController
-	trayCancel            context.CancelFunc
-	closed, confirming    bool
-	job                   *work
-	generation            uint64
-	fanGeneration         atomic.Uint64
-	statusRefresh         chan struct{}
-	settings              core.Settings
-	save                  func(core.Settings)
-	record                func(string, []string, uint, uint, uint, uint64)
-	confirmation          view.ConfirmationDialog
-	accept                func()
-	skipAndClean          func()
-	permission            view.PermissionDialog
-	fdaGeneration         uint64
-	fdaRescanPending      bool
-	trashWatchStarted     bool
-	watchUninstalls       func()
-	rescanAfterFDA        func()
-	hasFullDiskAccess     func() bool
-	updates               *view.UpdateController
-	update                view.UpdateSnapshot
-	active                view.View
-	dashboard             view.Dashboard
-	junk                  view.JunkPage
-	apps                  view.AppsPage
-	dev                   view.DevEnvPage
-	status                view.StatusPage
-	disk                  view.DiskPage
-	declutter             view.DeclutterPage
-	search                view.SearchPage
-	installed             []residuals.InstalledApp
-	appIcons              map[string]*ui.Bitmap
-	appIconGen            uint64
-	appIconTried          map[string]bool
-	residual              residuals.ResidualScanResult
-	residualApp           *residuals.InstalledApp
-	residualAuthority     func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool
-	uninstallApp          func(residuals.InstalledApp) error
-	cleanResiduals        func(context.Context, []residuals.ResidualItem, *core.CleanProgress, ...string) core.CleanReport
-	verifyResiduals       func(context.Context, []residuals.ResidualItem) ([]residuals.ResidualItem, error)
-	cleanArbitrary        func([]core.ArbitraryTarget, core.Disposal, *core.CleanProgress) core.CleanReport
-	listVolumes           func() []core.VolumeID
-	volumeSpace           func(core.VolumeID) (total, free uint64, ok bool)
-	systemMount           func() string
-	searchDone            chan struct{}
-	searchHeld            bool
-	measureDevStorage     func([]string) (core.AssetStorageSize, []core.AssetStorageSize)
-	devGeneration         uint64
-	scanAppResiduals      func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error)
-	orphanScan            func(context.Context) (*residuals.ResidualScanResult, error)
-	surfaceAlert          func()
-	bundleStillInstalled  func(context.Context, string) (bool, bool)
-	appsLoaded, devLoaded bool
-	tree                  *core.SizeTree
-	treeStale             bool
-	searchTrees           map[string]*core.SizeTree
-	searchTreeStale       map[string]bool
-	diskOwner             diskOwner
-	currentNode           uint32
-	diskSelected          *core.DiskSelectionState
-	declutterAuthority    map[string]core.ArbitraryTarget
-	searchCancel          context.CancelFunc
-	searchGeneration      uint64
-	junkBusy              map[string]core.Busy
-	junkBusyGen           uint64
-	junkBusySet           bool
-	freed                 uint64
-	// Owner-app seams: process listing and quit requests stay replaceable so
-	// tests never touch the user's real browsers.
-	runningOwnerBusy func([]core.ScanTarget) map[string]core.Busy
-	findRunningApps  func([]core.ScanItem) []core.RunningApp
-	closeApps        func([]core.RunningApp, func() bool) []core.Text
-
-	// Trash-watch leftovers (macOS): apps the user uninstalled by hand while
-	// the app was running, waiting for the user to open the residual review.
-	// leftoverAlert is the floating detection panel; leftoverAlertSnapshot is
-	// what its content draws.
-	trashWatch            *platform.FSDirWatch
-	trashSeenMu           sync.Mutex
-	trashSeen             map[string]bool
-	trashLeftovers        []trayLeftover
-	leftoverAlert         *mygo.Window
-	leftoverAlertSnapshot view.LeftoverAlert
+	ctx        context.Context
+	cancel     context.CancelFunc
+	post       func(func())
+	invalidate func()
+	window     *mygo.Window
+	closed     bool
+	job        *work
+	generation uint64
+	settings   core.Settings
+	save       func(core.Settings)
+	record     func(string, []string, uint, uint, uint, uint64)
+	active     view.View
+	dashboard  view.Dashboard
 
 	// quitting is set once a quit passes OnBeforeQuit. MyGo then closes every
 	// window and abandons the quit if one refuses; the main window must not
@@ -148,8 +70,114 @@ type Root struct {
 	// status sampler runs only while statusWanted (Status page, window shown,
 	// not paused); statusWake starts a sample when that becomes true.
 	windowHidden bool
-	statusWanted atomic.Bool
-	statusWake   chan struct{}
+
+	dialogState
+	junkState
+	appsState
+	diskState
+	statusState
+	trashWatchState
+}
+
+type dialogState struct {
+	confirming        bool
+	confirmSeq        uint64
+	confirmation      view.ConfirmationDialog
+	accept            func()
+	skipAndClean      func()
+	permission        view.PermissionDialog
+	fdaSlot           taskSlot
+	fdaRescanPending  bool
+	rescanAfterFDA    func()
+	hasFullDiskAccess func() bool
+	updates           *view.UpdateController
+	update            view.UpdateSnapshot
+}
+
+type junkState struct {
+	junk            view.JunkPage
+	junkBusy        map[string]core.Busy
+	junkBusyGen     uint64
+	junkBusySet     bool
+	junkPrepareSlot taskSlot
+	freed           uint64
+	// Owner-app seams: process listing and quit requests stay replaceable so
+	// tests never touch the user's real browsers.
+	runningOwnerBusy func([]core.ScanTarget) map[string]core.Busy
+	findRunningApps  func([]core.ScanItem) []core.RunningApp
+	closeApps        func([]core.RunningApp, func() bool) []core.Text
+}
+
+type appsState struct {
+	apps                 view.AppsPage
+	dev                  view.DevEnvPage
+	installed            []residuals.InstalledApp
+	appIcons             map[string]*ui.Bitmap
+	appIconSlot          taskSlot
+	appIconTried         map[string]bool
+	residual             residuals.ResidualScanResult
+	residualApp          *residuals.InstalledApp
+	residualAuthority    func(context.Context, residuals.InstalledApp, []residuals.ResidualItem) bool
+	uninstallApp         func(residuals.InstalledApp) error
+	cleanResiduals       func(context.Context, []residuals.ResidualItem, *core.CleanProgress, ...string) core.CleanReport
+	verifyResiduals      func(context.Context, []residuals.ResidualItem) ([]residuals.ResidualItem, error)
+	measureDevStorage    func([]string) (core.AssetStorageSize, []core.AssetStorageSize)
+	devMeasureSlot       taskSlot
+	scanAppResiduals     func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error)
+	orphanScan           func(context.Context) (*residuals.ResidualScanResult, error)
+	bundleStillInstalled func(context.Context, string) (bool, bool)
+	appsLoaded           bool
+	devLoaded            bool
+}
+
+type diskState struct {
+	disk               view.DiskPage
+	declutter          view.DeclutterPage
+	search             view.SearchPage
+	listVolumes        func() []core.VolumeID
+	volumeSpace        func(core.VolumeID) (total, free uint64, ok bool)
+	systemMount        func() string
+	tree               *core.SizeTree
+	treeStale          bool
+	searchTrees        map[string]*core.SizeTree
+	searchTreeStale    map[string]bool
+	diskOwner          diskOwner
+	currentNode        uint32
+	diskSelected       *core.DiskSelectionState
+	declutterAuthority map[string]core.ArbitraryTarget
+	searchSlot         taskSlot
+	searchDone         chan struct{}
+	searchHeld         bool
+	cleanArbitrary     func([]core.ArbitraryTarget, core.Disposal, *core.CleanProgress) core.CleanReport
+}
+
+type statusState struct {
+	status        view.StatusPage
+	fanSlot       taskSlot
+	copiedSlot    taskSlot
+	statusRefresh chan struct{}
+	statusWanted  atomic.Bool
+	statusWake    chan struct{}
+}
+
+// Trash-watch leftovers (macOS): apps the user uninstalled by hand while
+// the app was running, waiting for the user to open the residual review.
+// leftoverAlert is the floating detection panel; leftoverAlertSnapshot is
+// what its content draws.
+type trashWatchState struct {
+	trashWatchStarted     bool
+	watchUninstalls       func()
+	surfaceAlert          func()
+	trashWatch            *platform.FSDirWatch
+	trashSeenMu           sync.Mutex
+	trashSeen             map[string]bool
+	trashLeftovers        []trayLeftover
+	leftoverAlert         *mygo.Window
+	leftoverAlertSnapshot view.LeftoverAlert
+	tray                  *mygo.Tray
+	popover               *mygo.Window
+	trayController        *view.TrayOverviewController
+	traySlot              taskSlot
 }
 
 type work struct {
@@ -163,7 +191,9 @@ type work struct {
 func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Root{ctx: ctx, cancel: cancel, post: post, invalidate: invalidate, settings: settings,
-		save: func(s core.Settings) { s.Save() }, record: core.RecordHistory, diskSelected: core.NewDiskSelectionState(), declutterAuthority: map[string]core.ArbitraryTarget{}}
+		save: func(s core.Settings) { s.Save() }, record: core.RecordHistory}
+	r.diskSelected = core.NewDiskSelectionState()
+	r.declutterAuthority = map[string]core.ArbitraryTarget{}
 	r.surfaceAlert = r.surfaceLeftoverAlert
 	r.appIcons = map[string]*ui.Bitmap{}
 	r.searchTrees = map[string]*core.SizeTree{}
@@ -260,6 +290,8 @@ func (r *Root) start(mutation bool, progress *core.CleanProgress, run func(conte
 		return false
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
+	r.junkPrepareSlot.Cancel()
+	r.junk.Preparing = false
 	r.generation++
 	gen := r.generation
 	r.job = &work{cancel: cancel, progress: progress, mutation: mutation}
@@ -317,13 +349,23 @@ func (r *Root) clearScanFlags() {
 	r.searchHeld = false
 }
 
+func (r *Root) cancelAsyncSlots() {
+	r.fanSlot.Cancel()
+	r.fdaSlot.Cancel()
+	r.searchSlot.Cancel()
+	r.appIconSlot.Cancel()
+	r.devMeasureSlot.Cancel()
+	r.junkPrepareSlot.Cancel()
+	r.copiedSlot.Cancel()
+	r.traySlot.Cancel()
+}
+
 func (r *Root) Cancel() {
 	r.fdaRescanPending = false
-	if r.searchCancel != nil {
-		r.searchCancel()
-		r.searchGeneration++
-		r.search.Searching = false
-	}
+	r.searchSlot.Cancel()
+	r.search.Searching = false
+	r.junkPrepareSlot.Cancel()
+	r.junk.Preparing = false
 	if r.job != nil {
 		r.job.cancel()
 		if r.job.progress != nil {
@@ -337,17 +379,14 @@ func (r *Root) Close() {
 	if r.closed {
 		return
 	}
-	r.fanGeneration.Add(1)
 	r.closed = true
 	r.cancel()
+	r.cancelAsyncSlots()
 	if r.job != nil {
 		r.job.cancel()
 		if r.job.progress != nil {
 			r.job.progress.RequestCancel()
 		}
-	}
-	if r.searchCancel != nil {
-		r.searchCancel()
 	}
 	if r.trashWatch != nil {
 		r.trashWatch.Close()
@@ -364,9 +403,6 @@ func (r *Root) Close() {
 	}
 	if r.updates != nil {
 		r.updates.Close()
-	}
-	if r.trayCancel != nil {
-		r.trayCancel()
 	}
 	if r.trayController != nil {
 		r.trayController.Close()
@@ -392,11 +428,11 @@ func (r *Root) askConfirm(kind view.ConfirmationKind, title, body, detail core.T
 		return
 	}
 	r.confirming = true
-	r.generation++
+	r.confirmSeq++
 	r.confirmation = view.ConfirmationDialog{
 		Open:     true,
 		Language: r.settings.Language,
-		ID:       fmt.Sprint(r.generation),
+		ID:       fmt.Sprint(r.confirmSeq),
 		Kind:     kind,
 		Title:    title,
 		Body:     body,

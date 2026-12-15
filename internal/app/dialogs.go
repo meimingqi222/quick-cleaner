@@ -2,8 +2,9 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"runtime"
-	"sync/atomic"
+	"runtime/debug"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -47,34 +48,29 @@ func (r *Root) openFDASettings() {
 	if !ok {
 		return
 	}
-	gen := r.nextPermissionGeneration()
+	ctx, gen := r.fdaSlot.Begin(r.ctx)
+	r.permission.Busy = false
 	go func() {
 		text := platform.FDADropText{}
-		var stop atomic.Bool
 		ticker := time.NewTicker(150 * time.Millisecond)
 		defer ticker.Stop()
 		for tick := 0; tick < 2000; tick++ {
 			select {
-			case <-r.ctx.Done():
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			}
-			if stop.Load() {
-				return
-			}
 			r.publish(func() {
-				if gen != r.fdaGeneration {
-					stop.Store(true)
+				if !r.fdaSlot.IsCurrent(gen) {
 					return
 				}
 				if !r.permission.Open {
+					r.fdaSlot.Cancel()
 					platform.HideFDADrop()
-					stop.Store(true)
 					return
 				}
 				if tick%4 == 0 && r.hasFullDiskAccess() {
 					r.grantFullDiskAccess()
-					stop.Store(true)
 					return
 				}
 				if !platform.FDADropVisible() || tick < 80 {
@@ -91,7 +87,7 @@ func (r *Root) openFDASettings() {
 			})
 		}
 		r.publish(func() {
-			if gen == r.fdaGeneration {
+			if r.fdaSlot.IsCurrent(gen) {
 				platform.HideFDADrop()
 			}
 		})
@@ -103,15 +99,33 @@ func (r *Root) checkPermission() {
 		return
 	}
 	r.permission.Busy = true
-	gen := r.fdaGeneration
+	gen := r.fdaSlot.Current()
 	probe := r.hasFullDiskAccess
 	go func() {
-		access := probe()
+		var access bool
+		var panicked any
+		var stack []byte
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					panicked = rec
+					stack = debug.Stack()
+				}
+			}()
+			access = probe()
+		}()
+		if panicked != nil {
+			core.LogPanic("fda-check", panicked, stack)
+		}
 		r.publish(func() {
-			if gen != r.fdaGeneration {
+			if !r.fdaSlot.IsCurrent(gen) {
 				return
 			}
 			r.permission.Busy = false
+			if panicked != nil {
+				r.failure(fmt.Errorf("internal error: %v", panicked))
+				return
+			}
 			if access {
 				r.grantFullDiskAccess()
 			} else {
@@ -220,9 +234,9 @@ func (r *Root) dismissPermission() {
 }
 
 func (r *Root) nextPermissionGeneration() uint64 {
-	r.fdaGeneration++
+	gen := r.fdaSlot.Cancel()
 	r.permission.Busy = false
-	return r.fdaGeneration
+	return gen
 }
 
 func (r *Root) resumeFDAScan() {
@@ -275,8 +289,8 @@ func (r *Root) requestInstallUpdate() {
 	r.changed()
 }
 
-// confirmInstallOverTask opens while r.job is still current. It must not bump
-// generation: scan completion is dropped when generation changes.
+// confirmInstallOverTask opens while r.job is still current. It uses confirmSeq
+// and must not bump generation: scan completion is dropped when generation changes.
 func (r *Root) confirmInstallOverTask() {
 	if r.closed || r.confirming {
 		return

@@ -200,7 +200,7 @@ func TestDevRemovalKeepsTotalsAndParentInStep(t *testing.T) {
 		return core.AssetStorageSize{LogicalBytes: 999}, make([]core.AssetStorageSize, len(dirs))
 	}
 	r.remeasureDev()
-	r.devGeneration++
+	r.devMeasureSlot.Cancel()
 	dispatchNext(t, q)
 	if r.dev.TotalLogical != 222 || r.dev.TotalReclaimable != 230 {
 		t.Fatal("stale measurement overwrote newer state")

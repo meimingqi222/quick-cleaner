@@ -574,12 +574,8 @@ func (r *Root) pruneDiskPaths(paths []string, proof core.PruneProof) {
 // releaseSearch. It returns a channel closed when the stopped search exits.
 func (r *Root) holdSearch() <-chan struct{} {
 	reader := r.searchDone
-	if r.searchCancel != nil {
-		r.searchCancel()
-		r.searchCancel = nil
-	}
+	r.searchSlot.Cancel()
 	r.searchDone = nil
-	r.searchGeneration++
 	r.searchHeld = true
 	return reader
 }
@@ -1044,19 +1040,12 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 
 func (r *Root) setSearchQuery(q string) {
 	r.search.Query = q
-	r.searchGeneration++
-	gen := r.searchGeneration
-	if r.searchCancel != nil {
-		r.searchCancel()
-		r.searchCancel = nil
-	}
 	if r.searchHeld {
 		// A prune is editing the tree; releaseSearch reruns this query.
+		r.searchSlot.Cancel()
 		r.search.Searching = q != ""
 		return
 	}
-	ctx, cancel := context.WithCancel(r.ctx)
-	r.searchCancel = cancel
 	trees := make([]*core.SizeTree, 0, len(r.searchTrees))
 	keys := make([]string, 0, len(r.searchTrees))
 	for key := range r.searchTrees {
@@ -1072,8 +1061,10 @@ func (r *Root) setSearchQuery(q string) {
 	r.search.Results = nil
 	r.search.Searching = len(trees) != 0 && q != ""
 	if len(trees) == 0 || q == "" {
+		r.searchSlot.Cancel()
 		return
 	}
+	ctx, gen := r.searchSlot.Begin(r.ctx)
 	// Cancelling the previous search does not stop it at once. Its done channel
 	// is chained into this one, so searchDone closing means every earlier
 	// reader has left the tree too; pruneDiskPaths waits on that alone.
@@ -1105,7 +1096,7 @@ func (r *Root) setSearchQuery(q string) {
 			return
 		}
 		r.publish(func() {
-			if gen != r.searchGeneration {
+			if !r.searchSlot.IsCurrent(gen) {
 				return
 			}
 			r.search.Results = hits

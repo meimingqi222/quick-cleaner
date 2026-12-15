@@ -112,12 +112,11 @@ func TestDiskPruneWaitsForSearchReaderAndHoldsNewSearches(t *testing.T) {
 	r.disk.Loaded = true
 	r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
 	reader := make(chan struct{})
-	cancelled := false
-	r.searchCancel = func() { cancelled = true }
+	searchCtx, _ := r.searchSlot.Begin(r.ctx)
 	r.searchDone = reader
 
 	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
-	if !cancelled {
+	if searchCtx.Err() == nil {
 		t.Fatal("in-flight search was not cancelled before pruning")
 	}
 	r.setSearchQuery("gone")
@@ -190,7 +189,7 @@ func TestDiskPruneWaitsForEveryEarlierSearchReader(t *testing.T) {
 	r.volumeSpace = func(core.VolumeID) (uint64, uint64, bool) { return 0, 0, false }
 	readerA := make(chan struct{})
 	r.searchDone = readerA
-	r.searchCancel = func() {}
+	_, _ = r.searchSlot.Begin(r.ctx)
 	r.setSearchQuery("query B") // cancels A, starts B; B leaves at once once cancelled
 
 	r.pruneDiskPaths([]string{gone}, core.PruneProofUnknown)
