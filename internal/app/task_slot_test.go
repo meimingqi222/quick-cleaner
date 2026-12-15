@@ -156,3 +156,29 @@ func TestJunkPrepareRecoversPanicAndHonorsCancel(t *testing.T) {
 		t.Fatalf("stale prepare callback ran after Cancel (returned=%v confirming=%v job=%v)", returned, r.confirming, r.job)
 	}
 }
+
+func TestJunkPrepareDropsSupersededSelection(t *testing.T) {
+	for _, action := range []string{"dialog", "exclude", "deselect"} {
+		t.Run(action, func(t *testing.T) {
+			r, q, chrome, _ := ownerCleanRoot(t)
+			r.requestJunkClean()
+			switch action {
+			case "dialog":
+				r.ask("Other task", "Details", func() {})
+				if !r.confirming {
+					t.Fatal("intervening confirmation did not open")
+				}
+				r.resolveConfirmation(r.confirmation.ID, false)
+			case "exclude":
+				r.junkActions().Exclude(chrome)
+				t.Cleanup(func() { r.junkActions().RemoveExclusion(chrome) })
+			case "deselect":
+				r.junkActions().ToggleItem(chrome)
+			}
+			dispatchNext(t, q)
+			if r.junk.Preparing || r.confirming || r.job != nil {
+				t.Fatalf("superseded owner check survived %s: preparing=%v confirming=%v job=%v", action, r.junk.Preparing, r.confirming, r.job)
+			}
+		})
+	}
+}

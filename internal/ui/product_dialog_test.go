@@ -20,7 +20,7 @@ func productClick(t *testing.T, tt *ui.Tester, label string) {
 func TestProductDialogConfirmationLanguagesAndKinds(t *testing.T) {
 	for _, lang := range []Language{Chinese, English} {
 		copy := productDialogStrings(lang)
-		for kind, label := range map[ConfirmationKind]string{ConfirmDelete: copy.delete, ConfirmReleaseCache: copy.release, ConfirmUninstall: copy.uninstall, ConfirmEndProcess: copy.kill, ConfirmInstallHelper: copy.install, ConfirmInstallUpdate: copy.restart} {
+		for kind, label := range map[ConfirmationKind]string{ConfirmDelete: copy.delete, ConfirmRecycle: copy.recycle, ConfirmReleaseCache: copy.release, ConfirmUninstall: copy.uninstall, ConfirmEndProcess: copy.kill, ConfirmInstallHelper: copy.install, ConfirmInstallUpdate: copy.restart} {
 			t.Run(fmt.Sprint(lang, "/", kind), func(t *testing.T) {
 				s := ConfirmationDialog{Open: true, Language: lang, ID: "request-42", Kind: kind, Title: core.NewText("标题", "Title"), Body: core.NewText("正文", "Body"), Detail: core.NewText("详情", "Details"), AppData: true}
 				original := s
@@ -37,7 +37,14 @@ func TestProductDialogConfirmationLanguagesAndKinds(t *testing.T) {
 					cancelled++
 				}}
 				tt := ui.NewTester(func(c *ui.Context) { s.Render(c, a) }, 1280, 900)
-				for _, text := range []string{s.Title.Get(lang), s.Body.Get(lang), s.Detail.Get(lang), copy.warning, label, copy.cancel} {
+				warning := copy.warning
+				if kind == ConfirmRecycle {
+					warning = copy.recycleWarning
+					if tt.HasText(copy.delete) || tt.HasText(copy.warning) {
+						t.Fatal("recycling offered permanent deletion")
+					}
+				}
+				for _, text := range []string{s.Title.Get(lang), s.Body.Get(lang), s.Detail.Get(lang), warning, label, copy.cancel} {
 					if !tt.HasText(text) {
 						t.Fatalf("missing %q", text)
 					}

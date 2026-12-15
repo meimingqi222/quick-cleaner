@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
 	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/diskindex"
@@ -14,7 +16,14 @@ func uninstallApp(a residuals.InstalledApp) error { return residuals.RunMacAppUn
 func scanAppResiduals(ctx context.Context, a residuals.InstalledApp) (residuals.ResidualScanResult, error) {
 	return residuals.ScanAppResiduals(ctx, a)
 }
-func appResidualsAllowed(ctx context.Context, a residuals.InstalledApp, _ []residuals.ResidualItem) bool {
+func appResidualsAllowed(ctx context.Context, a residuals.InstalledApp, items []residuals.ResidualItem) bool {
+	// The app absence probe says nothing about an embedded helper that
+	// another app can still use. Refuse stale cross-owner selections too.
+	for _, item := range items {
+		if owner, ok := item.Owner(); ok && !strings.EqualFold(owner, a.RegistrySubpath) {
+			return false
+		}
+	}
 	present, known := platform.BundleIsStillInstalled(ctx, a.RegistrySubpath)
 	return known && !present && ctx.Err() == nil
 }

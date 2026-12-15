@@ -39,6 +39,7 @@ type Dashboard struct {
 	ProcessCount                         int
 	MonitoringPaused                     bool
 	// CleanProgress is the live mutation snapshot. Nil means no docked bar.
+	Recycling     bool
 	CleanProgress *cleaner.CleanSnapshot
 	Stop          func()
 }
@@ -116,6 +117,9 @@ func (s Dashboard) progressBar(c *ui.Context) {
 			phase = "Stopping…"
 		}
 	}
+	if s.Recycling && !snap.Cancelled {
+		phase = dashboardStrings(s.Language).recyclingSub
+	}
 	counts := fmt.Sprintf("%s 个文件", commas(snap.Files))
 	if snap.TotalFiles > 0 {
 		counts = fmt.Sprintf("%s / %s 个文件", commas(snap.Files), commas(snap.TotalFiles))
@@ -169,7 +173,9 @@ func (s Dashboard) progressBar(c *ui.Context) {
 			})
 			ui.Row(c).FillWidth().Gap(12).Children(func() {
 				ui.Text(c, truncateRunes(snap.Current, 72)).Grow(1).MinWidth(0).FontSize(12).TextColor(outline).SingleLine()
-				ui.Text(c, bytes).Shrink(0).FontSize(12).Bold()
+				if !s.Recycling {
+					ui.Text(c, bytes).Shrink(0).FontSize(12).Bold()
+				}
 				stop := "停止"
 				if en {
 					stop = "Stop"
@@ -395,6 +401,9 @@ func (s Dashboard) body(c *ui.Context, actions DashboardActions) {
 		big, sub, blurb = t.scanning, t.scanningSub, t.scanningBlurb
 	case s.Cleaning:
 		big, sub = t.cleaning, t.cleaningSub
+		if s.Recycling {
+			sub = t.recyclingSub
+		}
 	case s.Scanned && s.HasJunk:
 		big, sub = s.Cleanable, t.found
 	case s.Scanned:

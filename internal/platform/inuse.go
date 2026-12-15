@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"os"
 	"sync"
 )
@@ -16,6 +17,10 @@ const (
 type InUseBusyInfo struct {
 	App           string
 	Open, Unknown bool
+}
+
+func DetectInUse(paths []string) map[string]InUseBusyInfo {
+	return DetectInUseContext(context.Background(), paths)
 }
 
 func SpotCheckInUse(paths []string) map[string]InUseState {

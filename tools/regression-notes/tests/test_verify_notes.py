@@ -42,7 +42,7 @@ def _run_cli(cmd, **kwargs):
             return _run_inproc(_VERIFIER_MOD, cmd[2:])
         if script == "new-note.py":
             return _run_inproc(_NEW_NOTE_MOD, cmd[2:])
-    return _run_cli(cmd, **kwargs)
+    return subprocess.run(cmd, **kwargs)
 
 GOOD = """# Agent Note: Fix login retry race
 
@@ -85,6 +85,11 @@ def write_tree(root, notes):
 
 
 class TestVerifyNotes(unittest.TestCase):
+    def test_other_commands_use_subprocess(self):
+        result = _run_cli([sys.executable, "-c", "print('child')"],
+                          capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.strip(), "child")
+
     def run_verifier(self, files, extra=None, repo_files=("tests/test_login.py",)):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

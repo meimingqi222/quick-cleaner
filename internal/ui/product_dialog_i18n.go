@@ -1,6 +1,7 @@
 package ui
 
 type productDialogCopy struct {
+	recycle, recycleWarning                                                                                        string
 	cancel, delete, uninstall, kill, install, release, forceRelease, warning                                       string
 	update, checking, download, downloading, restart, installing, ready, skip, later, releasePage, retry, failed   string
 	failedBody                                                                                                     string
@@ -12,6 +13,7 @@ type productDialogCopy struct {
 func productDialogStrings(l Language) productDialogCopy {
 	if l == English {
 		return productDialogCopy{
+			recycle: "Move to Recycle Bin", recycleWarning: "Moving data from ~/Library/Application Support may disrupt apps or hide chat history, password vaults and local databases. Check these folders before moving them.",
 			cancel: "Cancel", delete: "Delete Permanently", uninstall: "Uninstall", kill: "End Process", install: "Install", release: "Quit apps and clean", forceRelease: "Force quit and clean",
 			warning: "The target is under ~/Library/Application Support - application data lives here (chat history, password vaults, local databases) and cannot be recovered once permanently deleted. Make sure you know what these directories contain.",
 			update:  "App update", checking: "Checking…", download: "Download", downloading: "Downloading…", restart: "Restart to install", installing: "Installing…", ready: "The update is downloaded and verified. Restart to finish installing.", skip: "Skip this version", later: "Later", releasePage: "Open release page", retry: "Retry", failed: "Update failed", failedBody: "The update did not finish. Your current version is unaffected.",
@@ -24,6 +26,7 @@ func productDialogStrings(l Language) productDialogCopy {
 		}
 	}
 	return productDialogCopy{
+		recycle: "移入回收站", recycleWarning: "目标位于 ~/Library/Application Support，移走后应用可能无法读取聊天记录、密码库或本地数据库。请先确认目录用途。",
 		cancel: "取消", delete: "确认永久删除", uninstall: "确认卸载", kill: "结束进程", install: "安装", release: "退出应用后清理", forceRelease: "强制结束后清理",
 		warning: "目标位于 ~/Library/Application Support：这里存放应用数据（聊天记录、密码库、本地数据库等），永久删除后无法恢复。请确认你了解这些目录的用途。",
 		update:  "应用更新", checking: "正在检查…", download: "下载更新", downloading: "正在下载…", restart: "重启安装", installing: "正在安装…", ready: "新版本已下载并校验通过，重启后即可完成安装。", skip: "跳过此版本", later: "稍后", releasePage: "打开发布页", retry: "重试", failed: "更新失败", failedBody: "更新未完成，当前版本不受影响。",

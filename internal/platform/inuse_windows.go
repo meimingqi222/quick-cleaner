@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -150,4 +151,6 @@ func inUseFileOpenRaw(path string) (bool, bool) {
 // Scan-time badges must stay cheap: probing every file of every target with
 // exclusive opens delayed results by seconds and only produced badges. The
 // cleaner enforces occupancy per leaf at execution time.
-func DetectInUse([]string) map[string]InUseBusyInfo { return map[string]InUseBusyInfo{} }
+func DetectInUseContext(context.Context, []string) map[string]InUseBusyInfo {
+	return map[string]InUseBusyInfo{}
+}

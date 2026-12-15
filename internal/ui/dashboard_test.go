@@ -116,6 +116,20 @@ func TestDashboardCleanProgressSeparatesSkippedFromFailed(t *testing.T) {
 	}
 }
 
+func TestDashboardRecycleProgress(t *testing.T) {
+	snap := cleaner.CleanSnapshot{}
+	s := appui.Dashboard{Language: appui.English, Cleaning: true, Recycling: true, CleanProgress: &snap}
+	tt := ui.NewTester(func(c *ui.Context) { s.Render(c, appui.DashboardActions{}) }, 1280, 880)
+	if !tt.HasText("Moving to the Recycle Bin") || tt.HasText("Deleting permanently") || tt.HasText("Permanently removing selected items") {
+		t.Fatalf("wrong disposal mode: %v", tt.Texts())
+	}
+	snap.Cancelled = true
+	tt.Frame()
+	if !tt.HasText("Stopping…") {
+		t.Fatal("recycling masked cancellation")
+	}
+}
+
 func TestDashboardCleanProgressBar(t *testing.T) {
 	snap := cleaner.CleanSnapshot{TotalFiles: 2000, Files: 1500, TotalBytes: 2048, Bytes: 1024, Failed: 2, Current: "/tmp/cache"}
 	stopped := 0

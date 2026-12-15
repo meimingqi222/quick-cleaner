@@ -253,7 +253,11 @@ func TestAppsResidualIdentityPlansAndOwners(t *testing.T) {
 		t.Fatal(plan)
 	}
 	for n, target := range plan.Targets() {
-		if target.Operation != want[n] || target.Disposal != cleaner.Permanent {
+		disposal := cleaner.RecycleBin
+		if want[n].Kind == core.OpNative {
+			disposal = cleaner.Permanent
+		}
+		if target.Operation != want[n] || target.Disposal != disposal {
 			t.Fatal(target)
 		}
 		if n >= 2 && target.Path != want[n].Identifier {

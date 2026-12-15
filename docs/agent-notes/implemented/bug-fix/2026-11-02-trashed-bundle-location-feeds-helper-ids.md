@@ -18,12 +18,10 @@ helper 目录名（`com.macpaw.cleanmymac5.healthmonitor`）既不是主 ID 也�
 
 ## Decision
 
-`reportUninstalled` 把 `platform.TrashedApp.Path` 原样放进
-`inst.InstallLocation`。废纸篓里的 .app 本体仍在，
-`Contents/Library/LoginItems/*.app`、`.xpc`、`.appex` 的 Info.plist
-都可读，于是 helper 的完整 bundle ID 进入卫星匹配：精确 ID 命中是
-`Certain`，覆盖同路径的厂商前缀 `Possible`（Dedupe 保留更高置信度），
-默认预选，清理按钮可用。
+`reportUninstalled` 保留废纸篓路径。2026-12-15 收紧：macEmbeddedBundleIDs
+仍从 LoginItems、XPC 和 appex 读取组件 ID，但仅用于排除。多个应用可能包含同一
+helper，精确 ID 只能证明关联，不能证明独占。没有完整反向归属证据时，不可将其作为
+可操作候选，连厂商前缀和父目录覆盖也不能重新引入。
 
 diff 通道（rm / Finder 立即删除）拿到的 `app.Path` 已经不存在，照样填：
 所有下游读者对缺失目录都是安全空转（WalkDir 遇错即停、codesign 超时、
@@ -39,14 +37,13 @@ messaging 打不开根目录），不会因此误判或扫出新目标。
 
 ## Consequences
 
-拖入废纸篓（trash 通道）的检测现在与「应用页扫残留」得到同样的内嵌
-组件证据：helper 数据目录确定归属、默认预选、可一键清理。真正只靠
-厂商前缀命中的项（同厂商兄弟产品数据）仍然不预选，保守语义不变。
+主应用自身的确定残留仍可预选。共享或无法证实独占的内嵌组件不进入清理列表，
+即使用户全选也不会一并移入废纸篓。
 
 ## Verification
 
 - `internal/app/trash_watch_darwin_test.go::TestUninstallReportFeedsTrashedBundleLocationToScan`
-- `internal/residuals/apps_residual_scan_test.go::TestMacResidualScanEmbeddedHelperDirsStayCertain`
+- `internal/residuals/apps_residual_scan_test.go::TestMacResidualScanExcludesEmbeddedHelpersEvenAfterTrash`
 
 Proved: 撤掉 `inst.InstallLocation = &app.Path` 后，focused 测试报
 `scan lost the trashed bundle location: … InstallLocation:<nil>` 自然红，

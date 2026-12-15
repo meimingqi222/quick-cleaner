@@ -65,20 +65,40 @@ func watchRootSet(roots []string) []string {
 	return out
 }
 
-// filterTopLevelWatchPaths keeps only the watched roots themselves and their
-// direct children. Trashing or emptying a large Electron .app emits thousands
-// of nested file events under Contents/; logging and settling on each nested
-// path causes an fsync storm without carrying new top-level app identity.
+// Only a top-level bundle's own plist can complete its identity after the
+// directory settled. Fold it into the bundle; ignore nested helpers/resources
+// so a large app copy can't keep resetting the timer or flood the log.
 func filterTopLevelWatchPaths(roots, paths []string) []string {
 	var relevant []string
+	seen := map[string]bool{}
 	for _, raw := range paths {
-		cleaned := filepath.Clean(raw)
-		parent := filepath.Dir(cleaned)
-		if slices.Contains(roots, cleaned) || slices.Contains(roots, parent) {
-			relevant = append(relevant, cleaned)
+		path := filepath.Clean(raw)
+		if bundle, ok := strings.CutSuffix(path, "/Contents/Info.plist"); ok && filepath.Ext(bundle) == ".app" {
+			path = bundle
+		}
+		if !seen[path] && (slices.Contains(roots, path) || slices.Contains(roots, filepath.Dir(path))) {
+			seen[path] = true
+			relevant = append(relevant, path)
 		}
 	}
 	return relevant
+}
+
+// Updating Contents/Info.plist need not change the bundle directory's mtime.
+// Match by basename under the original roots because FSEvents may resolve a
+// symlink. A root-only overflow signal has no file-level identity to trust.
+func invalidateWatchedBundles(cache platform.AppSnapshotCache, roots, paths []string) {
+	for _, path := range paths {
+		if slices.Contains(roots, path) {
+			clear(cache)
+			return
+		}
+		if filepath.Ext(path) == ".app" {
+			for _, root := range roots {
+				delete(cache, filepath.Join(root, filepath.Base(path)))
+			}
+		}
+	}
 }
 
 func (r *Root) trashWatchLoop(watch *platform.FSDirWatch, home string, roots []string) {
@@ -118,6 +138,7 @@ func (r *Root) trashWatchLoop(watch *platform.FSDirWatch, home string, roots []s
 			if len(relevant) == 0 {
 				continue
 			}
+			invalidateWatchedBundles(appCache, watchedRoots, relevant)
 			pendingEvents += len(relevant)
 			for _, p := range relevant {
 				if len(pendingSamples) >= 3 {
@@ -233,6 +254,53 @@ func (r *Root) withdrawReinstalled(cur map[string]platform.TrashedApp) {
 	})
 }
 
+// Suppression groups by owner/path, but a pick belongs to a particular
+// reviewed object and cleanup mode. Compare the two frozen scans, never a
+// fresh filesystem lookup on the UI thread.
+func sameOrphanTarget(a, b residuals.ResidualItem) bool {
+	owner, ok := a.Owner()
+	other, _ := b.Owner()
+	if !ok || !strings.EqualFold(owner, other) || a.Identity == nil || b.Identity == nil || *a.Identity != *b.Identity {
+		return false
+	}
+	if a.Kind.Type == residuals.ResidualLaunchService &&
+		(a.HelperIdentity == nil || b.HelperIdentity == nil || *a.HelperIdentity != *b.HelperIdentity) {
+		return false
+	}
+	if a.Rule != nil || b.Rule != nil {
+		if a.Rule == nil || b.Rule == nil || a.Rule.ID() != b.Rule.ID() || a.Rule.Scope() != b.Rule.Scope() || a.Rule.Origin() != b.Rule.Origin() {
+			return false
+		}
+	}
+	a.Kind.Bytes, b.Kind.Bytes = 0, 0
+	return a.Kind == b.Kind && a.Source == b.Source && a.Evidence == b.Evidence &&
+		a.Confidence == b.Confidence && a.RequiresConfirmation == b.RequiresConfirmation
+}
+
+func refreshedOrphanSelection(previous trayLeftover, items []residuals.ResidualItem) map[int]bool {
+	selected := map[int]bool{}
+	if len(previous.selected) == 0 {
+		return selected
+	}
+	byPath := make(map[string]int, len(items))
+	for i, item := range items {
+		if _, duplicate := byPath[item.Kind.Path]; duplicate {
+			byPath[item.Kind.Path] = -1
+		} else {
+			byPath[item.Kind.Path] = i
+		}
+	}
+	for i, old := range previous.result.Items {
+		if !previous.selected[i] {
+			continue
+		}
+		if j, found := byPath[old.Kind.Path]; found && j >= 0 && sameOrphanTarget(old, items[j]) {
+			selected[j] = true
+		}
+	}
+	return selected
+}
+
 // orphanSweep reports leftover candidates that belong to no installed app at
 // all — the residual inventory for apps removed while the watcher was off.
 // The entry refreshes in place and disappears once the leftovers are gone.
@@ -260,11 +328,13 @@ func (r *Root) orphanSweep() {
 		// A background sweep is a candidate list, never an observed uninstall.
 		// It refreshes the tray and Apps review but never opens the floating
 		// panel; only a confirmed trash/app-dir detection may interrupt.
-		var previousSelected map[int]bool
-		var previousFingerprint string
+		var previous trayLeftover
 		for i, l := range r.trashLeftovers {
 			if l.id == orphanRowID {
-				previousSelected, previousFingerprint = l.selected, l.fingerprint
+				if l.cleaning {
+					return // the in-flight cleanup owns the frozen list until verification
+				}
+				previous = l
 				r.trashLeftovers = append(r.trashLeftovers[:i], r.trashLeftovers[i+1:]...)
 				break
 			}
@@ -286,11 +356,9 @@ func (r *Root) orphanSweep() {
 				filtered.TotalFileSize += item.Size()
 			}
 			if len(filtered.Items) > 0 {
-				// Reuse the previous row's picks for the same owner+path batch:
-				// a rescan of unchanged candidates must not clear the user's work.
 				selected := map[int]bool{}
-				if fp == previousFingerprint {
-					selected = previousSelected
+				if fp == previous.fingerprint {
+					selected = refreshedOrphanSelection(previous, filtered.Items)
 				}
 				r.trashLeftovers = append(r.trashLeftovers, trayLeftover{
 					id:          orphanRowID,

@@ -1356,7 +1356,13 @@ func TestDiskIndexCacheRecoversRetiredBaseAndPreservesOnPrune(t *testing.T) {
 		t.Fatalf("PruneOrphans deleted the only retired backup: %v", err)
 	}
 
-	// Load must recover the retired base and restore the formal base path.
+	// A reader may overlap an external writer's replacement. It can read
+	// the backup but must never promote it into that writer's destination.
+	held, ok, err := platform.AcquireFileLock(base + ".lock")
+	if err != nil || !ok {
+		t.Fatalf("hold writer lock: %v", err)
+	}
+	defer held.Close()
 	loaded, err := c.Load(v)
 	if err != nil {
 		t.Fatalf("Load failed to recover retired base: %v", err)
@@ -1367,9 +1373,15 @@ func TestDiskIndexCacheRecoversRetiredBaseAndPreservesOnPrune(t *testing.T) {
 	if loaded.LastEventID != 77 || loaded.TotalSize != 512 {
 		t.Fatalf("recovered index mismatch: %+v", loaded.DiskIndexMetadata)
 	}
-	if _, err := os.Lstat(base); err != nil {
-		t.Fatalf("formal base was not restored on recovery: %v", err)
+	diskPruneAssert(t, []string{base}, false)
+	diskPruneAssert(t, []string{retired}, true)
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := c.PersistIncremental(v, loaded.Scan.Tree, 78); err != nil {
+		t.Fatalf("republish retired base under writer lock: %v", err)
+	}
+	diskPruneAssert(t, []string{base}, true)
 }
 
 func TestDiskIndexCachePruneOrphansKeepingRespectsDeltaMtimeAndActiveVolumes(t *testing.T) {

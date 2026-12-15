@@ -292,8 +292,7 @@ func (r *Root) start(mutation bool, progress *cleaner.CleanProgress, run func(co
 		return false
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	r.junkPrepareSlot.Cancel()
-	r.junk.Preparing = false
+	r.cancelJunkPrepare()
 	r.generation++
 	gen := r.generation
 	r.job = &work{cancel: cancel, progress: progress, mutation: mutation}
@@ -342,6 +341,7 @@ func (r *Root) start(mutation bool, progress *cleaner.CleanProgress, run func(co
 }
 
 func (r *Root) clearScanFlags() {
+	r.dashboard.Recycling, r.disk.Cleaning, r.declutter.Cleaning = false, false, false
 	r.junk.Scanning, r.junk.Discovering = false, false
 	r.apps.Scanning, r.apps.ResidualScanning = false, false
 	r.dev.Scanning, r.dev.LoadingSite = false, ""
@@ -366,8 +366,7 @@ func (r *Root) Cancel() {
 	r.fdaRescanPending = false
 	r.searchSlot.Cancel()
 	r.search.Searching = false
-	r.junkPrepareSlot.Cancel()
-	r.junk.Preparing = false
+	r.cancelJunkPrepare()
 	if r.job != nil {
 		r.job.cancel()
 		if r.job.progress != nil {
@@ -429,6 +428,13 @@ func (r *Root) askConfirm(kind view.ConfirmationKind, title, body, detail core.T
 	if r.busy() {
 		return
 	}
+	r.openConfirmation(kind, title, body, detail, accept)
+}
+
+// The update prompt can interrupt a running job, but every prompt supersedes
+// an unfinished owner check and needs its own identity for delayed responses.
+func (r *Root) openConfirmation(kind view.ConfirmationKind, title, body, detail core.Text, accept func()) {
+	r.cancelJunkPrepare()
 	r.confirming = true
 	r.confirmSeq++
 	r.confirmation = view.ConfirmationDialog{

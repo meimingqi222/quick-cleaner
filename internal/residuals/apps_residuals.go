@@ -3,6 +3,7 @@ package residuals
 import (
 	"crypto/sha256"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
@@ -165,7 +166,13 @@ func ResidualNeedsAuthorization(item ResidualItem) bool {
 	if item.Kind.Type != ResidualFile && item.Kind.Type != ResidualDirectory {
 		return false
 	}
-	return residualNeedsElevation(item.Kind.Path, platform.NeedsResidualElevation)
+	return residualUsesPrivilegedRemoval(item, platform.NeedsResidualElevation)
+}
+
+// The privileged file adapter only unlinks. A permission probe may change
+// how permanent disposal is executed, never which disposal was authorized.
+func residualUsesPrivilegedRemoval(item ResidualItem, needsPrivilege func(string) bool) bool {
+	return residualDisposal(item) == cleaner.Permanent && residualNeedsElevation(item.Kind.Path, needsPrivilege)
 }
 
 func residualNeedsElevation(path string, needsPrivilege func(string) bool) bool {
@@ -271,11 +278,13 @@ func (r ResidualScanResult) CleanupPlan() *core.CleanupPlan {
 	targets := make([]core.PlannedTarget, 0, len(r.Items))
 	for _, i := range r.Items {
 		op := i.Kind.Operation()
-		path := i.Kind.Path
+		path, disposal := i.Kind.Path, cleaner.RecycleBin
 		if op.Kind == core.OpNative {
-			path = op.Identifier
+			path, disposal = op.Identifier, cleaner.Permanent
+		} else if runtime.GOOS == "darwin" {
+			disposal = residualDisposal(i)
 		}
-		targets = append(targets, core.PlannedTarget{Path: path, Operation: op, Identity: i.Identity, Disposal: cleaner.Permanent})
+		targets = append(targets, core.PlannedTarget{Path: path, Operation: op, Identity: i.Identity, Disposal: disposal})
 	}
 	return core.NewCleanupPlan(rule, targets)
 }

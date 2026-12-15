@@ -21,6 +21,10 @@ launchd 里 `services` 仍有该 label，KeepAlive 不断拉起守护进程写
 
 ## Decision
 
+2026-12-15 收紧（取代下文旧的子标签匹配与内嵌 helper 预选）：自动 bootout
+只限已授权身份的精确 label。独立的显式系统服务移除仍须验证关联和实体身份。
+主应用带有某 helper 不证明它独占该 helper，内嵌组件不再自动获得清理授权。
+
 `CleanAppResiduals`（darwin）在占用探测之前先
 `residualLaunchdBootouts`：解析 `launchctl print gui/<uid>` 的
 `services` 段，把属于 owner（孤儿项的 `OwnerBundleID`；应用项经 variadic
@@ -76,7 +80,7 @@ Proved: 撤掉 booted 放宽逻辑后，booted owner 的新鲜 WAL 目录按原�
 
 - `internal/residuals/apps_residual_clean_test.go::TestMacResidualBootoutKeepsSiblingDatabaseGuard`
 - `internal/residuals/apps_residual_clean_test.go::TestMacResidualDatabaseRelaxationRequiresExactConfirmedWriter`
-- `internal/residuals/apps_residual_scan_test.go::TestMacResidualScanEmbeddedHelperDirsStayCertain`
+- `internal/residuals/apps_residual_scan_test.go::TestMacResidualScanExcludesEmbeddedHelpersEvenAfterTrash`
 
 Proved: natural red — Selected.Agent 的 bootout 错误放宽了仅按厂商匹配的兄弟应用
 Other 的数据库保护；见 `docs/agent-notes-evidence/2026-11-09-residual-review-red.log`。

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,8 +17,8 @@ type inUseProcess struct {
 	command     string
 }
 
-func inUseProcesses() ([]inUseProcess, bool) {
-	r, ok := RunCommandTree(exec.Command("/bin/ps", "-axo", "pid=,ppid=,comm="), 3*time.Second)
+func inUseProcesses(ctx context.Context) ([]inUseProcess, bool) {
+	r, ok := RunCommandTreeContext(ctx, exec.Command("/bin/ps", "-axo", "pid=,ppid=,comm="), 3*time.Second)
 	if !ok || !r.OK || len(r.Stdout) == 0 || r.Stdout[len(r.Stdout)-1] != '\n' {
 		return nil, false
 	}
@@ -113,7 +114,7 @@ func IsOpen(path string) (bool, bool) {
 	if !ok || r.ExitCode == nil || (*r.ExitCode != 0 && *r.ExitCode != 1) || len(bytes.TrimSpace(r.Stderr)) != 0 || !inUseComplete(r.Stdout) {
 		return false, false
 	}
-	procs, _ := inUseProcesses()
+	procs, _ := inUseProcesses(context.Background())
 	target := inUseCanonical(path)
 	for _, p := range inUsePaths(r.Stdout, inUseExcluded(procs)) {
 		if p == target || (md.IsDir() && strings.HasPrefix(p, target+"/")) {
@@ -144,9 +145,12 @@ func inUseOwningApp(path string, procs []inUseProcess) string {
 	}
 	return ""
 }
-func DetectInUse(paths []string) map[string]InUseBusyInfo {
+func DetectInUseContext(ctx context.Context, paths []string) map[string]InUseBusyInfo {
 	out := make(map[string]InUseBusyInfo)
-	procs, ok := inUseProcesses()
+	if len(paths) == 0 {
+		return out
+	}
+	procs, ok := inUseProcesses(ctx)
 	if !ok {
 		for _, p := range paths {
 			out[p] = InUseBusyInfo{Unknown: true}
@@ -158,7 +162,8 @@ func DetectInUse(paths []string) map[string]InUseBusyInfo {
 			out[p] = InUseBusyInfo{App: app}
 		}
 	}
-	r, ok := RunCommandTree(exec.Command("/usr/sbin/lsof", "-F0n", "-w"), 45*time.Second)
+	// We only need local paths. Resolving unrelated sockets can stall a scan for tens of seconds.
+	r, ok := RunCommandTreeContext(ctx, exec.Command("/usr/sbin/lsof", "-nP", "-F0n", "-w"), 45*time.Second)
 	if !ok || !r.OK || !inUseComplete(r.Stdout) {
 		for _, p := range paths {
 			b := out[p]

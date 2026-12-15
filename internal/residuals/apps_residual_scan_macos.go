@@ -43,7 +43,14 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 	}
 	s := macResidualScan{ctx: ctx, app: app, roots: roots, definition: definition}
 	library := filepath.Join(roots.home, "Library")
-	ids := macAppBundleIDs(ctx, app, evidence.metadata)
+	// A component embedded in A (including a trashed A) can still be in use
+	// by B. We have no complete reverse index proving exclusive ownership.
+	// Use these IDs as exclusions, not as extra application identities.
+	embedded := macEmbeddedBundleIDs(ctx, app, evidence.metadata)
+	var ids []string
+	if platform.ValidBundleID(app.RegistrySubpath) {
+		ids = append(ids, app.RegistrySubpath)
+	}
 	for _, id := range ids {
 		for _, row := range definition.Locations["satellite_dirs"] {
 			confidence := Certain
@@ -165,6 +172,10 @@ func scanMacAppResidualsIn(ctx context.Context, app InstalledApp, roots macResid
 		item.RequiresConfirmation = true
 		s.items = append(s.items, item)
 	}
+	// An embedded ID may also match the main app's satellite suffixes,
+	// display name, vendor-family rules or an associated service. Exclude
+	// those hits before deduplication so Select All cannot reclaim them.
+	s.items = excludeEmbeddedTargets(s.items, embedded, app.RegistrySubpath, definition.Lists["helper_id_suffixes"])
 	// Resolve filesystem aliases before overlap accounting, preserving the first
 	// observation just as the reference does. Never resolve an execution target.
 	seen := map[string]bool{}
@@ -320,11 +331,36 @@ func macBundleSatellite(name, bundleID string, suffixes []string) bool {
 	return false
 }
 
-func macAppBundleIDs(ctx context.Context, app InstalledApp, metadata func(string) (*string, *string)) []string {
-	var ids []string
-	if platform.ValidBundleID(app.RegistrySubpath) {
-		ids = append(ids, app.RegistrySubpath)
+func excludeEmbeddedTargets(items []ResidualItem, embedded []string, primary string, suffixes []string) []ResidualItem {
+	var blocked []ResidualKind
+	for _, item := range items {
+		k := item.Kind
+		name := strings.TrimPrefix(filepath.Base(k.Path), ".")
+		// A missing bundle cannot turn a helper into primary data. Check
+		// the suffix directly: ".helper" is also a six-byte temp suffix.
+		if (k.Type == ResidualFile || k.Type == ResidualDirectory) && primary != "" &&
+			slices.ContainsFunc(suffixes, func(suffix string) bool {
+				return macVendorFamily(name, primary+"."+strings.TrimLeft(suffix, "."))
+			}) {
+			blocked = append(blocked, k)
+			continue
+		}
+		for _, id := range embedded {
+			if macVendorFamily(name, id) || macVendorFamily(k.BundleID, id) || macVendorFamily(k.ServiceLabel, id) || macVendorFamily(filepath.Base(k.ServiceHelper), id) {
+				blocked = append(blocked, k)
+				break
+			}
+		}
 	}
+	return slices.DeleteFunc(items, func(item ResidualItem) bool {
+		return slices.ContainsFunc(blocked, func(k ResidualKind) bool {
+			return residualKey(item.Kind) == residualKey(k) || residualCovers(item.Kind, k) || residualCovers(k, item.Kind)
+		})
+	})
+}
+
+func macEmbeddedBundleIDs(ctx context.Context, app InstalledApp, metadata func(string) (*string, *string)) []string {
+	var ids []string
 	if app.InstallLocation == nil || metadata == nil {
 		return ids
 	}
@@ -357,7 +393,7 @@ func macAppBundleIDs(ctx context.Context, app InstalledApp, metadata func(string
 			return nil
 		}
 		id, _ := metadata(path)
-		if id != nil && platform.ValidBundleID(*id) && !strings.HasPrefix(*id, "org.sparkle-project.") && !slices.ContainsFunc(ids, func(known string) bool { return asciiLower(known) == asciiLower(*id) }) {
+		if id != nil && platform.ValidBundleID(*id) && !strings.EqualFold(*id, app.RegistrySubpath) && !slices.ContainsFunc(ids, func(known string) bool { return asciiLower(known) == asciiLower(*id) }) {
 			ids = append(ids, *id)
 		}
 		return nil

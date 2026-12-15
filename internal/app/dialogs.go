@@ -295,22 +295,17 @@ func (r *Root) confirmInstallOverTask() {
 	if r.closed || r.confirming {
 		return
 	}
-	r.confirming = true
-	r.confirmation = view.ConfirmationDialog{
-		Open: true, Language: r.settings.Language, ID: "update-install", Kind: view.ConfirmInstallUpdate,
-		Title: core.SameText(r.tr("打断当前任务并安装更新？", "Interrupt current work and install the update?")),
-		Body:  core.SameText(r.tr("扫描或清理仍在进行。安装更新会退出应用并中断这些任务。", "A scan or clean is still running. Installing will quit the app and interrupt that work.")),
-	}
-	r.skipAndClean = nil
-	r.accept = func() {
-		if r.updates == nil {
-			return
-		}
-		r.updates.Install(true, true)
-		r.update = r.updates.Snapshot()
-		r.refreshUpdateChrome()
-	}
-	r.changed()
+	r.openConfirmation(view.ConfirmInstallUpdate,
+		core.SameText(r.tr("打断当前任务并安装更新？", "Interrupt current work and install the update?")),
+		core.SameText(r.tr("扫描或清理仍在进行。安装更新会退出应用并中断这些任务。", "A scan or clean is still running. Installing will quit the app and interrupt that work.")),
+		core.Text{}, func() {
+			if r.updates == nil {
+				return
+			}
+			r.updates.Install(true, true)
+			r.update = r.updates.Snapshot()
+			r.refreshUpdateChrome()
+		})
 }
 
 func (r *Root) installMenu() {

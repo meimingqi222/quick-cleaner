@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,20 +71,92 @@ func (c *DiskIndexCache) PruneOrphansKeeping(keep ...VolumeID) (int, error) {
 	if !os.SameFile(rootInfo, opened) {
 		return 0, cacheInvalid("cache root changed during prune")
 	}
-	listing, err := dir.Open(".")
+	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return 0, err
 	}
-	defer listing.Close()
-	entries, err := listing.ReadDir(-1)
-	if err != nil {
-		return 0, err
+	// Discover groups only. Their members and headers must be observed
+	// together under the publisher's lock, including pending sidecars.
+	groups := make(map[string]string)
+	var anonymous []os.DirEntry
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".scan-index-") && diskIndexTemporaryName(name) {
+			anonymous = append(anonymous, entry)
+			continue
+		}
+		stem, _, _ := strings.Cut(name, ".")
+		base, delta := stem+".bin", stem+".delta.bin"
+		if _, known := groups[base]; known {
+			continue
+		}
+		mount, valid := diskIndexMountFromName(base)
+		if !valid {
+			continue
+		}
+		_, retired := diskIndexRetiredName(name)
+		if name == base || name == delta || retired || diskIndexTemporaryName(name) ||
+			diskIndexCoverageNameFor(name, base) || diskIndexCoverageNameFor(name, delta) {
+			groups[base] = mount
+		}
 	}
+	removed, failures := c.pruneEntries(dir, anonymous, keepKeys, keepVolumes)
+	for base, mount := range groups {
+		lockName := base + ".lock"
+		if fi, e := dir.Lstat(lockName); e == nil {
+			if !fi.Mode().IsRegular() || platform.DevEnvStorageIsReparse(fi) {
+				continue
+			}
+		} else if !errors.Is(e, os.ErrNotExist) {
+			failures = append(failures, e)
+			continue
+		}
+		// Never unlink a lock: a waiter could retain the old inode while
+		// a new writer acquires a different one for the same volume.
+		lock, acquired, e := platform.AcquireFileLock(filepath.Join(c.root, lockName))
+		if e != nil {
+			failures = append(failures, e)
+			continue
+		}
+		if !acquired {
+			continue
+		}
+		n, errs := c.pruneLockedVolume(dir, base, mount, keepKeys, keepVolumes)
+		if e := lock.Close(); e != nil {
+			failures = append(failures, e)
+		}
+		removed += n
+		failures = append(failures, errs...)
+	}
+	return removed, errors.Join(failures...)
+}
+
+func (c *DiskIndexCache) pruneLockedVolume(dir *os.Root, base, mount string, keepKeys map[string]struct{}, keepVolumes []VolumeID) (int, []error) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return 0, []error{err}
+	}
+	prefix := strings.TrimSuffix(base, ".bin") + "."
+	group := entries[:0]
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			group = append(group, entry)
+		}
+	}
+	removed, failures := c.pruneEntries(dir, group, keepKeys, keepVolumes)
+	if _, kept := keepKeys[diskIndexPathKey(mount)]; kept {
+		failures = append(failures, c.pruneActiveCoverage(dir, group, VolumeID{Mount: mount})...)
+	}
+	return removed, failures
+}
+
+func (c *DiskIndexCache) pruneEntries(dir *os.Root, entries []os.DirEntry, keepKeys map[string]struct{}, keepVolumes []VolumeID) (int, []error) {
 	now := time.Now()
 	removed := 0
 	var failures []error
-	for _, entry := range entries {
-		name := entry.Name()
+	// ReadDir sorts by name; process retired siblings before their formal base.
+	for i := len(entries) - 1; i >= 0; i-- {
+		name := entries[i].Name()
 		if formal, isRetired := diskIndexRetiredName(name); isRetired {
 			// Never prune a retired backup unless its formal replacement exists:
 			// otherwise a crash mid-replace on Windows would lose the last good base.
@@ -202,14 +275,10 @@ func (c *DiskIndexCache) PruneOrphansKeeping(keep ...VolumeID) (int, error) {
 				removed++
 				delete(diskIndexWrites.watermarks, path)
 				delete(diskIndexWrites.volumes, path)
-				_ = dir.Remove(filepath.Base(path) + ".lock")
 			}
 		}
 	}
-	for _, v := range keepVolumes {
-		failures = append(failures, c.pruneActiveCoverage(dir, entries, v)...)
-	}
-	return removed, errors.Join(failures...)
+	return removed, failures
 }
 
 func (c *DiskIndexCache) pruneActiveCoverage(dir *os.Root, entries []os.DirEntry, keep VolumeID) []error {

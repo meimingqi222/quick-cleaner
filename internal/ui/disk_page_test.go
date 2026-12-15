@@ -107,6 +107,9 @@ func TestDiskPageEventsAreControllerRequests(t *testing.T) {
 	if !tt.HasText("Moved to Recycle Bin (space not freed yet)") {
 		t.Fatal("recycle bytes presented as freed")
 	}
+	if tt.HasText("Confirm Permanent Delete") || !tt.HasText("Move to Recycle Bin") {
+		t.Fatalf("wrong action after toggling the recycle bin: %v", tt.Texts())
+	}
 	if !reflect.DeepEqual(s.Rows, original) {
 		t.Fatal("render mutated rows/selection")
 	}

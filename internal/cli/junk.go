@@ -327,7 +327,7 @@ func scanJunk(ctx context.Context, home string, settings core.Settings, o junkOp
 	for i, item := range items {
 		paths[i] = item.Path
 	}
-	core.ApplyBusy(cats, core.DetectInUse(paths))
+	core.ApplyBusy(cats, core.DetectInUseContext(ctx, paths))
 	items = nil
 	for _, cat := range cats {
 		items = append(items, cat.Items...)

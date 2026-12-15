@@ -1,6 +1,10 @@
 package core
 
-import "github.com/meimingqi222/quick-cleaner/internal/platform"
+import (
+	"context"
+
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
+)
 
 // Busy is display evidence only. It never changes recommendation or
 // selection; the cleaner resolves occupancy per leaf at execution time.
@@ -28,8 +32,12 @@ func (b Busy) Badge() (Text, bool, bool) {
 }
 
 func DetectInUse(paths []string) map[string]Busy {
+	return DetectInUseContext(context.Background(), paths)
+}
+
+func DetectInUseContext(ctx context.Context, paths []string) map[string]Busy {
 	out := make(map[string]Busy)
-	for path, b := range platform.DetectInUse(paths) {
+	for path, b := range platform.DetectInUseContext(ctx, paths) {
 		out[path] = Busy{App: b.App, Open: b.Open, Unknown: b.Unknown}
 	}
 	for _, path := range paths {

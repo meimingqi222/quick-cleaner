@@ -195,13 +195,18 @@ candidates until explicitly classified; name shape alone is never Certain.
 否则厂商前缀会重新认领整个共享目录，并吞掉已经正确匹配的应用专属子目录。
 review_dirs 的精确应用子目录仍可人工选择，orphan_excluded_dirs 整棵排除。
 
-权限标记、入队和最终提权授权共用 residualNeedsElevation：中央模块允许的系统
+2026-12-15 收紧：文件提权接口只能直删，所以授权标记和入队必须先经
+residualUsesPrivilegedRemoval 确认原处置方式已是 Permanent。回收失败不升级为直删。
+独立的明确授权服务移除不变。
+
+其余权限判定沿用 residualNeedsElevation：中央模块允许的系统
 残留路径，或普通安全路径因父目录不可写而需要提权。普通路径仍必须通过冻结身份、
 占用和数据库守卫；不能因为提权而绕过 Dispose 原本施加的活库保护。原有
 「所有非系统白名单路径一律拒绝提权」断言被纠正为允许已复核的普通安全目标，
 受保护根、被替换目标、新鲜数据库的反向断言仍必须拒绝。
 
 - `internal/residuals/apps_residual_scan_test.go::TestMacAppResidualScanExcludesSharedSDKParents`
+- `internal/residuals/apps_residual_clean_test.go::TestMacPrivilegeCannotEscalateTrashToUnlink`
 - `internal/residuals/apps_residual_clean_test.go::TestMacResidualElevationAcceptsPermissionOnlyTarget`
 - `internal/residuals/apps_residual_clean_test.go::TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards`
 - `internal/residuals/apps_residual_clean_test.go::TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation`

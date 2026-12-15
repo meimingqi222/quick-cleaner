@@ -61,13 +61,18 @@ func TestDownloadedSidebarClickConfirmsOnlyWhileATaskIsBusy(t *testing.T) {
 	if r.updates.Snapshot().Status.Kind != core.UpdateDownloaded {
 		t.Fatal("busy click installed before confirmation")
 	}
-	r.resolveConfirmation(r.confirmation.ID, false)
+	firstID := r.confirmation.ID
+	r.resolveConfirmation(firstID, false)
 	if r.confirming || r.updates.Snapshot().Status.Kind != core.UpdateDownloaded {
 		t.Fatal("declining the busy confirmation installed the update")
 	}
 	r.onVersionClick()
 	if !r.confirming {
 		t.Fatal("second busy click did not confirm")
+	}
+	r.resolveConfirmation(firstID, true)
+	if !r.confirming || r.updates.Snapshot().Status.Kind != core.UpdateDownloaded {
+		t.Fatal("stale acceptance from first confirmation installed the update")
 	}
 	r.resolveConfirmation(r.confirmation.ID, true)
 	if s := r.updates.Snapshot(); s.Status.Kind != core.UpdateInstalling || !s.ReadyToQuit {

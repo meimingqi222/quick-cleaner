@@ -52,12 +52,13 @@ jobs:
             run_tests=1
           else
             BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git rev-parse --verify "$BASE" >/dev/null 2>&1; then
-              run_tests=1
-            elif [ -n "$(git diff --name-only "$BASE" HEAD -- tools/regression-notes/)" ]; then
-              run_tests=1
-            else
+            # Skip only when Git confirms a clean diff. A force-push can leave
+            # event.before unavailable even in a full checkout.
+            if [ -n "$BASE" ] && git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1 &&
+               git diff --quiet "$BASE" HEAD -- tools/regression-notes/; then
               run_tests=0
+            else
+              run_tests=1
             fi
           fi
           if [ "$run_tests" -eq 1 ]; then

@@ -76,7 +76,9 @@ func residualLaunchdBootouts(ctx context.Context, items []ResidualItem, owners [
 			continue
 		}
 		for _, label := range all {
-			if booted[label] || !residualLabelOwnedBy(label, needle) {
+			// A namespace prefix is not authority to stop an unselected
+			// helper. Typed services have their own explicit removal path.
+			if booted[label] || !strings.EqualFold(label, needle) {
 				continue
 			}
 			domain := fmt.Sprintf("gui/%d", os.Getuid())

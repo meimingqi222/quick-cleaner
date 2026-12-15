@@ -207,7 +207,8 @@ func TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation
 	item.Rule = &a
 	extension := CertainResidual(ResidualKind{Type: ResidualSystemExtension, BundleID: "com.example.driver"}, ResidualExtensionSource)
 	extension.Rule = &b
-	native := macResidualFixtureCleaner(t.TempDir())
+	trash := t.TempDir()
+	native := macResidualFixtureCleaner(trash)
 	report := cleanMacResidualsWith(context.Background(), []ResidualItem{item, extension}, cleaner.NewCleanProgress(1, 0), map[string]cleaner.SpotCheck{path: cleaner.SpotClear}, native)
 	if report.OK != 0 || len(report.Failed) != 2 || len(report.Manual) != 0 {
 		t.Fatalf("a mixed generation must reject the whole batch: %+v", report)
@@ -216,6 +217,9 @@ func TestMacResidualCleanupRejectsMixedSnapshotsAndAllowsPermissionOnlyElevation
 	report = cleanMacResidualsWith(context.Background(), []ResidualItem{item}, cleaner.NewCleanProgress(1, 0), map[string]cleaner.SpotCheck{path: cleaner.SpotClear}, native)
 	if _, err := os.Lstat(path); !os.IsNotExist(err) || report.OK != 1 || len(report.Failed) != 0 {
 		t.Fatalf("reviewed safe path with permission-only elevation must clean: %+v %v", report, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(trash, filepath.Base(path))); err != nil || string(data) != "retain" {
+		t.Fatalf("recyclable data was not retained in Trash: %v", err)
 	}
 	extension.Rule = &a
 	report = cleanMacResidualsWith(context.Background(), []ResidualItem{extension}, cleaner.NewCleanProgress(0, 0), nil, native)
@@ -258,7 +262,7 @@ func TestMacResidualElevationAcceptsPermissionOnlyTarget(t *testing.T) {
 	if cleaner.IsProtected(path) || cleaner.IsElevatedResidualTarget(path) {
 		t.Fatal("invalid fixture")
 	}
-	item := CertainResidual(ResidualKind{Type: ResidualFile, Path: path}, ResidualCacheDir)
+	item := CertainResidual(ResidualKind{Type: ResidualFile, Path: path}, ResidualCacheDir).ForBundle("com.example.app")
 	native := macResidualFixtureCleaner(t.TempDir())
 	native.needsPrivilege = func(string) bool { return true }
 	called, allowed := false, false
@@ -307,7 +311,7 @@ func TestMacPermissionOnlyElevationKeepsIdentityAndDatabaseGuards(t *testing.T) 
 			} else {
 				sourceFixtureFile(t, path, "original")
 			}
-			item := CertainResidual(ResidualKind{Type: ResidualDirectory, Path: path}, ResidualCacheDir)
+			item := CertainResidual(ResidualKind{Type: ResidualDirectory, Path: path}, ResidualCacheDir).ForBundle("com.example.app")
 			if mode == "replaced" {
 				if err := os.Rename(path, path+".old"); err != nil {
 					t.Fatal(err)
@@ -512,4 +516,34 @@ func TestOwnershipEvidenceMatrixForDisposalRelaxationAndMacScan(t *testing.T) {
 	checkItem(crashSlug, EvidenceNameSlug, cleaner.RecycleBin)
 	checkItem(familyCache, EvidenceVendorFamily, cleaner.RecycleBin)
 	checkItem(declaredBugsnag, EvidenceDeclaredRule, cleaner.RecycleBin)
+}
+
+func TestMacPrivilegeCannotEscalateTrashToUnlink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keep")
+	sourceFixtureFile(t, path, "untouched")
+	k := ResidualKind{Type: ResidualFile, Path: path}
+	for _, item := range []ResidualItem{
+		CertainResidual(k, ResidualAppSupportDir).ForBundle("com.example.app"),
+		CertainResidual(k, ResidualCacheDir).WithEvidence(EvidenceDisplayName),
+		PossibleResidual(k, ResidualLogDir).ForBundle("com.example.app"),
+	} {
+		native := macResidualFixtureCleaner(t.TempDir())
+		native.needsPrivilege = func(string) bool { return true }
+		native.elevated = func(context.Context, []string, func(string) bool) map[string]bool {
+			t.Fatal("attempted permanent removal instead of Trash")
+			return nil
+		}
+		attempted := false
+		native.dispose = func(_ string, mode cleaner.Disposal, _ *cleaner.CleanProgress) cleaner.CleanResult {
+			if mode != cleaner.RecycleBin {
+				t.Fatalf("mode = %v", mode)
+			}
+			attempted = true
+			return cleaner.CleanFailed
+		}
+		report := cleanMacResidualsWith(context.Background(), []ResidualItem{item}, cleaner.NewCleanProgress(1, 0), map[string]cleaner.SpotCheck{path: cleaner.SpotClear}, native)
+		if !attempted || report.OK != 0 || len(report.Failed) != 1 {
+			t.Fatalf("failed recycle: %+v", report)
+		}
+	}
 }

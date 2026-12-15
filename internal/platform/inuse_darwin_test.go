@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"os"
 	"reflect"
 	"testing"
@@ -15,6 +16,15 @@ func TestInUseSpotCheckDirectoryTimeout(t *testing.T) {
 	args, timeout = inUseSpotCheckOptions("/file", false)
 	if !reflect.DeepEqual(args, []string{"-F0n", "/file"}) || timeout != 3*time.Second {
 		t.Fatalf("file options: %v, %v", args, timeout)
+	}
+}
+
+func TestInUseCancelledScanReportsUnknown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	path := t.TempDir()
+	if got := DetectInUseContext(ctx, []string{path})[path]; !got.Unknown {
+		t.Fatalf("cancelled occupancy probe must not report clear: %+v", got)
 	}
 }
 

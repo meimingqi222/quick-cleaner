@@ -4,6 +4,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -121,7 +123,7 @@ func TestOrphanSweepNeverSurfacesFloatingAlert(t *testing.T) {
 // next sweep and the batch is not announced again.
 func TestOrphanSweepKeepsSelectionForUnchangedBatch(t *testing.T) {
 	r, q := testRoot(t)
-	item := orphanFixture("com.example.a", "/Library/Caches/A", 10)
+	item := orphanFixture("com.example.a", t.TempDir(), 10)
 	r.orphanScan = func(context.Context) (*residuals.ResidualScanResult, error) {
 		return &residuals.ResidualScanResult{Scope: residuals.ResidualScopeOrphanLeftovers, Items: []residuals.ResidualItem{item}}, nil
 	}
@@ -179,7 +181,7 @@ func TestFilterTopLevelWatchPathsDropsNestedBundleFiles(t *testing.T) {
 		trash + "/WorkBuddy AI.app/Contents/Frameworks/Electron Framework.framework/Electron Framework",
 		trash + "/WorkBuddy AI.app/Contents/Info.plist",
 		apps + "/OrcaTerm.app/Contents/MacOS/OrcaTerm",
-		utilities + "/Tool.app/Contents/Info.plist",
+		utilities + "/Tool.app/Contents/Helpers/Foo.app/Contents/Info.plist",
 		trash + "/WorkBuddy AI.app",
 		apps + "/OrcaTerm.app",
 		utilities + "/Tool.app",
@@ -193,5 +195,100 @@ func TestFilterTopLevelWatchPathsDropsNestedBundleFiles(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("filtered=%q want=%q", got, want)
+	}
+}
+
+func TestOrphanSweepFollowsReviewedObjectNotIndex(t *testing.T) {
+	r, q := testRoot(t)
+	a, b := t.TempDir(), t.TempDir()
+	items := []residuals.ResidualItem{orphanFixture("com.example.a", a, 20), orphanFixture("com.example.b", b, 10)}
+	r.orphanScan = func(context.Context) (*residuals.ResidualScanResult, error) {
+		return &residuals.ResidualScanResult{Scope: residuals.ResidualScopeOrphanLeftovers, Items: items}, nil
+	}
+	refresh := func() trayLeftover {
+		t.Helper()
+		r.orphanSweep()
+		dispatchNext(t, q)
+		if len(r.trashLeftovers) != 1 {
+			t.Fatalf("expected one orphan row, got %d", len(r.trashLeftovers))
+		}
+		return r.trashLeftovers[0]
+	}
+	refresh().selected[0] = true
+	items = []residuals.ResidualItem{orphanFixture("com.example.b", b, 30), orphanFixture("com.example.a", a, 20)}
+	row := refresh()
+	if row.selected[0] || !row.selected[1] || row.result.Items[1].Kind.Path != a {
+		t.Fatalf("selection moved to another owner after size reorder: %v", row.selected)
+	}
+	items[1].RequiresConfirmation = true
+	row = refresh()
+	if row.selected[0] || row.selected[1] {
+		t.Fatalf("changed confirmation requirements kept approval: %v", row.selected)
+	}
+	row.selected[1] = true
+	if err := os.Rename(a, filepath.Join(b, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(a, 0700); err != nil {
+		t.Fatal(err)
+	}
+	items[1] = orphanFixture("com.example.a", a, 20)
+	items[1].RequiresConfirmation = true
+	if row := refresh(); row.selected[0] || row.selected[1] {
+		t.Fatalf("replacement at the same path inherited approval: %v", row.selected)
+	}
+}
+
+func TestFilterTopLevelWatchPathsLateMainPlist(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "Late.app")
+	roots := watchRootSet([]string{root})
+	// A second FSEvents batch can arrive well after the initial settle timer.
+	if got := filterTopLevelWatchPaths(roots, []string{bundle}); !slices.Equal(got, []string{bundle}) {
+		t.Fatalf("bundle creation: %q", got)
+	}
+	plist := bundle + "/Contents/Info.plist"
+	got := filterTopLevelWatchPaths(roots, []string{
+		bundle + "/Contents/Frameworks/Helper.app/Contents/Info.plist",
+		bundle + "/Contents/Resources/Info.plist",
+		root + "/Other/Contents/Info.plist",
+		plist, plist,
+	})
+	if !slices.Equal(got, []string{bundle}) {
+		t.Fatalf("late main plist should wake just its top-level bundle: %q", got)
+	}
+}
+
+func TestWatchPlistInvalidatesOnlyMatchingCachedBundle(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "Applications")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	roots := watchRootSet([]string{alias})
+	bundle := filepath.Join(alias, "Late.app")
+	other := filepath.Join(alias, "Other.app")
+	cache := platform.AppSnapshotCache{bundle: {}, other: {}}
+	real, err := filepath.EvalSymlinks(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := filterTopLevelWatchPaths(roots, []string{filepath.Join(real, "Late.app/Contents/Info.plist")})
+	invalidateWatchedBundles(cache, roots, events)
+	if _, ok := cache[other]; !ok || len(cache) != 1 {
+		t.Fatalf("expected only unaffected bundle to stay cached: %v", cache)
+	}
+}
+
+func TestOrphanSelectionCannotUpgradeRecycleToPermanent(t *testing.T) {
+	path := t.TempDir()
+	cache := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: path}, residuals.ResidualCacheDir).ForBundle("com.example.a")
+	old := cache.WithEvidence(residuals.EvidenceOrphanHeuristic)
+	previous := trayLeftover{
+		result:   residuals.ResidualScanResult{Items: []residuals.ResidualItem{old}},
+		selected: map[int]bool{0: true},
+	}
+	if got := refreshedOrphanSelection(previous, []residuals.ResidualItem{cache}); got[0] {
+		t.Fatal("stronger evidence silently upgraded a previous selection")
 	}
 }

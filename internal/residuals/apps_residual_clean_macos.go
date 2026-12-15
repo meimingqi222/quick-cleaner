@@ -62,7 +62,7 @@ func cleanMacResidualsWith(ctx context.Context, items []ResidualItem, progress *
 				report.Record(path, progress.Fail(path, cleaner.FailChanged))
 				continue
 			}
-			if residualNeedsElevation(path, native.needsPrivilege) {
+			if residualUsesPrivilegedRemoval(item, native.needsPrivilege) {
 				elevated = append(elevated, path)
 				identities[path] = item.Identity
 				continue

@@ -287,7 +287,11 @@ func (s DiskPage) cleanBar(c *ui.Context, a DiskPageActions) {
 				a.SetRecycleBin(on)
 			}
 			appsPageButton(c, "disk-clear", t.clear, s.Cleaning || a.ClearSelection == nil, false, a.ClearSelection)
-			appsPageButton(c, "disk-confirm", t.confirm, s.Cleaning || !s.CanRequestDelete || a.RequestDeleteSelected == nil, false, a.RequestDeleteSelected).Background(ui.Hex("#ba1a1a")).TextColor(card)
+			label := t.confirm
+			if s.ToRecycleBin {
+				label = productDialogStrings(s.Language).recycle
+			}
+			appsPageButton(c, "disk-confirm", label, s.Cleaning || !s.CanRequestDelete || a.RequestDeleteSelected == nil, false, a.RequestDeleteSelected).Background(ui.Hex("#ba1a1a")).TextColor(card)
 		})
 	})
 }

@@ -189,8 +189,8 @@ func (r *Root) requestResidualClean() {
 		}
 		var owners []string
 		if app != nil {
-			// App-scope items carry no owner; the app's registry subpath is
-			// what its launchd labels (…HealthMonitor, …Updater) are built on.
+			// Only the reviewed app identity is authorized, not every
+			// descendant launchd label under its namespace.
 			owners = append(owners, app.RegistrySubpath)
 		}
 		report := r.cleanResiduals(ctx, slices.Clone(items), p, owners...)

@@ -19,7 +19,8 @@ Status: implemented
 - **计划与执行器严格一致（[apps_residual_clean_windows.go](internal/residuals/apps_residual_clean_windows.go)）**：`dispose` 适配器必须按传入 `Disposal` 分发，不再静默忽略。
 - **跨进程实例锁与卷级索引文件锁（[single_instance_unix.go](internal/platform/single_instance_unix.go)、[disk_index_cache.go](internal/diskindex/disk_index_cache.go)）**：
   - 非 Windows GUI 启动除 MyGo 锁外同步获取 `<dataDir>/QuickCleaner/instance.lock` 排他锁（在 `OnQuit` / `Run` 返回时释放）；
-  - `lockDiskIndexVolumeWrite` 在写路径（`persist` 与 spill 发布）先完成前置校验并确保缓存目录存在后，再附加 `base + ".lock"` 跨进程锁并在锁超时时 fail-closed 返回错误；只读 `Load` 仅持进程内 `lockDiskIndexVolume` 锁，绝不创建或写入任何文件（含 `.lock`）；`PruneOrphansKeeping` 随孤儿卷一并清理 `.lock`。
+  - `lockDiskIndexVolumeWrite` 在写路径（`persist` 与 spill 发布）先完成前置校验并确保缓存目录存在后，再附加 `base + ".lock"` 跨进程锁并在锁超时时 fail-closed 返回错误；只读 `Load` 仅持进程内 `lockDiskIndexVolume` 锁，绝不创建或写入任何文件（含 `.lock`）。正式索引缺失时只读回退到有效的 retired 备份，不抢占仍在发布中的正式路径；下次持锁写入再发布正式索引。
+  - [disk_index_cache_prune.go](internal/diskindex/disk_index_cache_prune.go) 的 `PruneOrphansKeeping` 逐卷非阻塞获取同一写锁，忙则整组跳过，持锁重新枚举后才回收，防止误删先于索引发布的 coverage 文件。保留锁文件，避免旧锁仍有等待者时新建不同 inode 的锁。
 - **日志按崩溃与关闭刷盘（[log.go](internal/core/log.go)）**：去掉逐行 `Sync()`，保留 `0600` 权限与轮转，在 `LogPanic`、日志关闭及 `Root.Close` 时调用 `SyncProductLog`。
 - **消除包级全局 plist reader 状态**：`macResidualEvidence.readPlist` 显式注入替代测试对全局 `launchAgentReader` 的篡改。
 
@@ -38,4 +39,6 @@ Status: implemented
 - `internal/residuals/apps_residual_clean_test.go::TestOwnershipEvidenceMatrixForDisposalRelaxationAndMacScan`
 - `internal/residuals/apps_residual_clean_windows_policy_test.go::TestWindowsResidualExecutorMatchesPlanDisposal`
 - `internal/diskindex/disk_index_cache_test.go::TestDiskIndexCacheReadOnlyLoadNoLockAndWriteLockContention`
+- `internal/diskindex/disk_index_cache_prune_test.go::TestDiskIndexCachePruneSkipsPublishingVolumes`
+- `internal/diskindex/disk_index_test.go::TestDiskIndexCacheRecoversRetiredBaseAndPreservesOnPrune`
 - `internal/platform/file_lock_unix_test.go::TestAcquireFileLockContentionAndUnixSingleInstance`

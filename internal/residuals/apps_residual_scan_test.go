@@ -64,12 +64,7 @@ func TestMacResidualScanComponentsSatellitesAndManualData(t *testing.T) {
 		manual     bool
 	}{
 		"Preferences/com.google.Fixture.plist":                                {Certain, false},
-		"Caches/com.google.Fixture.helper.GPU":                                {Certain, false},
 		"Preferences/ByHost/com.google.Fixture." + uuid + ".plist":            {Certain, false},
-		"Caches/com.google.Fixture.ShipIt." + uuid + ".plist":                 {Certain, false},
-		"Caches/net.component.worker":                                         {Certain, false},
-		"Caches/net.component.appex":                                          {Certain, false},
-		"Caches/net.component.login":                                          {Certain, false},
 		"Containers/com.google.Fixture":                                       {Certain, true},
 		"Group Containers/group.shared.signed":                                {Certain, true},
 		"Application Scripts/group.shared.signed":                             {Certain, true},
@@ -88,6 +83,8 @@ func TestMacResidualScanComponentsSatellitesAndManualData(t *testing.T) {
 	}
 	for _, relative := range []string{
 		"Caches/com.google.Fixture.cn", "Caches/com.google.Fixture.helper.fake", "Caches/net.foreign.app",
+		"Caches/net.component.worker", "Caches/net.component.appex", "Caches/net.component.login",
+		"Caches/com.google.Fixture.helper.GPU", "Caches/com.google.Fixture.ShipIt." + uuid + ".plist",
 		"Caches/org.sparkle-project.Updater", "Group Containers/group.other.unsigned", "WebKit/com.google.Other",
 		"Application Support/CrashReporter/Fixture EditorMonitor_" + uuid + ".plist",
 		"Application Support/CrashReporter/Fixture Editor_bad.plist",
@@ -122,45 +119,44 @@ func TestMacResidualScanComponentsSatellitesAndManualData(t *testing.T) {
 	}
 }
 
-// 拖入废纸篓的 bundle 仍带内嵌 helper：LoginItems 里的 HealthMonitor.app 的
-// bundle ID 必须从 bundle 本体读出来，HTTPStorages/Caches 里的同名数据目录
-// 才是确定归属并进入默认选择；只靠厂商前缀会得到「需确认」项，全部不预选。
-func TestMacResidualScanEmbeddedHelperDirsStayCertain(t *testing.T) {
+// Both the trashed application and another live app may embed the same
+// helper. A positive ID match proves association, not exclusivity.
+func TestMacResidualScanExcludesEmbeddedHelpersEvenAfterTrash(t *testing.T) {
 	roots, snapshot := macResidualFixture(t)
-	appPath := filepath.Join(roots.applications, "CleanMyMac.app")
-	helperID := "com.macpaw.cleanmymac5.healthmonitor"
-	plist := filepath.Join(appPath, "Contents/Library/LoginItems/HealthMonitor.app/Contents/Info.plist")
-	sourceFixtureFile(t, plist, helperID)
+	appPath := filepath.Join(roots.home, ".Trash", "Removed.app")
+	mainID := "com.vendor.Removed"
+	helperID := "com.vendor.removed.healthmonitor"
+	for _, bundle := range []string{appPath, filepath.Join(roots.applications, "StillInstalled.app")} {
+		sourceFixtureFile(t, filepath.Join(bundle, "Contents/Library/LoginItems/Shared.app/Contents/Info.plist"), helperID)
+	}
 	metadata := func(path string) (*string, *string) {
-		if path == plist {
-			return &helperID, nil
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil
 		}
-		return nil, nil
+		id := string(data)
+		return &id, nil
 	}
 	for _, rel := range []string{
-		"HTTPStorages/com.macpaw.CleanMyMac5.HealthMonitor",
-		"Caches/com.macpaw.CleanMyMac5.HealthMonitor",
+		"HTTPStorages/com.vendor.Removed.HealthMonitor",
+		"Caches/com.vendor.Removed.HealthMonitor",
+		"Caches/.com.vendor.removed.healthmonitor.ixL6vL",
+		"Preferences/com.vendor.Removed.HealthMonitor.plist",
+		"Caches/" + mainID,
 	} {
-		sourceFixtureFile(t, filepath.Join(roots.home, "Library", filepath.FromSlash(rel), "payload"), "x")
+		path := filepath.Join(roots.home, "Library", filepath.FromSlash(rel))
+		if filepath.Ext(path) != ".plist" {
+			path = filepath.Join(path, "payload")
+		}
+		sourceFixtureFile(t, path, "x")
 	}
-	app := InstalledApp{ID: "com.macpaw.cleanmymac5", Name: "CleanMyMac", RegistrySubpath: "com.macpaw.cleanmymac5", InstallLocation: &appPath}
+	app := InstalledApp{ID: mainID, Name: "Removed", RegistrySubpath: mainID, InstallLocation: &appPath}
 	result, err := scanMacAppResidualsIn(context.Background(), app, roots, macResidualEvidence{metadata: metadata}, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Items) != 2 {
-		t.Fatalf("items=%+v", result.Items)
-	}
-	for _, item := range result.Items {
-		if item.Confidence != Certain || item.RequiresConfirmation {
-			t.Fatalf("helper data dir lost certainty: %+v", item)
-		}
-		if owner, ok := item.Owner(); !ok || owner != helperID || !residualRelaxDatabaseGuard(item, map[string]bool{helperID: true}) {
-			t.Fatalf("helper data lost its exact writer identity: %+v", item)
-		}
-	}
-	if len(result.DefaultSelection()) != 2 {
-		t.Fatalf("helper leftovers not preselected: %+v", result.DefaultSelection())
+	if len(result.Items) != 1 || result.Items[0].Kind.Path != filepath.Join(roots.home, "Library", "Caches", mainID) || len(result.DefaultSelection()) != 1 {
+		t.Fatalf("only the primary cache may be offered, including Select All: %+v", result.Items)
 	}
 }
 
@@ -454,5 +450,36 @@ func TestMacAppResidualScanExcludesSharedSDKParents(t *testing.T) {
 				t.Fatalf("shared child ownership incorrect: %v", result.Items)
 			}
 		})
+	}
+}
+
+func TestMacEmbeddedTargetsExcludeOverlappingPathsAndServices(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "support")
+	id := "com.vendor.shared"
+	child := filepath.Join(root, id)
+	kinds := []ResidualKind{
+		{Type: ResidualDirectory, Path: root},
+		{Type: ResidualDirectory, Path: child},
+		{Type: ResidualFile, Path: filepath.Join(child, "nested")},
+		{Type: ResidualLaunchService, BundleID: "com.vendor", ServiceLabel: id + ".service"},
+	}
+	var items []ResidualItem
+	for _, k := range kinds {
+		items = append(items, CertainResidual(k, ResidualOther))
+	}
+	if got := excludeEmbeddedTargets(items, []string{id}, "com.vendor.app", nil); len(got) != 0 {
+		t.Fatalf("overlap reintroduced helper targets: %+v", got)
+	}
+}
+
+func TestMacResidualScanNoBundleCannotAuthorizeHelperSuffix(t *testing.T) {
+	roots, snapshot := macResidualFixture(t)
+	app := InstalledApp{RegistrySubpath: "com.vendor.removed"}
+	for _, name := range []string{".com.vendor.removed.helper", "com.vendor.removed.helper", "com.vendor.removed.helper.GPU", ".com.vendor.removed.helper.ixL6vL"} {
+		sourceFixtureFile(t, filepath.Join(roots.home, "Library", "Caches", name, "payload"), "x")
+	}
+	result, err := scanMacAppResidualsIn(context.Background(), app, roots, macResidualEvidence{}, snapshot)
+	if err != nil || len(result.Items) != 0 {
+		t.Fatalf("suffix-only target published: %+v, %v", result.Items, err)
 	}
 }

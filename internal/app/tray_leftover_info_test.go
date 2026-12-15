@@ -65,17 +65,20 @@ func TestTrayLeftoverInfosSeparatesReviewFromAuthorization(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(protected, 0700) })
 		item := residuals.CertainResidual(residuals.ResidualKind{Type: residuals.ResidualDirectory, Path: filepath.Join(protected, "data")}, residuals.ResidualCacheDir)
+		// Only an exact owner's disposable cache may use privileged unlink.
+		// Permissions must never upgrade a recycle-only entry to that mode.
+		exact := item.ForBundle("com.example.gone")
 		r.trashLeftovers = []trayLeftover{{
 			id:     "example",
 			app:    residuals.InstalledApp{ID: "example", Name: "Example"},
-			result: residuals.ResidualScanResult{Items: []residuals.ResidualItem{item}},
+			result: residuals.ResidualScanResult{Items: []residuals.ResidualItem{exact, item}},
 		}}
 		infos := r.trayLeftoverInfos()
-		if len(infos) != 1 || len(infos[0].Entries) != 1 {
+		if len(infos) != 1 || len(infos[0].Entries) != 2 {
 			t.Fatalf("infos=%+v", infos)
 		}
-		if !infos[0].Entries[0].Auth {
-			t.Fatalf("unwritable-parent item missing auth flag: %+v", infos[0].Entries[0])
+		if entries := infos[0].Entries; !entries[0].Auth || entries[1].Auth {
+			t.Fatalf("expected authorization only for the exact owner's cache: %+v", entries)
 		}
 	})
 }

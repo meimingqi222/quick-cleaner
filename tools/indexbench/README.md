@@ -35,5 +35,5 @@ go tool pprof -top /tmp/qc-index.cpu
 
 ```bash
 go test ./tools/indexbench
-go test ./internal/core -run 'TestMacDiskIndex|TestBuildDiscoverySharesFrozenRule|TestMappedDiscoveryFlagsAndTags' -count=1
+go test ./internal/core ./internal/diskindex -run 'TestMacDiskIndex|TestBuildDiscoverySharesFrozenRule|TestMappedDiscoveryFlagsAndTags' -count=1
 ```

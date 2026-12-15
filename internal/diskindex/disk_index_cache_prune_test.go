@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 func diskPruneCache(t *testing.T) (*DiskIndexCache, string) {
@@ -310,5 +312,54 @@ func TestDiskIndexCachePruneRemovesStaleActiveCoverageSidecars(t *testing.T) {
 	}
 	if check2.Scan.Tree.base != nil {
 		t.Cleanup(check2.Scan.Tree.base.mapped.close)
+	}
+}
+
+func TestDiskIndexCachePruneSkipsPublishingVolumes(t *testing.T) {
+	c, _ := diskPruneCache(t)
+	keep := shortTestVolume('P')
+	base, delta := c.Paths(keep)
+	// Coverage is published before its index, so neither header exists yet.
+	publishing := []string{diskIndexCoveragePath(base, 1), diskIndexCoveragePath(delta, 2)}
+	for _, path := range publishing {
+		diskCacheWrite(t, path, []byte("pending"))
+	}
+	orphan := diskPruneGroup(t, c, shortTestVolume('Q').Mount, 31*24*time.Hour)
+	retired := orphan[0] + ".retired-0123456789abcdef"
+	diskCacheWrite(t, retired, []byte("retired"))
+	orphan = append(orphan, retired)
+	free := diskPruneGroup(t, c, shortTestVolume('Z').Mount, 31*24*time.Hour)
+	var held []*platform.FileLock
+	for _, path := range []string{base, orphan[0]} {
+		lock, ok, err := platform.AcquireFileLock(path + ".lock")
+		if err != nil || !ok {
+			t.Fatalf("hold writer lock: %v", err)
+		}
+		t.Cleanup(func() { _ = lock.Close() })
+		held = append(held, lock)
+	}
+	if n, err := c.PruneOrphans(keep); err != nil || n != 1 {
+		t.Fatalf("prune while publishing: n=%d err=%v", n, err)
+	}
+	diskPruneAssert(t, free, false)
+	diskPruneAssert(t, publishing, true)
+	diskPruneAssert(t, orphan, true)
+	for _, lock := range held {
+		if err := lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.Stat(orphan[0] + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.PruneOrphans(keep); err != nil || n != 1 {
+		t.Fatalf("prune after release: n=%d err=%v", n, err)
+	}
+	diskPruneAssert(t, publishing, false)
+	diskPruneAssert(t, orphan, false)
+	after, err := os.Stat(orphan[0] + ".lock")
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("prune removed or replaced the writer lock: %v", err)
 	}
 }

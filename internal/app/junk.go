@@ -76,7 +76,9 @@ func (r *Root) scanJunk() {
 			for i := range all {
 				busyPaths[i] = all[i].Path
 			}
-			busy := core.DetectInUse(busyPaths)
+			// Badges may arrive after a successful scan cancels its worker context.
+			// Tie the probe to app shutdown; armJunkBusy rejects older generations.
+			busy := core.DetectInUseContext(r.ctx, busyPaths)
 			for path, b := range r.runningOwnerBusy(all) {
 				if _, exists := busy[path]; !exists {
 					busy[path] = b
@@ -369,6 +371,7 @@ func (r *Root) selectJunk(mode view.JunkSelection) {
 	if r.job != nil && r.job.mutation || r.confirming {
 		return
 	}
+	r.cancelJunkPrepare()
 	for _, c := range r.junk.Categories {
 		for _, i := range c.Items {
 			if !i.CleanupAvailable() {
@@ -402,6 +405,7 @@ func (r *Root) junkActions() view.JunkPageActions {
 				if c.Category != id {
 					continue
 				}
+				r.cancelJunkPrepare()
 				all := true
 				for _, i := range c.Items {
 					if i.CleanupAvailable() {
@@ -419,6 +423,7 @@ func (r *Root) junkActions() view.JunkPageActions {
 				for _, category := range r.junk.Categories {
 					for _, item := range category.Items {
 						if item.Path == path && item.CleanupAvailable() {
+							r.cancelJunkPrepare()
 							r.junk.Selected[path] = !r.junk.Selected[path]
 							r.junkSummary()
 							return
@@ -435,6 +440,7 @@ func (r *Root) junkActions() view.JunkPageActions {
 				return
 			}
 			if !slices.Contains(r.settings.Whitelist, path) {
+				r.cancelJunkPrepare()
 				r.settings.Whitelist = append(r.settings.Whitelist, path)
 				cleaner.ReloadWhitelist(r.settings.Whitelist)
 				r.save(r.settings)
@@ -449,6 +455,7 @@ func (r *Root) junkActions() view.JunkPageActions {
 			if r.busy() {
 				return
 			}
+			r.cancelJunkPrepare()
 			r.settings.Whitelist = slices.DeleteFunc(r.settings.Whitelist, func(p string) bool { return p == path })
 			cleaner.ReloadWhitelist(r.settings.Whitelist)
 			r.save(r.settings)
@@ -456,6 +463,15 @@ func (r *Root) junkActions() view.JunkPageActions {
 			r.message("已移除该排除项，此路径将在下次扫描后按普通路径处理", "Removed from exclusions — this path will be scanned again next time")
 		},
 		RequestClean: r.requestJunkClean,
+	}
+}
+
+// The owner probe captures a selection. A later user action must invalidate
+// that snapshot even if the UI is idle again when the probe finishes.
+func (r *Root) cancelJunkPrepare() {
+	if r.junk.Preparing {
+		r.junkPrepareSlot.Cancel()
+		r.junk.Preparing = false
 	}
 }
 

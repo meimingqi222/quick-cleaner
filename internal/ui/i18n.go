@@ -14,13 +14,13 @@ const (
 )
 
 type dashboardCopy struct {
-	subtitle, freed, language, ready, standard, admin, fdaGranted, fdaLimited string
-	nav                                                                       [7]string
-	rescan, scanning, cleaning, found, clean, noJunk, start                   string
-	scanningSub, cleaningSub, scanningBlurb, cleanBlurb, idleBlurb, review    string
-	quick                                                                     [4]string
-	appsFound, foundBlurb, freedPill                                          string
-	statusHardware, statusProcesses, statusLive, statusPaused                 string
+	subtitle, freed, language, ready, standard, admin, fdaGranted, fdaLimited            string
+	nav                                                                                  [7]string
+	rescan, scanning, cleaning, found, clean, noJunk, start                              string
+	scanningSub, cleaningSub, recyclingSub, scanningBlurb, cleanBlurb, idleBlurb, review string
+	quick                                                                                [4]string
+	appsFound, foundBlurb, freedPill                                                     string
+	statusHardware, statusProcesses, statusLive, statusPaused                            string
 }
 
 // Copy is ported verbatim from src/ui/i18n/{mod,views}.rs.
@@ -30,7 +30,7 @@ var dashboardChinese = dashboardCopy{
 	nav:    [7]string{"概览扫描", "状态监控", "智能清理", "软件管理", "磁盘透镜", "冗余整理", "文件搜索"},
 	rescan: "重新扫描", scanning: "扫描中…", cleaning: "清理中…", found: "发现可清理内容",
 	clean: "系统很干净", noJunk: "暂无可清理垃圾", start: "点击开始一键智能扫描",
-	scanningSub: "正在检查系统缓存与开发环境残留", cleaningSub: "正在彻底移除选中垃圾",
+	scanningSub: "正在检查系统缓存与开发环境残留", cleaningSub: "正在彻底移除选中垃圾", recyclingSub: "正在移入回收站",
 	scanningBlurb: "正在扫描系统缓存、应用日志、开发依赖产物与临时文件…",
 	cleanBlurb:    "未发现可清理的冗余缓存，系统状态良好。", idleBlurb: "快速扫描系统缓存、开发依赖产物与磁盘占用。",
 	review: "查看详情并清理", quick: [4]string{"一键清理", "卸载分析", "空间透镜", "重复/大文件"},
@@ -44,7 +44,7 @@ var dashboardEnglish = dashboardCopy{
 	nav:    [7]string{"Overview", "Status", "Smart Clean", "Apps", "Disk Lens", "Declutter", "File Search"},
 	rescan: "Rescan", scanning: "Scanning…", cleaning: "Cleaning…", found: "Cleanable Found",
 	clean: "System is Clean", noJunk: "No Junk Found", start: "Click to Start Scan",
-	scanningSub: "Checking system caches and dev leftovers", cleaningSub: "Permanently removing selected items",
+	scanningSub: "Checking system caches and dev leftovers", cleaningSub: "Permanently removing selected items", recyclingSub: "Moving to the Recycle Bin",
 	scanningBlurb: "Scanning system caches, application logs, build artifacts, and temp files…",
 	cleanBlurb:    "No redundant caches found. System is running cleanly.", idleBlurb: "Quickly scan system caches, developer dependencies, and disk usage.",
 	review: "Review & Clean Junk", quick: [4]string{"Clean Junk", "Uninstall", "Storage", "Duplicates/Photos"},

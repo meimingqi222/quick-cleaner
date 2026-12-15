@@ -418,16 +418,25 @@ func (r *Root) requestDiskPathDelete(row view.DiskPageRow) {
 		r.message(fmt.Sprintf("「%s」是受保护的系统路径，不能删除", row.Path), fmt.Sprintf("\"%s\" is a protected system path and cannot be deleted", row.Path))
 		return
 	}
-	dir := row.Node.IsDir
-	detail := disposalDetail(r, r.settings.DeleteToRecycleBin) + "\n\n" + r.tr("请确认它不是正在使用的程序或数据；被占用或受保护的条目会跳过并如实报告。", "Make sure this is not data of a program that is currently running; protected or in-use items are skipped and reported.") + "\n" + r.tr("操作：删除这个文件。", "Operation: delete this file.")
-	if dir {
-		detail = disposalDetail(r, r.settings.DeleteToRecycleBin) + "\n\n" + r.tr("请确认它不是正在使用的程序或数据；被占用或受保护的条目会跳过并如实报告。", "Make sure this is not data of a program that is currently running; protected or in-use items are skipped and reported.") + "\n" + r.tr("操作：删除整个目录及其内容。", "Operation: delete the whole folder and its contents.")
+	scope := r.tr("文件", "File")
+	if row.Node.IsDir {
+		scope = r.tr("整个目录及其内容", "Folder and all its contents")
 	}
-	body := r.tr(fmt.Sprintf("将删除 %s（%s）。", row.Path, core.FmtSize(row.Node.Size)), fmt.Sprintf("%s (%s) will be deleted.", row.Path, core.FmtSize(row.Node.Size)))
-	path := row.Path
-	r.ask(r.tr("确认永久删除", "Confirm permanent deletion"), body+"\n\n"+detail, func() {
-		r.requestDiskDelete([]string{path})
+	body := fmt.Sprintf("%s: %s (%s)", scope, row.Path, core.FmtSize(row.Node.Size))
+	r.askDiskDisposal(r.settings.DeleteToRecycleBin, body, "", func() {
+		r.requestDiskDelete([]string{row.Path})
 	})
+}
+
+func (r *Root) askDiskDisposal(recycle bool, body, scope string, accept func()) {
+	kind, title := view.ConfirmDelete, r.tr("确认永久删除", "Confirm permanent deletion")
+	method := disposalDetail(r, recycle)
+	if recycle {
+		kind, title = view.ConfirmRecycle, r.tr("确认移入回收站", "Confirm move to Recycle Bin")
+		method += r.tr("清空回收站后才会释放空间。", " Space is not reclaimed until the Recycle Bin is emptied.")
+	}
+	caution := r.tr("请确认它不是正在使用的程序或数据；被占用或受保护的条目会跳过并如实报告。", "Make sure this is not data of a program that is currently running; protected or in-use items are skipped and reported.")
+	r.askKind(kind, title, body+"\n\n"+method+"\n"+caution+scope, accept)
 }
 
 // requestSelectedDiskDelete resolves exclusions into removable paths off the UI
@@ -952,6 +961,23 @@ func collectGoneCleanedPaths(ctx context.Context, cancelled func() bool, targets
 	return gone
 }
 
+func (r *Root) diskRecycleResult(report core.CleanReport, cancelled bool) {
+	zh := fmt.Sprintf("已移入回收站 %d 项", report.OK)
+	en := fmt.Sprintf("Moved %d item(s) to the Recycle Bin", report.OK)
+	if report.Skipped > 0 {
+		zh += fmt.Sprintf("；跳过 %d 项", report.Skipped)
+		en += fmt.Sprintf("; %d skipped", report.Skipped)
+	}
+	if failed := len(report.Failed) + len(report.Manual); failed > 0 {
+		zh += fmt.Sprintf("；%d 项未能移入，请检查占用情况和访问权限", failed)
+		en += fmt.Sprintf("; %d failed. Check for files in use and access permissions", failed)
+	}
+	if cancelled {
+		zh, en = "已取消；"+zh, "Cancelled; "+en
+	}
+	r.message(zh, en)
+}
+
 func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarget, size uint64, warning string, finish func(core.CleanReport)) {
 	if len(targets) == 0 || r.job != nil {
 		return
@@ -966,23 +992,14 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 	for i, t := range targets {
 		paths[i] = t.Path
 	}
-	titleZh, titleEn := "确认永久删除选中项", "Confirm permanent deletion"
-	detail := r.tr(
-		fmt.Sprintf("将永久删除 %d 项，释放约 %s 磁盘空间。", len(targets), core.FmtSize(size)),
-		fmt.Sprintf("%d items will be permanently deleted, freeing about %s.", len(targets), core.FmtSize(size)),
-	) + "\n\n" + disposalDetail(r, disposal == cleaner.RecycleBin) + "\n" + r.tr("请确认它不是正在使用的程序或数据；被占用或受保护的条目会跳过并如实报告。", "Make sure this is not data of a program that is currently running; protected or in-use items are skipped and reported.") + confirmScope(r, paths)
-	if action == "declutter" {
-		titleZh, titleEn = "确认移入废纸篓", "Confirm move to Trash"
-		detail = r.tr(fmt.Sprintf("将把 %d 项移入废纸篓。", len(targets)), fmt.Sprintf("%d items will be moved to the Trash.", len(targets))) + "\n\n" + r.tr("移入废纸篓不释放磁盘空间；需要真正释放时再清空废纸篓。移走的条目可从废纸篓恢复。", "Moving to the Trash does not free disk space; empty the Trash to reclaim it. Moved items can be restored from the Trash.") + confirmScope(r, paths)
-	}
-	if warning != "" {
-		detail = warning + "\n\n" + detail
-	}
-	r.ask(r.tr(titleZh, titleEn), detail, func() {
+	accept := func() {
 		p := cleaner.NewCleanProgress(0, 0)
+		r.dashboard.Recycling = disposal == cleaner.RecycleBin
 		if action == "disk" {
 			r.disk.Cleaning = true
-			if len(paths) == 1 {
+			if disposal == cleaner.RecycleBin {
+				r.message(fmt.Sprintf("正在把 %d 项移入回收站…", len(paths)), fmt.Sprintf("Moving %d item(s) to the Recycle Bin…", len(paths)))
+			} else if len(paths) == 1 {
 				r.message(fmt.Sprintf("正在删除 %s…", paths[0]), fmt.Sprintf("Deleting %s…", paths[0]))
 			} else {
 				r.message(fmt.Sprintf("正在批量删除 %d 项…", len(paths)), fmt.Sprintf("Deleting %d selected items…", len(paths)))
@@ -995,10 +1012,13 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 		r.start(true, p, func(context.Context) func() {
 			report := r.cleanArbitrary(targets, disposal, p)
 			return func() {
+				r.dashboard.Recycling = false
 				r.disk.Cleaning = false
 				r.declutter.Cleaning = false
 				r.finishCleanup(action, paths, report, p)
-				if action == "disk" && len(paths) == 1 && !p.Cancelled() {
+				if action == "disk" && disposal == cleaner.RecycleBin {
+					r.diskRecycleResult(report, p.Cancelled())
+				} else if action == "disk" && len(paths) == 1 && !p.Cancelled() {
 					if len(report.Failed)+len(report.Manual) > 0 {
 						r.message(fmt.Sprintf("删除失败：%s（被占用或权限不足）", paths[0]), fmt.Sprintf("Failed to delete %s (in use or access denied)", paths[0]))
 					} else if report.Skipped > 0 {
@@ -1032,7 +1052,20 @@ func (r *Root) requestArbitraryClean(action string, targets []core.ArbitraryTarg
 				finish(report)
 			}
 		})
-	})
+	}
+	if warning != "" {
+		warning += "\n\n"
+	}
+	if action == "declutter" {
+		detail := r.tr(fmt.Sprintf("将把 %d 项移入废纸篓。", len(targets)), fmt.Sprintf("%d items will be moved to the Trash.", len(targets))) + "\n\n" + r.tr("移入废纸篓不释放磁盘空间；需要真正释放时再清空废纸篓。移走的条目可从废纸篓恢复。", "Moving to the Trash does not free disk space; empty the Trash to reclaim it. Moved items can be restored from the Trash.") + confirmScope(r, paths)
+		r.askKind(view.ConfirmRecycle, r.tr("确认移入废纸篓", "Confirm move to Trash"), warning+detail, accept)
+	} else {
+		body := r.tr(fmt.Sprintf("将永久删除 %d 项，释放约 %s 磁盘空间。", len(targets), core.FmtSize(size)), fmt.Sprintf("%d items will be permanently deleted, freeing about %s.", len(targets), core.FmtSize(size)))
+		if disposal == cleaner.RecycleBin {
+			body = r.tr(fmt.Sprintf("将把 %d 项（%s）移入回收站。", len(targets), core.FmtSize(size)), fmt.Sprintf("Move %d item(s) (%s) to the Recycle Bin.", len(targets), core.FmtSize(size)))
+		}
+		r.askDiskDisposal(disposal == cleaner.RecycleBin, warning+body, confirmScope(r, paths), accept)
+	}
 	for _, path := range paths {
 		if cleaner.UnderHomeAppSupport(path) {
 			r.confirmation.AppData = true

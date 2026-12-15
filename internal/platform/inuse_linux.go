@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -55,7 +56,7 @@ func IsOpen(path string) (bool, bool) {
 	}
 	return false, known
 }
-func DetectInUse(paths []string) map[string]InUseBusyInfo {
+func DetectInUseContext(_ context.Context, paths []string) map[string]InUseBusyInfo {
 	out := make(map[string]InUseBusyInfo)
 	for p, s := range SpotCheckInUse(paths) {
 		if s != InUseClear {

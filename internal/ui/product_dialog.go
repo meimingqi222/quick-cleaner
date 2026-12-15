@@ -21,6 +21,7 @@ const (
 	ConfirmInstallHelper
 	ConfirmInstallUpdate
 	ConfirmCloseApps
+	ConfirmRecycle
 )
 
 // ConfirmationDialog carries presentation only. ID identifies the controller's
@@ -104,8 +105,10 @@ func (s ConfirmationDialog) Render(c *ui.Context, a ConfirmationDialogActions) {
 		return
 	}
 	t := productDialogStrings(s.Language)
-	label, neutral := t.delete, false
+	label, neutral, warning := t.delete, false, t.warning
 	switch s.Kind {
+	case ConfirmRecycle:
+		label, warning = t.recycle, t.recycleWarning
 	case ConfirmReleaseCache:
 		label = t.release
 		if s.Force {
@@ -151,7 +154,7 @@ func (s ConfirmationDialog) Render(c *ui.Context, a ConfirmationDialogActions) {
 			}
 		}
 		if s.AppData {
-			ui.Text(c, t.warning).FontSize(12).Padding(8, 12).Radius(6).Background(ui.Hex("#ffdad6")).TextColor(ui.Hex("#ba1a1a")).Border(1, ui.Hex("#ba1a1a"))
+			ui.Text(c, warning).FontSize(12).Padding(8, 12).Radius(6).Background(ui.Hex("#ffdad6")).TextColor(ui.Hex("#ba1a1a")).Border(1, ui.Hex("#ba1a1a"))
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Padding(8, 0, 0, 0).Children(func() {
 			var cancel, accept func()

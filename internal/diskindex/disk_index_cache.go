@@ -268,9 +268,9 @@ func (c *DiskIndexCache) loadBase(loadPath, formalBase, delta string, volume Vol
 	return out, nil
 }
 
-// recoverRetiredBase restores the newest valid retired base when a crash
-// happened between renaming the active base aside and publishing its replacement
-// on Windows.
+// recoverRetiredBase reads the newest valid backup without promoting it.
+// A missing base may be a live Windows replacement rather than a crash.
+// Only a subsequent locked writer may publish a new formal base.
 func (c *DiskIndexCache) recoverRetiredBase(base, delta string, volume VolumeID) (*LoadedDiskIndex, error) {
 	dir := filepath.Dir(base)
 	baseName := filepath.Base(base)
@@ -310,10 +310,6 @@ func (c *DiskIndexCache) recoverRetiredBase(base, delta string, volume VolumeID)
 	}
 	if bestPath == "" {
 		return nil, os.ErrNotExist
-	}
-	if renameErr := os.Rename(bestPath, base); renameErr == nil {
-		_ = syncDiskIndexDirectory(base)
-		return c.loadBase(base, base, delta, volume)
 	}
 	return c.loadBase(bestPath, base, delta, volume)
 }
