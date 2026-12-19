@@ -368,6 +368,13 @@ func TestExecuteJunkLeavesRunningOwnerCachesOutUnlessAskedToClose(t *testing.T) 
 	oldFind, oldClose := findRunningApps, closeRunningApps
 	t.Cleanup(func() { findRunningApps, closeRunningApps = oldFind, oldClose })
 	cache := filepath.Join(t.TempDir(), "chrome-cache")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cached := filepath.Join(cache, "data.bin")
+	if err := os.WriteFile(cached, []byte("cachedata"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	items := []core.ScanItem{{Path: cache, Size: 9, Owner: &core.AppOwner{Name: core.SameText("Chrome"), Processes: []string{"chrome.exe"}}}}
 	findRunningApps = func([]core.ScanItem) []core.RunningApp {
 		return []core.RunningApp{{Name: core.SameText("Chrome"), Paths: []string{cache}}}
@@ -384,5 +391,13 @@ func TestExecuteJunkLeavesRunningOwnerCachesOutUnlessAskedToClose(t *testing.T) 
 	r = executeJunk(context.Background(), items, []bool{true}, 9, true)
 	if closed != 1 || len(r.RunningApps) != 1 || !r.RunningApps[0].Closed || !r.RunningApps[0].StillRunning {
 		t.Fatalf("with --close-apps: closed=%d report=%+v", closed, r)
+	}
+	// The stub close leaves Chrome running: its cache must stay out of the
+	// cleanup (owner gate), not be deleted around by per-leaf execution.
+	if r.Skipped != 1 {
+		t.Fatalf("still-running owner cache not skipped: %+v", r)
+	}
+	if _, err := os.Stat(cached); err != nil {
+		t.Fatalf("still-running owner cache was touched: %v (%+v)", err, r)
 	}
 }

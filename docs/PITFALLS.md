@@ -1586,7 +1586,7 @@ Paths: `internal/platform/inuse_windows.go`, `internal/platform/occupancy_window
 
 - **防护**：`scanDirLocks` 批量 1024、8 路并行排他打开，预算 16384 项 / 5 秒；不可读、链接、特殊文件与超过预算仍返回已知=false；同一批里找到锁时以锁为准。共享冲突必须在排除本进程所有并发探测句柄后复核，否则硬链接会相互制造假锁。`platform.OccupancyOwners` 与 `platform.FindLockedCacheOwners` 只复用 Restart Manager 做**只读归属/提示**，系统/其他用户/关键进程与本程序进程树绝不授予结束权限。清理完成后不再展示逐行跳过账单，改用顶部正向成果条 `JunkCleanBanner` 汇总，仅真实错误进入默认折叠的 `FailedDetails`。
 
-- **禁止回退**：不能把 `len(locked)==0 && unknown` 改成 clear 或让超预算 `OpTree` 继续删除；不能把归属探测接到删除授权；不能给非缓存目标新增绕过分类的结束进程入口（P66）；不能把 Restart Manager 探测放到 UI 主线程；不能恢复清理后数十行的跳过账单面板。
+- **禁止回退**：不能把 `len(locked)==0 && unknown` 改成 clear 或让超预算 `OpTree` 在无 owner 闸门与逐叶执行时继续删除（用户显式确认的任意删除与 junk owner-gated 永久 OpTree 除外，见 note Addendum 2026-12-19）；不能把归属探测接到删除授权；不能给非缓存目标新增绕过分类的结束进程入口（P66）；不能把 Restart Manager 探测放到 UI 主线程；不能恢复清理后数十行的跳过账单面板。
 
 - **测试**：`TestWindowsDirectoryProbeCoversLargeUnlockedTrees`、`TestWindowsProbeDoesNotMistakeHardlinksForExternalLocks`、`TestOccupancyOwnersReportsTheLockingProcess`、`TestJunkDetailsSeparateSkippedInUseFromRealFailures`、`TestJunkPageExclusionsFailuresAndLocalization`、`TestCacheReleaseFailureTreatsSystemOwnersAsSkipped`。
 
@@ -1647,11 +1647,11 @@ Paths: `internal/platform/remove_windows.go`, `internal/core/cleaner_targets.go`
 
 - **根因**：`CleanTargets` 先对目标做整体占用探测，Busy/Unknown 就整目标失败。另一方面，先探测再 `os.Remove` 有时间窗口，`DeleteFile` 还会删掉别人以 `FILE_SHARE_DELETE` 打开的文件。`DeleteTree` 把「子项未删」的父目录记成 `FailOther`，按文件跳过后会把普通占用变成红色失败。
 
-- **防护**：`platform.RemoveFileExclusive` 以共享模式 0、DELETE 权限打开再设置删除标记：打开本身就是占用检查，没有探测与删除之间的窗口，也拒绝共享删除句柄。`leafOccupancyGate` 只对 Windows 上永久处置的 `OpContents` / `OpFile` 跳过整体探测；`OpTree`（依赖树、构建目录）仍整体判断，避免运行中的项目留下半删的依赖。父目录用 `failParent` 按子项分类：全是占用/未确认则记为跳过，任一真实错误则记为失败，且不重复计数。macOS 没有共享模式，仍按目标整体判断。
+- **防护**：`platform.RemoveFileExclusive` 以共享模式 0、DELETE 权限打开再设置删除标记：打开本身就是占用检查，没有探测与删除之间的窗口，也拒绝共享删除句柄。`leafOccupancyGate` 只对 Windows 上永久处置的 `OpContents` / `OpFile` 跳过整体探测；`OpTree`（依赖树、构建目录）永久处置在调用方 owner 闸门（GUI/CLI 排除或关闭仍在运行的 owner）之后也跳过整体探测、逐叶执行，owner 未关时整个目标不进入 `CleanTargets`，避免运行中的项目留下半删的依赖；回收站 `OpTree` 仍整体移动、只拦已确证的锁。父目录用 `failParent` 按子项分类：全是占用/未确认则记为跳过，任一真实错误则记为失败，且不重复计数。macOS 没有共享模式，仍按目标整体判断。
 
-- **禁止回退**：不能把 `RemoveFileExclusive` 的共享模式放宽或改回 `os.Remove`；不能让 `OpTree` 或回收站处置走按文件模式；不能恢复「有子项失败就记 FailOther」；不能对父目录再次累加 Failed/Ignored。
+- **禁止回退**：不能把 `RemoveFileExclusive` 的共享模式放宽或改回 `os.Remove`；不能让未过 owner 闸门的 `OpTree` 或回收站处置走按文件模式（显式任意删除与 owner-gated junk 永久 `OpTree` 的逐叶执行除外，见 note Addendum 2026-12-19）；不能恢复「有子项失败就记 FailOther」；不能对父目录再次累加 Failed/Ignored。
 
-- **测试**：`TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`、`TestContentsCleanupSkipsOnlyLockedLeaves`、`TestFailParentPrefersRealErrorsOverSkips`、`TestTreeTargetsKeepWholeTargetOccupancyGate`、`TestJunkLockAfterScanIsSkippedWithoutFailure`，红绿证据见 Note。
+- **测试**：`TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`、`TestContentsCleanupSkipsOnlyLockedLeaves`、`TestFailParentPrefersRealErrorsOverSkips`、`TestTreePermanentCleanupSkipsOnlyLockedLeaves`、`TestTreePermanentCleanupDeletesPastProbeBudget`、`TestTreeRecycleUnknownAttemptGate`、`TestJunkLockAfterScanIsSkippedWithoutFailure`，红绿证据见 Note。
 
 ---
 

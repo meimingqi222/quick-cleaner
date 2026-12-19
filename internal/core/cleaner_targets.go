@@ -128,6 +128,12 @@ func CleanTargets(selected []CleanTarget, p *cleaner.CleanProgress) CleanReport 
 			// Every file is deleted through an exclusive open that refuses a
 			// held file; a whole-target verdict would only forfeit the rest.
 			occupancy = cleaner.SpotClear
+		case recycleUnknownAttempt(t, occupancy):
+			// A lock the probe actually found (SpotBusy) still refuses the
+			// tree below; only the over-budget "unknown" verdict falls
+			// through to the whole-tree Shell move, whose completion step
+			// verifies the root is gone.
+			occupancy = cleaner.SpotClear
 		case !known:
 			occupancy = cleaner.SpotUnknown
 		}
@@ -235,12 +241,25 @@ func CleanTargets(selected []CleanTarget, p *cleaner.CleanProgress) CleanReport 
 
 // leafOccupancyGate reports targets whose occupancy is enforced per file by
 // platform.RemoveFileExclusive instead of a whole-target probe. Only Windows
-// has share modes. Only contents and single files qualify: a partly emptied
-// cache is still valid, while a partly deleted dependency tree (OpTree) under
-// a running project is broken, so trees keep the all-or-nothing gate.
+// has share modes. Contents and single files qualify because a partly emptied
+// cache is still valid. OpTree permanent targets qualify only behind the
+// caller-side owner gate (GUI/CLI exclude targets of still-running owners
+// before CleanTargets): a partly deleted dependency tree under a running
+// project is broken, but a whole-tree probe dead-ends every tree past its
+// budget even with the owner gone, while held leaves refuse the exclusive
+// open and stay reported.
 func leafOccupancyGate(t CleanTarget) bool {
 	return runtime.GOOS == "windows" && t.Disposal == cleaner.Permanent &&
-		(t.Operation.Kind == OpContents || t.Operation.Kind == OpFile)
+		(t.Operation.Kind == OpContents || t.Operation.Kind == OpFile || t.Operation.Kind == OpTree)
+}
+
+// recycleUnknownAttempt reports whether an over-budget "unknown" verdict may
+// fall through to the whole-tree Shell move for a recycled OpTree. A lock the
+// probe actually found (SpotBusy) never qualifies, so recycling keeps its
+// known-lock gate and never goes per-file.
+func recycleUnknownAttempt(t CleanTarget, occupancy cleaner.SpotCheck) bool {
+	return runtime.GOOS == "windows" && t.Operation.Kind == OpTree &&
+		t.Disposal == cleaner.RecycleBin && occupancy == cleaner.SpotUnknown
 }
 
 func targetFailInfo(path string, failures []cleaner.CleanFailure, reasons map[string]cleaner.FailReason) cleaner.TargetFailInfo {

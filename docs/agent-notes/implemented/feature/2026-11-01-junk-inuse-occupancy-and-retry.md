@@ -152,7 +152,13 @@ Proved: 修复前 focused 测试得到 skipped=2 failed=0，实际应为 1/1，�
 - `internal/platform/remove_windows_test.go::TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`
 - `internal/core/cleaner_leaf_windows_test.go::TestContentsCleanupSkipsOnlyLockedLeaves`
 - `internal/core/cleaner_leaf_windows_test.go::TestFailParentPrefersRealErrorsOverSkips`
-- `internal/core/cleaner_leaf_windows_test.go::TestTreeTargetsKeepWholeTargetOccupancyGate`
+- `internal/core/cleaner_leaf_windows_test.go::TestExplicitArbitraryPermanentTreeSkipsOnlyLockedLeaves`
+- `internal/core/cleaner_leaf_windows_test.go::TestExplicitArbitraryLargeTreeDeletesPastProbeBudget`
+- `internal/core/cleaner_leaf_windows_test.go::TestExplicitArbitraryRecycleKeepsKnownLockGate`
+- `internal/core/cleaner_leaf_windows_test.go::TestTreePermanentCleanupSkipsOnlyLockedLeaves`
+- `internal/core/cleaner_leaf_windows_test.go::TestTreePermanentCleanupDeletesPastProbeBudget`
+- `internal/core/cleaner_leaf_windows_test.go::TestTreeRecycleUnknownAttemptGate`
+- `internal/cli/cli_test.go::TestExecuteJunkLeavesRunningOwnerCachesOutUnlessAskedToClose`
 - `internal/cli/cli_test.go::TestJunkSelectionRequiresFreshExactEligibleTarget`
 - `internal/core/inuse_test.go::TestSplitFailuresKeepsRealErrorsInMixedTargets`
 - `internal/ui/junk_test.go::TestJunkPageSelectionAndIndependentActions`
@@ -207,3 +213,31 @@ Pitfalls checked: P15（活库闸门保留在 `cleanFileFamilies` / `CleanPath`�
 （未新增结束进程入口；`OpTree` 仍整体判断，不靠结束进程绕过分类）、P84/P85/P88
 不变；P117 注明探测已退出扫描期；P118 叶子计数保持；P119 改写为「占用只是提示」；
 新增 P120 按文件独占删除。
+
+## Addendum 2026-12-19：显式任意删除与 junk OpTree 是两种合同
+
+磁盘透镜/冗余整理的任意删除（`CleanArbitraryItems`）曾共用整树
+`SpotCheckInUse`：超过 16384 项探测预算的树永久得到 Unknown，按
+`FailUnverified` 整树跳过，哪怕没有任何进程占用也删不掉。P120 禁止
+OpTree 与回收站走按文件模式，语境是 `CleanTargets` 的 junk 规则目标
+（依赖树完整性、整树回收还原），不应外推到用户显式选中确切路径并确认、
+且已冻结身份与保护复核的任意删除。
+
+决策（三层分离，探测预算只做提示不做授权）：① owner 状态由调用方闸门
+处理（GUI/CLI 排除或关闭仍在运行的 owner，CLI 在 `--close-apps` 后仍在
+运行的应用同样剔除）；② 执行授权在叶子：Windows 永久删除跳过整树探测、
+逐叶独占删除，锁住/未确认叶子保留并报告，无时间窗；③ 部分删除语义按
+处置：junk OpTree 永久删除在 owner 闸门之后同样逐叶（`leafOccupancyGate`
+扩含 OpTree），回收站保持整树 Shell 移动，已知 Busy 拦截、Unknown 尝试
+移动并以根路径消失校验。显式任意删除（`CleanArbitraryItemsLeafGated`）
+同理走②③。非 Windows 无共享模式，保持整树探测；来源安装恢复的
+`CleanArbitraryItems` 保持原样。
+
+代价：owner 已关后显式/junk 树可能绕开意外被锁叶子部分删除（根目录
+保留并如实报告）；owner 未关时目标根本不进入执行层，半删依赖树的风险
+由调用方闸门而非整树探测承担。
+
+Proved: 某含 63,502 个文件、无占用进程的真实用户目录探针红跑
+ `IsOpen known=false`、`SpotUnknown`，其下 6 文件子目录为 Clear；
+任意删除与 junk OpTree 的逐叶、超预算、回收已知锁三组新测试绿跑，
+CLI 仍在运行应用的缓存保持不动。

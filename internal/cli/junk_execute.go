@@ -64,6 +64,29 @@ func executeJunk(ctx context.Context, items []core.ScanItem, selected []bool, by
 	if closeApps && len(apps) > 0 {
 		still = closeRunningApps(apps, p.Cancelled)
 	}
+	// Owner gate: targets of apps that did not quit stay out, exactly like
+	// the !closeApps left-out above. CleanTargets' per-leaf execution relies
+	// on this gate instead of a whole-tree occupancy probe.
+	if len(still) > 0 {
+		stillNames := make(map[string]bool, len(still))
+		for _, s := range still {
+			stillNames[s.Get(core.English)] = true
+		}
+		for _, app := range apps {
+			if stillNames[app.Name.Get(core.English)] {
+				for _, path := range app.Paths {
+					leftOut[path] = true
+				}
+			}
+		}
+		kept := targets[:0]
+		for _, target := range targets {
+			if !leftOut[target.Path] {
+				kept = append(kept, target)
+			}
+		}
+		targets = kept
+	}
 	for _, app := range apps {
 		name := app.Name.Get(core.English)
 		stays := false

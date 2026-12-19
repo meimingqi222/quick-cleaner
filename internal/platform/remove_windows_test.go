@@ -13,6 +13,34 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// The verified delete must refuse a file whose size or mtime moved after
+// enumeration, and delete the file when both still match.
+func TestRemoveFileExclusiveVerifiedKeepsChangedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file.bin")
+	if err := os.WriteFile(path, []byte("cache"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveFileExclusiveVerified(path, info.Size()+1, info.ModTime().Unix()); !errors.Is(err, ErrIdentityChanged) {
+		t.Fatalf("size mismatch err=%v, want ErrIdentityChanged", err)
+	}
+	if err := RemoveFileExclusiveVerified(path, info.Size(), info.ModTime().Unix()+1); !errors.Is(err, ErrIdentityChanged) {
+		t.Fatalf("mtime mismatch err=%v, want ErrIdentityChanged", err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("changed file was deleted: %v", err)
+	}
+	if err := RemoveFileExclusiveVerified(path, info.Size(), info.ModTime().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("verified file remains: %v", err)
+	}
+}
+
 func TestRemoveFileExclusiveWaitsForOwnHardlinkProbe(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(path, []byte("cache"), 0600); err != nil {

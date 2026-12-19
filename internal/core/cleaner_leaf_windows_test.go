@@ -92,25 +92,160 @@ func TestFailParentPrefersRealErrorsOverSkips(t *testing.T) {
 	}
 }
 
-// Whole trees (node_modules, target/) stay all-or-nothing: a partly deleted
-// dependency tree under a running project is worse than an untouched one.
-func TestTreeTargetsKeepWholeTargetOccupancyGate(t *testing.T) {
+// Explicit arbitrary deletion (disk lens) is not a junk OpTree target: the
+// user picked this exact folder and confirmed it, so permanent disposal goes
+// leaf by leaf and only the held leaf (and its ancestors) stay.
+func TestExplicitArbitraryPermanentTreeSkipsOnlyLockedLeaves(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "picked")
+	free := []string{filepath.Join(dir, "a.bin"), filepath.Join(dir, "sub", "d.bin")}
+	held := filepath.Join(dir, "sub", "c.bin")
+	for _, path := range append(free, held) {
+		writeLeaf(t, path)
+	}
+	target := CaptureArbitraryTarget(dir)
+	f, err := os.Open(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	report := CleanArbitraryItemsLeafGated([]ArbitraryTarget{target}, cleaner.Permanent, cleaner.NewCleanProgress(0, 0))
+
+	for _, path := range free {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("unlocked leaf kept: %s (%v)", path, err)
+		}
+	}
+	if _, err := os.Lstat(held); err != nil {
+		t.Fatalf("held leaf was deleted: %v", err)
+	}
+	if report.OK != 0 {
+		t.Fatalf("partly held tree reported fully deleted: %+v", report)
+	}
+}
+
+// A tree past the 16384-entry occupancy probe budget used to dead-end as
+// "unknown" forever; explicit permanent deletion must not consult that probe.
+func TestExplicitArbitraryLargeTreeDeletesPastProbeBudget(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "large")
+	// 170 dirs x 100 files = 17,000 leaves, over the probe budget.
+	for d := 0; d < 170; d++ {
+		sub := filepath.Join(dir, "sub"+string(rune('A'+d/26))+string(rune('A'+d%26)))
+		for i := 0; i < 100; i++ {
+			writeLeaf(t, filepath.Join(sub, "f"+string(rune('0'+i/10))+string(rune('0'+i%10))))
+		}
+	}
+	target := CaptureArbitraryTarget(dir)
+	p := cleaner.NewCleanProgress(0, 0)
+	report := CleanArbitraryItemsLeafGated([]ArbitraryTarget{target}, cleaner.Permanent, p)
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("large explicit tree survived (%v): %+v", err, report)
+	}
+	if got := p.Snapshot().Files; got != 17000 {
+		t.Fatalf("deleted files = %d, want 17000", got)
+	}
+}
+
+// Recycling stays a whole-tree Shell move: a lock the probe actually found
+// still refuses the target instead of moving the unlocked leaves around it.
+func TestExplicitArbitraryRecycleKeepsKnownLockGate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "picked")
+	free := filepath.Join(dir, "a.bin")
+	held := filepath.Join(dir, "held.bin")
+	writeLeaf(t, free)
+	writeLeaf(t, held)
+	target := CaptureArbitraryTarget(dir)
+	f, err := os.Open(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	report := CleanArbitraryItemsLeafGated([]ArbitraryTarget{target}, cleaner.RecycleBin, cleaner.NewCleanProgress(0, 0))
+
+	for _, path := range []string{free, held} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("known-locked recycle moved %s: %v", path, err)
+		}
+	}
+	if report.OK != 0 {
+		t.Fatalf("known-locked recycle reported success: %+v", report)
+	}
+}
+
+// Junk OpTree permanent targets are owner-gated by the caller (GUI/CLI
+// exclude still-running owners), then deleted leaf by leaf: a held leaf
+// stays and is reported as a pure skip instead of forfeiting the tree, and
+// an over-budget tree no longer dead-ends as "unknown".
+func TestTreePermanentCleanupSkipsOnlyLockedLeaves(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tree")
 	free := filepath.Join(dir, "a.bin")
 	held := filepath.Join(dir, "held.bin")
 	writeLeaf(t, free)
 	writeLeaf(t, held)
 	target := leafFixtureTarget(t, dir, Operation{Kind: OpTree})
-	if leafOccupancyGate(target) {
-		t.Fatal("tree target routed to per-leaf cleanup")
+	if !leafOccupancyGate(target) {
+		t.Fatal("owner-gated permanent tree not routed to per-leaf cleanup")
 	}
 	f, err := os.Open(held)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	CleanTargets([]CleanTarget{target}, cleaner.NewCleanProgress(2, 0))
-	if _, err := os.Lstat(free); err != nil {
-		t.Fatalf("tree partially deleted around a lock: %v", err)
+	report := CleanTargets([]CleanTarget{target}, cleaner.NewCleanProgress(2, 0))
+	if _, err := os.Lstat(free); !os.IsNotExist(err) {
+		t.Errorf("unlocked leaf kept: %s (%v)", free, err)
+	}
+	if _, err := os.Lstat(held); err != nil {
+		t.Fatalf("held leaf was deleted: %v", err)
+	}
+	if len(report.FailInfo) != 1 || report.FailInfo[0].Reason != cleaner.FailInUse ||
+		report.FailInfo[0].FailedLeaves == 0 || report.FailInfo[0].SkippedLeaves != report.FailInfo[0].FailedLeaves {
+		t.Fatalf("locked leaf not reported as a pure skip: %+v", report.FailInfo)
+	}
+}
+
+func TestTreePermanentCleanupDeletesPastProbeBudget(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "large-tree")
+	for d := 0; d < 170; d++ {
+		sub := filepath.Join(dir, "sub"+string(rune('A'+d/26))+string(rune('A'+d%26)))
+		for i := 0; i < 100; i++ {
+			writeLeaf(t, filepath.Join(sub, "f"+string(rune('0'+i/10))+string(rune('0'+i%10))))
+		}
+	}
+	target := leafFixtureTarget(t, dir, Operation{Kind: OpTree})
+	p := cleaner.NewCleanProgress(0, 0)
+	report := CleanTargets([]CleanTarget{target}, p)
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("large junk tree survived (%v): %+v", err, report)
+	}
+	if got := p.Snapshot().Files; got != 17000 {
+		t.Fatalf("deleted files = %d, want 17000", got)
+	}
+}
+
+// Recycling an OpTree keeps its known-lock gate and never goes per-file; only
+// the over-budget "unknown" verdict attempts the whole-tree move.
+func TestTreeRecycleUnknownAttemptGate(t *testing.T) {
+	tree := CleanTarget{Operation: Operation{Kind: OpTree}, Disposal: cleaner.RecycleBin}
+	if leafOccupancyGate(tree) {
+		t.Fatal("recycle tree routed to per-leaf cleanup")
+	}
+	for _, tc := range []struct {
+		occupancy cleaner.SpotCheck
+		want      bool
+	}{
+		{cleaner.SpotUnknown, true},
+		{cleaner.SpotBusy, false},
+		{cleaner.SpotClear, false},
+	} {
+		if got := recycleUnknownAttempt(tree, tc.occupancy); got != tc.want {
+			t.Errorf("recycleUnknownAttempt(OpTree, %v) = %v, want %v", tc.occupancy, got, tc.want)
+		}
+	}
+	permanent := tree
+	permanent.Disposal = cleaner.Permanent
+	if recycleUnknownAttempt(permanent, cleaner.SpotUnknown) {
+		t.Error("permanent tree treated as recycle attempt")
 	}
 }

@@ -12,6 +12,11 @@ import (
 )
 
 func ioFailReason(err error) FailReason {
+	if errors.Is(err, platform.ErrIdentityChanged) {
+		// The file changed after enumeration (e.g. actively appended);
+		// keep it and report as in use, like an unchecked leaf.
+		return FailInUse
+	}
 	if runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33)) || errors.Is(err, syscall.Errno(1224))) {
 		return FailInUse
 	}
@@ -30,8 +35,8 @@ func isDirNotEmpty(err error) bool {
 
 func removeWithReadonlyRetry(path string, remove func(string) error) error {
 	err := remove(path)
-	if err == nil {
-		return nil
+	if err == nil || errors.Is(err, platform.ErrIdentityChanged) {
+		return err
 	}
 	if md, statErr := os.Lstat(path); statErr == nil && !IsLink(md) && md.Mode().Perm()&0200 == 0 {
 		_ = os.Chmod(path, md.Mode().Perm()|0200)
@@ -68,11 +73,27 @@ func CleanFile(path string, size uint64, p *CleanProgress) CleanResult {
 // Regular files go through the exclusive delete: on Windows that is the
 // per-leaf occupancy gate which lets a target clean around locked files.
 func cleanFile(path string, size uint64, p *CleanProgress) CleanResult {
+	return cleanFileRemove(path, size, p, platform.RemoveFileExclusive)
+}
+
+// cleanFileVerified deletes an enumerated file only if the handle opened for
+// deletion still matches the enumerated size/mtime, fusing the bindings
+// recheck into the delete instant instead of a separate path-based stat.
+func cleanFileVerified(f cleanEntry, p *CleanProgress) CleanResult {
+	if !f.hasIdentity {
+		return cleanFile(f.path, f.size, p)
+	}
+	return cleanFileRemove(f.path, f.size, p, func(path string) error {
+		return platform.RemoveFileExclusiveVerified(path, f.identity.length, f.identity.mtime)
+	})
+}
+
+func cleanFileRemove(path string, size uint64, p *CleanProgress, remove func(string) error) CleanResult {
 	if p.Cancelled() || IsProtected(path) {
 		return CleanSkipped
 	}
 	p.Note(path)
-	if err := removeForcing(path, platform.RemoveFileExclusive); err != nil {
+	if err := removeForcing(path, remove); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return CleanSkipped
 		}
@@ -91,7 +112,7 @@ type cleanEntry struct {
 	link, dir   bool
 }
 
-func enumerateCleanEntries(dir string) ([]cleanEntry, TargetIdentity, bool, error) {
+func enumerateCleanEntries(dir string, p *CleanProgress) ([]cleanEntry, TargetIdentity, bool, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrPermission) {
 		_ = platform.ForceDeleteAccess(dir)
@@ -100,58 +121,71 @@ func enumerateCleanEntries(dir string) ([]cleanEntry, TargetIdentity, bool, erro
 	if err != nil {
 		return nil, TargetIdentity{}, false, err
 	}
-	type statEntry struct {
-		info os.FileInfo
-		err  error
-	}
-	statCache := make(map[string]statEntry, 16)
-	cachedLstat := func(p string) (os.FileInfo, error) {
-		if hit, ok := statCache[p]; ok {
-			return hit.info, hit.err
-		}
-		info, err := os.Lstat(p)
-		statCache[p] = statEntry{info: info, err: err}
-		return info, err
-	}
-	parent, hasParent := captureIdentityUsing(dir, cachedLstat)
-	children := make([]cleanEntry, 0, len(entries))
-	for _, entry := range entries {
+	parent, hasParent := captureIdentityUsing(dir, nil)
+	// Per-entry metadata is the serial part of enumeration on large dirs;
+	// fan it out over the shared bounded slots (inline when slots are held
+	// by ancestors, so nesting cannot deadlock).
+	children := make([]cleanEntry, len(entries))
+	keep := make([]bool, len(entries))
+	errs := make([]error, len(entries))
+	p.CleanParallel(len(entries), func(i int) {
+		entry := entries[i]
 		path := filepath.Join(dir, entry.Name())
 		md, err := entry.Info()
 		// Windows enumeration reports directory lengths differently from
 		// Lstat; identity rechecks must use the same metadata representation.
 		if entry.IsDir() {
-			md, err = cachedLstat(path)
+			md, err = os.Lstat(path)
 		}
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return nil, parent, hasParent, err
+			errs[i] = err
+			return
 		}
 		link := IsLink(md)
 		isDir := md.IsDir()
 		var id TargetIdentity
 		var ok bool
 		if isDir && !link {
-			id, ok = captureIdentityUsing(path, cachedLstat)
+			id, ok = captureIdentityUsing(path, func(string) (os.FileInfo, error) { return md, nil })
 		} else {
 			id, ok = IdentityFromMetadata(md)
 		}
-		children = append(children, cleanEntry{path: path, size: platform.AllocatedFileSize(md), identity: id, hasIdentity: ok, link: link, dir: isDir})
+		children[i] = cleanEntry{path: path, size: platform.AllocatedFileSize(md), identity: id, hasIdentity: ok, link: link, dir: isDir}
+		keep[i] = true
+	})
+	out := make([]cleanEntry, 0, len(entries))
+	for i := range entries {
+		if errs[i] != nil {
+			if errors.Is(errs[i], os.ErrNotExist) {
+				continue
+			}
+			return nil, parent, hasParent, errs[i]
+		}
+		if keep[i] {
+			out = append(out, children[i])
+		}
 	}
-	return children, parent, hasParent, nil
+	return out, parent, hasParent, nil
 }
 
-func cleanEntryBindings(dir string, parent TargetIdentity, hasParent bool, children []cleanEntry) (bool, []bool) {
+// cleanEntryBindings verifies the parent once and every child before any
+// deletion in this directory (deletion changes Windows directory mtimes).
+// When deferFileCheck is set, regular files are only marked captured here
+// and verified against their enumeration identity inside the exclusive
+// delete open instead; directories and links are still rechecked here.
+func cleanEntryBindings(dir string, parent TargetIdentity, hasParent bool, children []cleanEntry, p *CleanProgress, deferFileCheck bool) (bool, []bool) {
 	checked := make([]bool, len(children))
-	// All bindings are checked before deletion changes Windows directory mtimes.
 	if !hasParent || !parent.Recheck(dir) {
 		return false, checked
 	}
-	for i, c := range children {
+	p.CleanParallel(len(children), func(i int) {
+		c := children[i]
+		if deferFileCheck && !c.dir && !c.link {
+			checked[i] = c.hasIdentity
+			return
+		}
 		checked[i] = c.hasIdentity && c.identity.Recheck(c.path)
-	}
+	})
 	return true, checked
 }
 
@@ -225,7 +259,7 @@ func cleanFileFamilyProbing(members []cleanEntry, p *CleanProgress, liveDB func(
 			failed = append(failed, f.path)
 			continue
 		}
-		if cleanFile(f.path, f.size, p) == CleanFailed {
+		if cleanFileVerified(f, p) == CleanFailed {
 			failed = append(failed, f.path)
 			if companion {
 				companionFailures = append(companionFailures, f.path)
@@ -263,14 +297,14 @@ func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) 
 		return cleanFile(path, platform.AllocatedFileSize(md), p)
 	}
 	p.Note(path)
-	children, parent, hasParent, err := enumerateCleanEntries(path)
+	children, parent, hasParent, err := enumerateCleanEntries(path, p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return CleanSkipped
 		}
 		return p.fail(path, ioFailReason(err))
 	}
-	parentOK, checked := cleanEntryBindings(path, parent, hasParent, children)
+	parentOK, checked := cleanEntryBindings(path, parent, hasParent, children, p, true)
 	var files, dirs []cleanEntry
 	var failed []string
 	for i, c := range children {
@@ -363,7 +397,7 @@ func CleanDirContents(dir string, p *CleanProgress, record func(CleanFailure, Cl
 		emit(dir, CleanSkipped)
 		return
 	}
-	children, parent, hasParent, err := enumerateCleanEntries(dir)
+	children, parent, hasParent, err := enumerateCleanEntries(dir, p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			emit(dir, CleanSkipped)
@@ -372,7 +406,7 @@ func CleanDirContents(dir string, p *CleanProgress, record func(CleanFailure, Cl
 		emit(dir, p.fail(dir, ioFailReason(err)))
 		return
 	}
-	parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children)
+	parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children, p, false)
 	for i, c := range children {
 		if p.Cancelled() {
 			emit(c.path, CleanSkipped)

@@ -8,14 +8,35 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// ErrIdentityChanged reports that the file at the path no longer matches the
+// size/mtime captured before deletion. The file is kept.
+var ErrIdentityChanged = errors.New("platform: file identity changed before delete")
+
+type expectedFileIdentity struct {
+	size         int64
+	mtimeSeconds int64
+}
+
 // RemoveFileExclusive deletes a non-directory only if no other handle is open.
 // Opening with share mode 0 is both the occupancy check and the delete handle,
 // so there is no probe-then-delete window, and a file another process opened
 // with FILE_SHARE_DELETE is refused instead of being unlinked under it.
 // A sharing violation (errno 32) means "in use"; callers classify it.
 func RemoveFileExclusive(path string) error {
+	return removeExclusive(path, nil)
+}
+
+// RemoveFileExclusiveVerified additionally compares the opened handle's size
+// and write time against the captured identity before marking deletion, so
+// the per-leaf recheck happens at the delete instant instead of a separate
+// path-based stat. A mismatch returns ErrIdentityChanged and keeps the file.
+func RemoveFileExclusiveVerified(path string, size, mtimeSeconds int64) error {
+	return removeExclusive(path, &expectedFileIdentity{size: size, mtimeSeconds: mtimeSeconds})
+}
+
+func removeExclusive(path string, expect *expectedFileIdentity) error {
 	inUseProbeMu.RLock()
-	err := removeFileExclusive(path)
+	err := removeFileExclusive(path, expect)
 	inUseProbeMu.RUnlock()
 	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 		return err
@@ -24,10 +45,10 @@ func RemoveFileExclusive(path string) error {
 	// this file. Exclude all of our handles before reporting an external lock.
 	inUseProbeMu.Lock()
 	defer inUseProbeMu.Unlock()
-	return removeFileExclusive(path)
+	return removeFileExclusive(path, expect)
 }
 
-func removeFileExclusive(path string) error {
+func removeFileExclusive(path string, expect *expectedFileIdentity) error {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return &os.PathError{Op: "remove", Path: path, Err: err}
@@ -35,6 +56,21 @@ func removeFileExclusive(path string) error {
 	h, err := windows.CreateFile(p, windows.DELETE, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return &os.PathError{Op: "remove", Path: path, Err: err}
+	}
+	if expect != nil {
+		var info windows.ByHandleFileInformation
+		if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+			_ = windows.CloseHandle(h)
+			return &os.PathError{Op: "remove", Path: path, Err: err}
+		}
+		size := int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow)
+		// 100ns ticks since 1601; FILETIME.Nanoseconds() overflows int64 here.
+		ticks := uint64(info.LastWriteTime.HighDateTime)<<32 | uint64(info.LastWriteTime.LowDateTime)
+		mtimeSeconds := int64(ticks/10000000) - 11644473600
+		if size != expect.size || mtimeSeconds != expect.mtimeSeconds {
+			_ = windows.CloseHandle(h)
+			return ErrIdentityChanged
+		}
 	}
 	// FILE_DISPOSITION_INFO is a single BOOLEAN.
 	del := byte(1)

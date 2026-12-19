@@ -208,7 +208,7 @@ func NewRoot(settings core.Settings, post func(func()), invalidate func()) *Root
 	r.uninstallApp = uninstallApp
 	r.cleanResiduals = cleanResiduals
 	r.verifyResiduals = verifyResiduals
-	r.cleanArbitrary = core.CleanArbitraryItems
+	r.cleanArbitrary = core.CleanArbitraryItemsLeafGated
 	r.listVolumes = platform.ListVolumes
 	r.volumeSpace = platform.GetVolumeSpace
 	r.systemMount = systemVolumeMount

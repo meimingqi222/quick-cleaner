@@ -65,3 +65,21 @@ Windows 资源检查、格式及 note/测试锚点和 PITFALLS 指针检查通�
 `docs/agent-notes-evidence/2026-11-01-cleaner-race.log`。另以 race 连跑三次 128 个
 跨目录硬链接的真实删除夹具，均删除全部缓存路径并保留树外原始链接。
 macOS arm64 的 core/platform 交叉构建通过，未声称 macOS 原生运行验收。
+
+## Addendum 2026-12-19：枚举并行与删除时融合复核
+
+阶段计时（4096 文件单目录）：目录枚举元数据约 0.75µs/文件（Go 缓存），
+逐文件路径 Lstat 约 106µs、串行独占删除约 184µs，且两者并行 15 路只快
+约 15–20%（路径操作被 Defender/NTFS 串行化）。因此不提高 8 路上限，
+把每文件第二次路径操作删掉：普通文件的身份复核从绑定阶段的 Lstat
+移到删除打开时，在已独占打开的句柄上比对大小与 mtime（秒）后才标记
+删除（`RemoveFileExclusiveVerified`，不符返回 `ErrIdentityChanged` 并
+保留文件、归类为占用跳过）；目录与链接仍在绑定阶段复核。
+枚举与绑定复核改用同一组共享槽位并行，内联回退防递归死锁，
+非 Windows 保持串行。
+
+基准 `BenchmarkDeleteTreeSmallFiles`（2048 小文件，3 轮）：单目录
+0.495s → 0.317s，32 目录 0.202s → 0.162s；深层树 37,500 文件
+4.76s → 3.56s。剩余耗时主要是独占删除本身的打开/标记/关闭。
+
+- `internal/platform/remove_windows_test.go::TestRemoveFileExclusiveVerifiedKeepsChangedFile`
