@@ -37,7 +37,11 @@ func (r *Root) showResiduals(result residuals.ResidualScanResult, app *residuals
 		"勾选的项目在删除前会再确认一次：应用确实已卸载、文件没有被替换、当前没被占用；任一项不通过就整批不删。",
 		"Before deleting, each selected item is checked again: the app is really gone, the file has not been replaced, and nothing is using it. If any check fails, nothing is deleted.",
 	)
-	if app != nil && app.Discovery != nil {
+	if len(result.Items) > 0 && result.Items[0].IsRegisteredRemnant() {
+		r.apps.Notice = core.Text{}
+		r.apps.ResidualNotice = core.NewText("主程序已移除，Windows 仍保留卸载登记。请勾选要清理的项目。如有安装目录，请先清理目录或与登记项一起勾选。", "The program has been removed, but Windows still lists it. Select the items to clean. If a folder remains, remove it first or select it together with the registration.")
+		r.dashboard.StatusText = r.apps.ResidualNotice.Get(r.settings.Language)
+	} else if app != nil && app.Discovery != nil {
 		r.apps.ResidualNotice = core.NewText(
 			"这是来源安装扫描出的项目：只清理扫描时冻结、且归属与占用复核通过的所选项目。",
 			"These came from a source-install scan: only selected targets frozen at scan time that pass the live ownership and occupancy checks are cleaned.",
@@ -152,6 +156,11 @@ func (r *Root) requestResidualClean() {
 	if len(items) == 0 {
 		return
 	}
+	if items[0].IsRegisteredRemnant() && hasResidualSource(r.residual.Items, residuals.ResidualInstallDir) && !hasResidualSource(items, residuals.ResidualInstallDir) && hasResidualSource(items, residuals.ResidualUninstallEntry) {
+		r.apps.ResidualNotice = core.NewText("请同时勾选安装目录。目录清理成功后，才会移除卸载登记。", "Select the installation folder too. The registration can be removed only after the folder is gone.")
+		r.changed()
+		return
+	}
 	app, scope := r.residualApp, r.residual.Scope
 	// Rust closes the review dialog immediately when cleanup begins, keeping the
 	// progress bar visible and unobscured in the main window. If authority fails
@@ -183,7 +192,8 @@ func (r *Root) requestResidualClean() {
 				r.apps.ResidualNotice = restoreResidualNotice
 				r.residual.Items = restoreItems
 				r.apps.ResidualsOpen = true
-				r.apps.Notice = core.NewText("残留清理授权无法验证；未清理任何残留。", "Residual cleanup authority could not be verified; no residuals were cleaned.")
+				r.apps.Notice = core.NewText("无法确认应用已移除或残留归属已变化。请关闭此窗口，刷新应用列表后重新扫描。", "Removal could not be confirmed or ownership changed. Close this panel, refresh the app list and scan again.")
+				r.apps.ResidualNotice = r.apps.Notice
 				r.record("clean_residuals", labels, 0, uint(len(items)), 0, 0)
 			}
 		}
@@ -204,7 +214,8 @@ func (r *Root) requestResidualClean() {
 				return
 			}
 			if err != nil {
-				r.apps.Notice = core.SameText(err.Error())
+				log.Printf("残留清理后复核: %v", err)
+				r.apps.Notice = core.NewText("无法确认清理结果。请刷新应用列表后重新扫描。", "Could not verify cleanup. Refresh the app list and scan again.")
 				return
 			}
 			// Rust keeps the review closed after a clean: what survived is usually what
@@ -221,6 +232,14 @@ func (r *Root) requestResidualClean() {
 			follow := residuals.FollowUpResidualClean(restoreItems, picked, func(item residuals.ResidualItem) bool {
 				return slices.ContainsFunc(remaining, func(left residuals.ResidualItem) bool { return left.Kind == item.Kind })
 			})
+			if len(restoreItems) > 0 && restoreItems[0].IsRegisteredRemnant() {
+				if len(follow.LeftoverForApp) == 0 && len(report.Failed) == 0 && len(report.SkippedItems) == 0 && len(report.Manual) == 0 {
+					r.dropAppFromList(app.ID)
+				} else {
+					r.apps.Notice = core.NewText("仍有卸载残留。请重新扫描并勾选安装目录和卸载登记。若文件被资源管理器占用，请重启 Windows 后再试。", "Some leftovers remain. Scan again and select the folder and registration. If File Explorer is using a file, restart Windows and retry.")
+				}
+				return
+			}
 			gone := programsGone
 			if app.Discovery == nil {
 				gone = residuals.AppGoneAfterResidualClean(restoreItems, follow.LeftoverForApp)
@@ -230,4 +249,8 @@ func (r *Root) requestResidualClean() {
 			}
 		}
 	})
+}
+
+func hasResidualSource(items []residuals.ResidualItem, source residuals.ResidualSource) bool {
+	return slices.ContainsFunc(items, func(item residuals.ResidualItem) bool { return item.Source == source })
 }

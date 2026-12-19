@@ -9,6 +9,11 @@ import (
 // ScanAppResiduals captures candidates before the official uninstaller removes
 // the path evidence. It performs no deletion, registry writes or app launches.
 func ScanAppResiduals(ctx context.Context, app InstalledApp) (ResidualScanResult, error) {
+	// Once the uninstaller and icon have disappeared, inventory may no
+	// longer infer InstallLocation. Only reconstruct this restricted review.
+	if dir := liveRemnantDirectory(ctx, app); dir != "" {
+		app.InstallLocation = &dir
+	}
 	r := platform.WindowsResidualReader{Context: ctx}
 	data, shortcuts, local, system := r.Roots()
 	return scanWindowsAppResiduals(ctx, app, r, windowsResidualRoots{data, shortcuts, local, system})

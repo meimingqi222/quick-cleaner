@@ -67,7 +67,10 @@ func removeFileExclusive(path string, expect *expectedFileIdentity) error {
 		// 100ns ticks since 1601; FILETIME.Nanoseconds() overflows int64 here.
 		ticks := uint64(info.LastWriteTime.HighDateTime)<<32 | uint64(info.LastWriteTime.LowDateTime)
 		mtimeSeconds := int64(ticks/10000000) - 11644473600
-		if size != expect.size || mtimeSeconds != expect.mtimeSeconds {
+		if mtimeSeconds < 0 && ticks%10000000 != 0 {
+			mtimeSeconds++
+		}
+		if info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || size != expect.size || mtimeSeconds != expect.mtimeSeconds {
 			_ = windows.CloseHandle(h)
 			return ErrIdentityChanged
 		}

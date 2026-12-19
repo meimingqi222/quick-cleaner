@@ -12,16 +12,18 @@ import (
 	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
+// Overridden by tests; Windows system rule roots need an elevated process.
+var processElevated = platform.IsElevated
+
 // An empty root is unavailable, not permission to substitute the process user.
 func UserRuleRoots(home string) map[string]string {
 	roots := map[string]string{"home": home, "temp": os.TempDir()}
 	if runtime.GOOS == "windows" {
 		roots["local"], _ = platform.UserCacheDir()
 		roots["roaming"], _ = platform.UserDataDir()
-		roots["system"] = os.Getenv("SystemRoot")
-		if roots["system"] == "" {
-			roots["system"] = `C:\Windows`
-		}
+		// The system Temp rule is preselected. Bind it to the OS directory
+		// used by the age and protection checks, never a process override.
+		roots["system"] = platform.SystemWindowsDirectory()
 	} else if home != "" {
 		roots["local"] = filepath.Join(home, "Library/Caches")
 		roots["roaming"] = filepath.Join(home, "Library/Application Support")
@@ -60,6 +62,9 @@ func RuleTargets(snapshot *rules.RuleSnapshot, roots map[string]string, osName s
 // provider discovery are independent inputs to NormalizeScanTargets.
 func RulePathTargets(snapshot *rules.RuleSnapshot, roots map[string]string, osName string) []ScanTarget {
 	var targets []ScanTarget
+	// Unelevated, the system Temp rule could only end in access-denied
+	// leftovers the user cannot act on, so it is offered but not preselected.
+	systemWritable := osName != "windows" || processElevated()
 	for _, definition := range snapshot.Bundle.Rules {
 		if definition.Platform != "all" && definition.Platform != osName {
 			continue
@@ -109,7 +114,7 @@ func RulePathTargets(snapshot *rules.RuleSnapshot, roots map[string]string, osNa
 					age := time.Since(md.ModTime())
 					oldEnough = age >= 0 && uint64(age/time.Second) >= entry.MinimumAgeSeconds
 				}
-				targets = append(targets, ScanTarget{Operation: Operation{Kind: OperationKind(entry.Operation)}, Disposal: entry.Disposal, Rule: ref, Path: path, Label: NewText(entry.Zh, entry.En), Category: CategoryID(entry.Category), Recommended: entry.Recommended && (entry.MinimumAgeSeconds == 0 || oldEnough)})
+				targets = append(targets, ScanTarget{Operation: Operation{Kind: OperationKind(entry.Operation)}, Disposal: entry.Disposal, Rule: ref, Path: path, Label: NewText(entry.Zh, entry.En), Category: CategoryID(entry.Category), Recommended: entry.Recommended && (entry.MinimumAgeSeconds == 0 || oldEnough) && (entry.Root != "system" || systemWritable)})
 			}
 		}
 	}

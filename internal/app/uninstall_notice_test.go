@@ -330,3 +330,27 @@ func TestResidualCleanDropsTheRowOnlyWhenTheProgramIsGone(t *testing.T) {
 		})
 	}
 }
+
+func TestStillRegisteredKeepsAppAndLocalizesNotice(t *testing.T) {
+	r, q := testRoot(t)
+	r.settings.Language = core.Chinese
+	cmd := "uninstall.exe"
+	r.installed = []residuals.InstalledApp{{ID: "x", Name: "极空间", UninstallString: &cmd}}
+	r.uninstallApp = func(a residuals.InstalledApp) error { return &residuals.StillRegisteredError{Name: a.Name} }
+	r.scanAppResiduals = func(context.Context, residuals.InstalledApp) (residuals.ResidualScanResult, error) {
+		return residuals.ResidualScanResult{}, nil
+	}
+	r.verifyResiduals = func(context.Context, []residuals.ResidualItem) ([]residuals.ResidualItem, error) { return nil, nil }
+	r.requestUninstall("x")
+	if !r.confirming {
+		t.Fatal("missing confirmation")
+	}
+	r.resolveConfirmation(r.confirmation.ID, true)
+	for range 3 {
+		dispatchNext(t, q)
+	}
+	zh := r.apps.Notice.Get(core.Chinese)
+	if !strings.Contains(zh, "极空间") || !strings.Contains(zh, "设置") || r.dashboard.StatusText != zh || r.apps.ResidualsOpen || len(r.installed) != 1 {
+		t.Fatalf("notice=%q status=%q open=%t listed=%d", zh, r.dashboard.StatusText, r.apps.ResidualsOpen, len(r.installed))
+	}
+}

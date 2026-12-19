@@ -3,8 +3,11 @@ package platform
 import (
 	"context"
 	"encoding/binary"
+	"path/filepath"
+	"strings"
 	"unicode/utf16"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -92,4 +95,20 @@ func appRegistryBytes(key registry.Key, name string) []byte {
 		return nil
 	}
 	return data[:n]
+}
+
+// DirectProgramDirectory restricts broken uninstall records to a dedicated
+// child of a trusted installation root, never a shared parent.
+func DirectProgramDirectory(dir string, user bool) bool {
+	parent := filepath.Dir(dir)
+	if user {
+		local, ok := UserCacheDir()
+		return ok && strings.EqualFold(parent, filepath.Join(local, "Programs"))
+	}
+	for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_ProgramFiles, windows.FOLDERID_ProgramFilesX86, windows.FOLDERID_ProgramFilesX64} {
+		if base, err := windows.KnownFolderPath(id, 0); err == nil && strings.EqualFold(parent, base) {
+			return true
+		}
+	}
+	return false
 }

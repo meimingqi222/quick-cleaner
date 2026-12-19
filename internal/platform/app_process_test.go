@@ -72,6 +72,14 @@ func TestAppProcessCommandLimitsAndMatching(t *testing.T) {
 		{"", "ΟΣ.tmp", "", "ος", false},
 		{"", "ΟΣ.tmp", "", "οσ", true},
 		{"", "other.exe", "", "unins000", false},
+		{`C:\Users\u\AppData\Local\Temp\~nsuA.tmp\Un_A.exe`, "Un_A.exe", `c:\program files\vendor`, "uninstall vendor", true},
+		{"", "Au_.exe", "", "", true},
+		{"", "Un.exe", "", "", true},
+		{`C:\Users\u\AppData\Local\Temp\_iu14D2N.tmp`, "_iu14D2N.tmp", `c:\program files\vendor`, "unins000", true},
+		{`C:\Users\u\AppData\Local\Temp\is-ABC12.tmp\_unins.tmp`, "_unins.tmp", "", "unins000", true},
+		{`C:\Users\u\AppData\Local\Temp\is-ABC12.tmp\setup.tmp`, "setup.tmp", "", "unins000", false},
+		{`C:\Users\u\AppData\Local\Temp\~nsuA.tmp\helper.dll`, "helper.dll", "", "", false},
+		{`C:\Tools\un_tool.exe`, "un_tool.exe", "", "", false},
 	} {
 		if got := appRelatedProcess(tc.image, tc.name, tc.dir, tc.stem); got != tc.want {
 			t.Fatalf("match %+v=%v", tc, got)

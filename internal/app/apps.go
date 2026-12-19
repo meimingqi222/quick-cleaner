@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -348,25 +350,39 @@ func (r *Root) requestUninstall(id string) {
 				}
 			})
 			var remaining []residuals.ResidualItem
-			if err == nil && scanErr == nil && ctx.Err() == nil {
-				remaining, scanErr = verifyResiduals(ctx, frozen.Items)
+			var still *residuals.StillRegisteredError
+			partial := false
+			if scanErr == nil && ctx.Err() == nil && (err == nil || errors.As(err, &still)) {
+				remaining, scanErr = r.verifyResiduals(ctx, frozen.Items)
+				if still != nil && scanErr == nil && ctx.Err() == nil {
+					remaining, partial = residuals.ReviewRegisteredRemnants(ctx, a, remaining)
+				}
 			}
 			cancelled := ctx.Err() != nil
 			return func() {
 				r.apps.Uninstalling = false
+				if partial && !cancelled {
+					r.record("uninstall", []string{a.Name}, 0, 1, 0, 0)
+					frozen.Items = remaining
+					r.showResiduals(frozen, &a)
+					return
+				}
 				if err != nil {
 					if a.Suite != nil {
 						residuals.RecordDeadMSIProduct(a.Suite.ID, err)
 					}
+					log.Printf("卸载 %q: %v", a.Name, err)
 					r.apps.Notice = uninstallFailureNotice(err)
-					r.failure(err)
+					r.dashboard.StatusText = r.apps.Notice.Get(r.settings.Language)
+					r.changed()
 					r.record("uninstall", []string{a.Name}, 0, 0, 1, 0)
 					return
 				}
 				r.record("uninstall", []string{a.Name}, 1, 0, 0, 0)
 				r.apps.Notice = core.Text{}
 				if scanErr != nil {
-					r.apps.Notice = core.SameText("Removal verified; residual review unavailable: " + scanErr.Error())
+					log.Printf("卸载后残留复核: %v", scanErr)
+					r.apps.Notice = core.NewText("卸载已完成。请刷新应用列表后重新扫描残留。", "Uninstall completed. Refresh the app list and scan for leftovers again.")
 				}
 				// Drop the row instead of rescanning: leftover shortcuts and
 				// cache dirs let the inventory rediscover an uninstalled app,
@@ -406,6 +422,11 @@ func (r *Root) scanResiduals(id string) {
 	indexes := volumeIndexes(r)
 	r.start(false, nil, func(ctx context.Context) func() {
 		result, err := r.scanAppResiduals(core.WithSizeIndexes(ctx, indexes), a)
+		if err == nil && ctx.Err() == nil {
+			if reviewed, ok := residuals.ReviewRegisteredRemnants(ctx, a, result.Items); ok {
+				result.Items = reviewed
+			}
+		}
 		return func() {
 			r.apps.ResidualScanning = false
 			if err != nil {

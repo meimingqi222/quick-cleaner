@@ -217,3 +217,165 @@ func TestCleanProgressReportsInUseAndUnverifiedAsSkipped(t *testing.T) {
 		t.Fatalf("changed failure was counted as skipped: %+v", s)
 	}
 }
+
+func TestMetadataErrorKeepsDatabaseFamilyButCleansIndependentFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"free.tmp", "locked.tmp", "cache.db", "cache.db-wal"} {
+		identityWrite(t, filepath.Join(root, name), "bytes")
+	}
+	p := NewCleanProgress(4, 0)
+	children, parent, ok, err := enumerateCleanEntries(root, p)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	for i, c := range children {
+		switch filepath.Base(c.path) {
+		case "cache.db-wal", "locked.tmp":
+			children[i] = cleanEntry{path: c.path, metadataErr: os.ErrPermission}
+		}
+	}
+	seen := map[string]CleanResult{}
+	cleanContentsEntries(root, children, parent, ok, p, 0, func(path string, r CleanResult) { seen[filepath.Base(path)] = r })
+	if len(seen) != 4 || seen["free.tmp"] != CleanOK || p.Snapshot().Files != 1 {
+		t.Fatalf("results: %v", seen)
+	}
+	for _, name := range []string{"locked.tmp", "cache.db", "cache.db-wal"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil || seen[name] != CleanFailed {
+			t.Fatalf("%s: %v %v", name, err, seen)
+		}
+	}
+	if p.Reasons()[filepath.Join(root, "locked.tmp")] != FailAccessDenied {
+		t.Fatal(p.Reasons())
+	}
+}
+
+func TestRecycleTreeCannotMoveWhitelistedDescendant(t *testing.T) {
+	old := CurrentWhitelist()
+	defer ReloadWhitelist(old)
+	root := t.TempDir()
+	keep := filepath.Join(root, "keep")
+	identityWrite(t, keep, "data")
+	ReloadWhitelist([]string{keep})
+	if got := RecyclePathWith(root, &CleanProgress{}, func(string) error { t.Fatal("moved protected descendant"); return nil }); got != CleanSkipped {
+		t.Fatal(got)
+	}
+}
+
+func TestUnixVerifiedRemovalRejectsReplacedInode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix identity")
+	}
+	path := filepath.Join(t.TempDir(), "leaf")
+	identityWrite(t, path, "old")
+	id := identityCapture(t, path)
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	identityWrite(t, path, "new")
+	stamp := time.Unix(id.mtime, 0)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if id.removeVerified(path) == nil {
+		t.Fatal("deleted replacement")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "new" {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedContentsKeepExtensionlessDatabaseAndIndependentCleanup(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"Cookies", "Cookies-wal", "free.tmp"} {
+		identityWrite(t, filepath.Join(root, name), "data")
+	}
+	p := NewCleanProgress(3, 0)
+	CleanDirContents(root, p, nil)
+	for _, name := range []string{"Cookies", "Cookies-wal"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.Snapshot().Files != 1 {
+		t.Fatal(p.Snapshot())
+	}
+}
+
+func TestTempAgeAppliesToLeavesAndSQLiteFamilies(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	cutoff := now.Add(-24 * time.Hour)
+	nested := filepath.Join(root, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, stamp := range map[string]time.Time{"old": cutoff.Add(-time.Hour), "boundary": cutoff, "nested/new": now, "nested/old": cutoff.Add(-time.Hour), "state.db": cutoff.Add(-time.Hour), "state.db-wal": now} {
+		path := filepath.Join(root, name)
+		identityWrite(t, path, "fixture")
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		setCreationTime(t, path, stamp)
+	}
+	setCreationTime(t, nested, cutoff.Add(-time.Hour))
+	p := NewCleanProgress(6, 0)
+	cleanContentsBefore(root, p, cutoff.Unix(), func(string, CleanResult) {})
+	for _, name := range []string{"old", "nested/old"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatal(name, err)
+		}
+	}
+	for _, name := range []string{"boundary", "nested/new", "state.db", "state.db-wal"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	if p.Files.Load() != 2 {
+		t.Fatal(p.Snapshot())
+	}
+}
+
+func TestUpdateActivityQueriedOnceAndReasonCountsExcludeParents(t *testing.T) {
+	p := new(CleanProgress)
+	var calls int
+	for i := 0; i < 5; i++ {
+		if p.updateAvailable(func() bool { calls++; return false }) {
+			t.Fatal("unsafe update state cached as idle")
+		}
+	}
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	p.fail("busy", FailInUse)
+	p.failParent("parent", []string{"busy"})
+	p.fail("changed", FailChanged)
+	p.fail("unknown", FailUnverified)
+	p.ProtectedSkip()
+	p.NoteBudgetExceeded()
+	if got := p.ReasonSummary(); got != "Unverified=1 InUse=1 Changed=1 Protected=1 Recent=0 AccessDenied=0 BudgetExceeded=1" {
+		t.Fatal(got)
+	}
+}
+
+func TestContentsDeletesCompanionBeforeMain(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "cache.db")
+	for _, path := range []string{db, db + "-wal"} {
+		identityWrite(t, path, "test")
+	}
+	p := new(CleanProgress)
+	items, _, _, err := enumerateCleanEntries(dir, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	cleanFileFamilyProbing(items, p, func(string) bool { return false }, func(path string, result CleanResult) {
+		if result != CleanOK {
+			t.Fatal(path, result)
+		}
+		order = append(order, path)
+	})
+	if !reflect.DeepEqual(order, []string{db + "-wal", db}) {
+		t.Fatal(order)
+	}
+}

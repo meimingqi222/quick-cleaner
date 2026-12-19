@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
-	"github.com/meimingqi222/quick-cleaner/internal/core"
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
-	"github.com/meimingqi222/quick-cleaner/internal/rules"
 )
 
 // AppxUninstallError records a failed Windows Store / MSIX package removal from
@@ -130,20 +128,5 @@ func RunStoreAppUninstallerReported(app InstalledApp) UninstallOutcome {
 }
 
 func runStoreAppUninstallerReported(app InstalledApp, run func(InstalledApp) error, present func(string) bool) UninstallOutcome {
-	anchor := app.RegistrySubpath
-	var identity *cleaner.TargetIdentity
-	if app.InstallLocation != nil {
-		anchor = *app.InstallLocation
-		if id, ok := cleaner.CaptureIdentity(anchor); ok {
-			identity = &id
-		}
-	}
-	plan := core.NewCleanupPlan(core.EngineRuleRef(), []core.PlannedTarget{{Path: anchor, Operation: core.Operation{Kind: core.OpOfficialUninstall}, Identity: identity, Disposal: cleaner.Permanent}})
-	report := core.ExecuteRegisteredPlan(plan, 0, cleaner.NewCleanProgress(1, 0), func() error { return run(app) }, func(core.CompletionCondition) rules.Evidence {
-		if present(app.RegistrySubpath) {
-			return rules.Absent
-		}
-		return rules.Confirmed
-	})
-	return UninstallOutcome{Result: core.ExecutionResult(report), PlanExecutions: report.PlanExecutions}
+	return runRegisteredAppUninstallerReported(app, run, func(a InstalledApp) bool { return present(a.RegistrySubpath) })
 }

@@ -39,3 +39,7 @@ func (id TargetIdentity) recheckMetadata(path string, info os.FileInfo) bool {
 	stable, ok := platform.ObjectID(path)
 	return ok && stable == id.stable
 }
+
+func (id TargetIdentity) removeVerified(path string) error {
+	return platform.RemoveFileExclusiveVerified(path, id.length, id.mtime)
+}

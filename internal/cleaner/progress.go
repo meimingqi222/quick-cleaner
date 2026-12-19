@@ -1,6 +1,7 @@
 package cleaner
 
 import (
+	"fmt"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -69,6 +70,10 @@ func (s CleanSnapshot) Ratio() float64 {
 }
 
 type CleanProgress struct {
+	updateOnce                                            sync.Once
+	updateIdle                                            bool
+	counts                                                map[FailReason]uint64
+	protected, recent, budget                             atomic.Uint64
 	TotalFiles, TotalBytes, Files, Bytes, Failed, Ignored atomic.Uint64
 	cancel                                                atomic.Bool
 	mu                                                    sync.Mutex
@@ -110,6 +115,10 @@ func (p *CleanProgress) fail(path string, reason FailReason) CleanResult {
 		p.reasons = make(map[string]FailReason)
 	}
 	p.reasons[path] = reason
+	if p.counts == nil {
+		p.counts = make(map[FailReason]uint64)
+	}
+	p.counts[reason]++
 	p.mu.Unlock()
 	p.Failed.Add(1)
 	// In-use and unverifiable targets were never deleted, so the docked bar
@@ -229,3 +238,13 @@ type RemainingLive struct {
 	Path             string
 	Bytes, FileCount uint64
 }
+
+// Only direct failures contribute. Parent propagation never adds leaves.
+// A probe overrun can still lead to a verified recycle, so report it separately.
+func (p *CleanProgress) ReasonSummary() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return fmt.Sprintf("Unverified=%d InUse=%d Changed=%d Protected=%d Recent=%d AccessDenied=%d BudgetExceeded=%d", p.counts[FailUnverified], p.counts[FailInUse], p.counts[FailChanged], p.protected.Load(), p.recent.Load(), p.counts[FailAccessDenied], p.budget.Load())
+}
+func (p *CleanProgress) ProtectedSkip() CleanResult { p.protected.Add(1); return CleanSkipped }
+func (p *CleanProgress) NoteBudgetExceeded()        { p.budget.Add(1) }

@@ -46,6 +46,9 @@ func appResidualsAllowed(ctx context.Context, a residuals.InstalledApp, items []
 	if a.RegistryRoot != residuals.AppHKLM && a.RegistryRoot != residuals.AppHKLM32 && a.RegistryRoot != residuals.AppHKCU {
 		return false
 	}
+	if len(items) > 0 && items[0].IsRegisteredRemnant() {
+		return residuals.RegisteredRemnantsAllowed(ctx, a, items)
+	}
 	return !platform.AppRegistrationPresent(a.RegistryRoot.Label(), a.RegistrySubpath)
 }
 func storeResidualsAllowed(a residuals.InstalledApp, present func(string) bool) bool {

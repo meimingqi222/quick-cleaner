@@ -154,6 +154,10 @@ func splitPreservedTarget(parent ScanTarget, preserve []string, depth int, budge
 			return nil, false
 		}
 		child := parent
+		// A split child loses the standard root's contents-only age filter.
+		if parent.Category == SystemTemp || parent.Category == UserTemp {
+			child.Recommended = false
+		}
 		child.Path = filepath.Join(parent.Path, entry.Name())
 		child.SizeHint = nil
 		child.Label = NewText(parent.Label.Get(Chinese)+" · "+entry.Name(), parent.Label.Get(English)+" · "+entry.Name())

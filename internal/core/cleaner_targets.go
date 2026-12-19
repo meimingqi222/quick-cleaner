@@ -12,6 +12,7 @@ import (
 )
 
 type CleanTarget struct {
+	project   bool
 	Plans     []*CleanupPlan
 	Rule      *RuleRef
 	Operation Operation
@@ -25,7 +26,7 @@ type CleanTarget struct {
 // Selection only carries authority captured during scanning, never new stat data.
 func (item ScanItem) CleanTarget() CleanTarget {
 	rule := item.Rule
-	return CleanTarget{Plans: append([]*CleanupPlan(nil), item.Plans...), Rule: &rule, Operation: item.Operation, Path: item.Path, RemoveDir: item.Operation.RemovesDirectory(), SizeHint: &item.Size, Identity: item.Identity, Disposal: item.Disposal}
+	return CleanTarget{project: item.Category == DevBuild, Plans: append([]*CleanupPlan(nil), item.Plans...), Rule: &rule, Operation: item.Operation, Path: item.Path, RemoveDir: item.Operation.RemovesDirectory(), SizeHint: &item.Size, Identity: item.Identity, Disposal: item.Disposal}
 }
 
 func MergeCleanTargets(targets []CleanTarget) []CleanTarget {
@@ -35,6 +36,7 @@ func MergeCleanTargets(targets []CleanTarget) []CleanTarget {
 		key := t.Operation.TargetKey(t.Path)
 		if i, exists := positions[key]; exists {
 			first := &merged[i]
+			first.project = first.project || t.project
 			conflict := first.Operation != t.Operation || first.Disposal != t.Disposal || first.RemoveDir != t.RemoveDir || (first.Identity == nil) != (t.Identity == nil) || first.Identity != nil && !first.Identity.Recheck(first.Path) || t.Identity != nil && !t.Identity.Recheck(t.Path)
 			for _, plan := range t.Plans {
 				found := false
@@ -84,7 +86,7 @@ func CleanTargets(selected []CleanTarget, p *cleaner.CleanProgress) CleanReport 
 	var probe []string
 	for i, t := range targets {
 		paths[i] = t.Path
-		if !leafOccupancyGate(t) {
+		if !leafOccupancyGate(t) && !needsTreeProbe(t) {
 			probe = append(probe, t.Path)
 		}
 	}
@@ -128,15 +130,15 @@ func CleanTargets(selected []CleanTarget, p *cleaner.CleanProgress) CleanReport 
 			// Every file is deleted through an exclusive open that refuses a
 			// held file; a whole-target verdict would only forfeit the rest.
 			occupancy = cleaner.SpotClear
-		case recycleUnknownAttempt(t, occupancy):
-			// A lock the probe actually found (SpotBusy) still refuses the
-			// tree below; only the over-budget "unknown" verdict falls
-			// through to the whole-tree Shell move, whose completion step
-			// verifies the root is gone.
-			occupancy = cleaner.SpotClear
+		case needsTreeProbe(t):
+			occupancy = treeOccupancy(t.Path, t.project, p)
+			if recycleUnknownAttempt(t, occupancy) {
+				occupancy = cleaner.SpotClear
+			}
 		case !known:
 			occupancy = cleaner.SpotUnknown
 		}
+
 		if !t.Operation.IsNativeResource() && occupancy != cleaner.SpotClear {
 			reason := cleaner.FailUnverified
 			if occupancy == cleaner.SpotBusy {
@@ -229,28 +231,40 @@ func CleanTargets(selected []CleanTarget, p *cleaner.CleanProgress) CleanReport 
 			}
 		}
 		if still {
-			if m, ok := query.MeasurePath(context.Background(), t.Path); ok {
+			if m, ok := measureTarget(context.Background(), query, t.Operation, t.Path); ok {
 				report.RemainingLive = append(report.RemainingLive, cleaner.RemainingLive{Path: t.Path, Bytes: m.Size, FileCount: m.Files})
 			}
 		}
 	}
 	snapshot := p.Snapshot()
 	log.Printf("[删除] 完成：目标 ok=%d skipped=%d failed=%d；文件 %d 个 / %s，失败 %d 个", report.OK, report.Skipped, len(report.Failed), snapshot.Files, FmtSize(snapshot.Bytes), snapshot.Failed)
+	log.Printf("[删除] 跳过和探测统计 %s", p.ReasonSummary())
 	return report
 }
 
-// leafOccupancyGate reports targets whose occupancy is enforced per file by
-// platform.RemoveFileExclusive instead of a whole-target probe. Only Windows
-// has share modes. Contents and single files qualify because a partly emptied
-// cache is still valid. OpTree permanent targets qualify only behind the
-// caller-side owner gate (GUI/CLI exclude targets of still-running owners
-// before CleanTargets): a partly deleted dependency tree under a running
-// project is broken, but a whole-tree probe dead-ends every tree past its
-// budget even with the owner gone, while held leaves refuse the exclusive
-// open and stay reported.
+func needsTreeProbe(t CleanTarget) bool {
+	return runtime.GOOS == "windows" && t.Operation.Kind == OpTree && (t.project || t.Disposal == cleaner.RecycleBin)
+}
+
+func treeOccupancy(path string, project bool, p *cleaner.CleanProgress) cleaner.SpotCheck {
+	busy, known, budget := platform.ProbeCleanupTree(path, project, p.Cancelled)
+	switch {
+	case busy:
+		return cleaner.SpotBusy
+	case budget:
+		p.NoteBudgetExceeded()
+		return cleaner.SpotBudgetExceeded
+	case !known:
+		return cleaner.SpotUnknown
+	default:
+		return cleaner.SpotClear
+	}
+}
+
+// A dependency tree needs a complete preflight even without a declared owner.
 func leafOccupancyGate(t CleanTarget) bool {
 	return runtime.GOOS == "windows" && t.Disposal == cleaner.Permanent &&
-		(t.Operation.Kind == OpContents || t.Operation.Kind == OpFile || t.Operation.Kind == OpTree)
+		(t.Operation.Kind == OpContents || t.Operation.Kind == OpFile || t.Operation.Kind == OpTree && !t.project)
 }
 
 // recycleUnknownAttempt reports whether an over-budget "unknown" verdict may
@@ -259,7 +273,7 @@ func leafOccupancyGate(t CleanTarget) bool {
 // known-lock gate and never goes per-file.
 func recycleUnknownAttempt(t CleanTarget, occupancy cleaner.SpotCheck) bool {
 	return runtime.GOOS == "windows" && t.Operation.Kind == OpTree &&
-		t.Disposal == cleaner.RecycleBin && occupancy == cleaner.SpotUnknown
+		t.Disposal == cleaner.RecycleBin && occupancy == cleaner.SpotBudgetExceeded
 }
 
 func targetFailInfo(path string, failures []cleaner.CleanFailure, reasons map[string]cleaner.FailReason) cleaner.TargetFailInfo {

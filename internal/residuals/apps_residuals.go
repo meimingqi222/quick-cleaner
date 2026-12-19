@@ -111,6 +111,7 @@ const (
 )
 
 type ResidualItem struct {
+	registeredOwner      *InstalledApp
 	Rule                 *core.RuleRef
 	Kind                 ResidualKind
 	Confidence           Confidence
@@ -121,6 +122,10 @@ type ResidualItem struct {
 	HelperIdentity       *cleaner.TargetIdentity
 	OwnerBundleID        *string
 }
+
+// IsRegisteredRemnant marks a restricted, explicitly reviewed scope while
+// the Windows uninstall entry still exists.
+func (i ResidualItem) IsRegisteredRemnant() bool { return i.registeredOwner != nil }
 
 func NewResidualItem(k ResidualKind, s ResidualSource, c Confidence) ResidualItem {
 	i := ResidualItem{Kind: k, Source: s, Confidence: c}

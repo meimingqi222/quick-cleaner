@@ -36,7 +36,6 @@ func executeJunk(ctx context.Context, items []core.ScanItem, selected []bool, by
 		}
 	}
 	var targets []core.CleanTarget
-	var paths []string
 	var files uint64
 	for _, item := range chosen {
 		if leftOut[item.Path] {
@@ -44,7 +43,6 @@ func executeJunk(ctx context.Context, items []core.ScanItem, selected []bool, by
 			continue
 		}
 		targets = append(targets, item.CleanTarget())
-		paths = append(paths, item.Path)
 		files += item.FileCount
 	}
 	p := cleaner.NewCleanProgress(files, bytes)
@@ -101,7 +99,11 @@ func executeJunk(ctx context.Context, items []core.ScanItem, selected []bool, by
 	result.Skipped += uint(len(leftOut))
 	// A run where every target was skipped as in use changed nothing; it is
 	// reported but not recorded as a cleanup.
-	if len(paths) > 0 && (result.OK > 0 || result.DeletedFiles > 0 || len(result.Failed)+len(result.Manual) > 0) {
+	if len(targets) > 0 && (result.OK > 0 || result.DeletedFiles > 0 || len(result.Failed)+len(result.Manual) > 0) {
+		paths := make([]string, len(targets))
+		for i, t := range targets {
+			paths[i] = t.Path
+		}
 		core.RecordHistory("cli_clean", paths, result.OK, result.Skipped, uint(len(result.Failed)+len(result.Manual)), result.FreedBytes)
 	}
 	return result

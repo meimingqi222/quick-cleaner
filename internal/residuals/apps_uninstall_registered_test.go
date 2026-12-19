@@ -264,3 +264,37 @@ func TestWingetForceCommandDoesNotDoubleTheFlag(t *testing.T) {
 		t.Fatalf("non-winget command was forced: %q", got)
 	}
 }
+
+func TestRegisteredPlanKeepsUninstallCause(t *testing.T) {
+	app, r, elapsed := registeredAppFixture(t)
+	r.remnants = func(InstalledApp) bool { return true }
+	r.processes = func(string, string) bool { return *elapsed < 5*time.Second }
+	out := runRegisteredAppUninstallerReported(app, func(a InstalledApp) error { return runRegisteredAppUninstaller(a, r) }, r.registered)
+	var still *StillRegisteredError
+	if !errors.As(out.Result, &still) || still.Name != app.Name || *elapsed != 5*time.Second+remnantSettle || len(out.PlanExecutions) == 0 {
+		t.Fatalf("outcome=%+v time=%s", out, *elapsed)
+	}
+	out = runRegisteredAppUninstallerReported(app, func(InstalledApp) error { return nil }, r.registered)
+	if !errors.As(out.Result, &still) {
+		t.Fatalf("verification lost type: %v", out.Result)
+	}
+	failed := &UninstallerExitError{Code: 9}
+	out = runRegisteredAppUninstallerReported(app, func(InstalledApp) error { return failed }, r.registered)
+	if !errors.Is(out.Result, failed) {
+		t.Fatalf("lost vendor error: %v", out.Result)
+	}
+}
+
+// The uninstaller's %TEMP% copy is invisible to the process probe. A remnant
+// that appears and is then resolved within the settle window (NSIS deletes its
+// uninstaller before the uninstall key) must not end the wait as still registered.
+func TestRegisteredRemnantMustOutlastUninstallerTeardown(t *testing.T) {
+	app, r, elapsed := registeredAppFixture(t)
+	r.processes = func(string, string) bool { return *elapsed < 5*time.Second }
+	r.remnants = func(InstalledApp) bool { return true }
+	r.registered = func(InstalledApp) bool { return *elapsed < 15*time.Second }
+	r.directoryGone = func(InstalledApp) bool { return false }
+	if err := runRegisteredAppUninstaller(app, r); err != nil {
+		t.Fatalf("err=%v after %s, want the late key removal to settle", err, *elapsed)
+	}
+}

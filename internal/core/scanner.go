@@ -84,7 +84,7 @@ func ScanFixed(ctx context.Context, targets []ScanTarget, query diskindex.FileIn
 						elapsed[i] = time.Since(targetStarted)
 						continue
 					}
-					measurement, ok := query.MeasurePath(ctx, t.Path)
+					measurement, ok := measureTarget(ctx, query, item.Operation, t.Path)
 					if !ok {
 						elapsed[i] = time.Since(targetStarted)
 						continue
@@ -131,6 +131,19 @@ func ScanFixed(ctx context.Context, targets []ScanTarget, query diskindex.FileIn
 	}
 	log.Printf("阶段一 scan_fixed 完成：%s，%d/%d 个目标命中，合计 %s；最慢 5 个：%s", time.Since(started), len(results), len(targets), FmtSize(total), strings.Join(slow, " | "))
 	return AggregateScanItems(results)
+}
+
+// measureTarget weighs what cleaning the target can remove. Age-gated
+// contents roots skip leaves the cleaner keeps, so the index total (which
+// has no creation times) would overstate them.
+func measureTarget(ctx context.Context, query diskindex.FileIndexQuery, op Operation, path string) (diskindex.PathMeasurement, bool) {
+	if op.Kind == OpContents {
+		if cutoff := cleaner.ContentsAgeCutoff(path, time.Now()); cutoff != 0 {
+			size, files, newest, ok := cleaner.MeasureAgedContents(ctx, path, cutoff)
+			return diskindex.PathMeasurement{Size: size, Files: files, NewestMtime: newest}, ok
+		}
+	}
+	return query.MeasurePath(ctx, path)
 }
 
 func AggregateScanItems(items []ScanItem) []CategorySummary {

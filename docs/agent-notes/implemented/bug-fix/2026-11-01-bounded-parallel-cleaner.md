@@ -83,3 +83,9 @@ macOS arm64 的 core/platform 交叉构建通过，未声称 macOS 原生运行�
 4.76s → 3.56s。剩余耗时主要是独占删除本身的打开/标记/关闭。
 
 - `internal/platform/remove_windows_test.go::TestRemoveFileExclusiveVerifiedKeepsChangedFile`
+
+## 2026-12-19 清理范围复核
+
+Windows 的 contents 路径也用共享并发额度删除独立文件，串行回传结果。Unix 在 unlink 前复核设备号和 inode，即使替换文件的长度和秒级时间相同也不得放行。
+
+- `internal/cleaner/cleaner_test.go::TestUnixVerifiedRemovalRejectsReplacedInode`

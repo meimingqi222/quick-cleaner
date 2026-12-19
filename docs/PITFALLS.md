@@ -1202,11 +1202,11 @@ Paths: `internal/app/root.go`
 ## P86 官方卸载器失败时不能把原始退出码当文案
 
 Note: `2026-10-25-uninstall-failure-notice.md`
-Paths: `internal/app/uninstall_notice.go`, `internal/residuals/apps_uninstall_registered.go`
+Paths: `internal/app/uninstall_notice.go`, `internal/app/apps.go`, `internal/residuals/apps_uninstall_registered.go`, `internal/residuals/apps_uninstall_appx.go`, `internal/residuals/registered_remnant_windows.go`, `internal/residuals/apps_residual_clean_windows.go`
 
 - **症状**：卸载失败只显示一行英文 `Capability step failed: uninstaller exited abnormally: exit code: 0x8a150057`，中文界面对着一句英文和十六进制码，既不知道有没有删东西，也不知道下一步做什么。
 - **根因**：`apps.go` 用 `core.SameText(err.Error())` 直接把错误原文当展示文案；真实原因（winget 便携包哈希与 ARP 登记不一致，`0x8A150057`）只在 winget 日志里。
-- **防护**：`core` 把已知失败类型化成 `UninstallerExitError`/`ErrUninstallNotSettled`/`StillRegisteredError`；**可恢复的 winget 拒绝（`0x8A150057` 便携包哈希漂移）自动追加 `--force` 重试一次**，形态与既有 `0x8A15007D` 桌面用户重试一致；`uninstallFailureNotice` 产出双语提示，说明未删除任何文件、保留退出码，`Forced` 为真时如实说「已自动加 --force 重试」；未分类错误仍用原文。回归见 Note。
+- **防护**：卸载计划向界面保留原始错误类型，仍登记时只能对独立复核通过的残留发起手动确认。已知失败类型包括 `UninstallerExitError`/`ErrUninstallNotSettled`/`StillRegisteredError`；**可恢复的 winget 拒绝（`0x8A150057` 便携包哈希漂移）自动追加 `--force` 重试一次**，形态与既有 `0x8A15007D` 桌面用户重试一致；`uninstallFailureNotice` 产出双语提示，说明未删除任何文件、保留退出码，`Forced` 为真时如实说「已自动加 --force 重试」；未分类错误仍用原文。回归见 Note。
 - **禁止回退**：不能把 `err.Error()` 直接塞进 Notice（会再次出现整句英文）；不能为了本地化丢掉退出码（报障需要它）；不能在卸载失败后改用删除文件兜底（会绕过官方卸载器的校验）；不能给未分类错误编翻译；**不能把用户指到「设置 → 应用」**——winget 包的 ARP `UninstallString` 就是同一条 `winget uninstall` 命令，照做只会同样失败；**不能把 `--force` 重试退回成提示用户自己跑**——那是程序能做的恢复动作；已带 `--force` 的命令不能重复追加。
 
 ---
@@ -1586,9 +1586,9 @@ Paths: `internal/platform/inuse_windows.go`, `internal/platform/occupancy_window
 
 - **防护**：`scanDirLocks` 批量 1024、8 路并行排他打开，预算 16384 项 / 5 秒；不可读、链接、特殊文件与超过预算仍返回已知=false；同一批里找到锁时以锁为准。共享冲突必须在排除本进程所有并发探测句柄后复核，否则硬链接会相互制造假锁。`platform.OccupancyOwners` 与 `platform.FindLockedCacheOwners` 只复用 Restart Manager 做**只读归属/提示**，系统/其他用户/关键进程与本程序进程树绝不授予结束权限。清理完成后不再展示逐行跳过账单，改用顶部正向成果条 `JunkCleanBanner` 汇总，仅真实错误进入默认折叠的 `FailedDetails`。
 
-- **禁止回退**：不能把 `len(locked)==0 && unknown` 改成 clear 或让超预算 `OpTree` 在无 owner 闸门与逐叶执行时继续删除（用户显式确认的任意删除与 junk owner-gated 永久 OpTree 除外，见 note Addendum 2026-12-19）；不能把归属探测接到删除授权；不能给非缓存目标新增绕过分类的结束进程入口（P66）；不能把 Restart Manager 探测放到 UI 主线程；不能恢复清理后数十行的跳过账单面板。
+- **禁止回退**：不能把探测异常当成超预算或空闲。DevBuild 整树预检可取消，无条数上限，只跳过已确认的子链接和 Junction，不得进入链接目标或跳过未知特殊文件。回收站整树操作仅在确证空闲或纯预算耗尽时允许尝试；不能把归属探测接到删除授权；不能给非缓存目标新增绕过分类的结束进程入口（P66）；不能把 Restart Manager 探测放到 UI 主线程；不能恢复清理后数十行的跳过账单面板。
 
-- **测试**：`TestWindowsDirectoryProbeCoversLargeUnlockedTrees`、`TestWindowsProbeDoesNotMistakeHardlinksForExternalLocks`、`TestOccupancyOwnersReportsTheLockingProcess`、`TestJunkDetailsSeparateSkippedInUseFromRealFailures`、`TestJunkPageExclusionsFailuresAndLocalization`、`TestCacheReleaseFailureTreatsSystemOwnersAsSkipped`。
+- **测试**：`TestTreeBudgetDoesNotMaskErrorsOrLocks`、`TestDevBuildJunctionUnlinksOnlyProjectEntry`、`TestWindowsDirectoryProbeCoversLargeUnlockedTrees`、`TestWindowsProbeDoesNotMistakeHardlinksForExternalLocks`、`TestOccupancyOwnersReportsTheLockingProcess`、`TestJunkDetailsSeparateSkippedInUseFromRealFailures`、`TestJunkPageExclusionsFailuresAndLocalization`、`TestCacheReleaseFailureTreatsSystemOwnersAsSkipped`。
 
 ---
 
@@ -1639,7 +1639,7 @@ Paths: `internal/core/inuse.go`, `internal/platform/inuse_windows.go`, `rules/wi
 
 
 Note: `2026-11-01-junk-inuse-occupancy-and-retry.md`
-Paths: `internal/platform/remove_windows.go`, `internal/core/cleaner_targets.go`, `internal/cleaner/progress.go`, `internal/cleaner/cleaner_files.go`
+Paths: `internal/platform/recycle_windows.go`, `internal/platform/remove_windows.go`, `internal/core/cleaner_targets.go`, `internal/cleaner/progress.go`, `internal/cleaner/cleaner_files.go`
 
 
 
@@ -1647,11 +1647,11 @@ Paths: `internal/platform/remove_windows.go`, `internal/core/cleaner_targets.go`
 
 - **根因**：`CleanTargets` 先对目标做整体占用探测，Busy/Unknown 就整目标失败。另一方面，先探测再 `os.Remove` 有时间窗口，`DeleteFile` 还会删掉别人以 `FILE_SHARE_DELETE` 打开的文件。`DeleteTree` 把「子项未删」的父目录记成 `FailOther`，按文件跳过后会把普通占用变成红色失败。
 
-- **防护**：`platform.RemoveFileExclusive` 以共享模式 0、DELETE 权限打开再设置删除标记：打开本身就是占用检查，没有探测与删除之间的窗口，也拒绝共享删除句柄。`leafOccupancyGate` 只对 Windows 上永久处置的 `OpContents` / `OpFile` 跳过整体探测；`OpTree`（依赖树、构建目录）永久处置在调用方 owner 闸门（GUI/CLI 排除或关闭仍在运行的 owner）之后也跳过整体探测、逐叶执行，owner 未关时整个目标不进入 `CleanTargets`，避免运行中的项目留下半删的依赖；回收站 `OpTree` 仍整体移动、只拦已确证的锁。父目录用 `failParent` 按子项分类：全是占用/未确认则记为跳过，任一真实错误则记为失败，且不重复计数。macOS 没有共享模式，仍按目标整体判断。
+- **防护**：`platform.RemoveFileExclusive` 以共享模式 0、DELETE 权限打开再设置删除标记：打开本身就是占用检查，没有探测与删除之间的窗口，也拒绝共享删除句柄。共享 Temp 不按单文件锁排除整项。普通缓存和显式永久删除逐叶执行，DevBuild 在逐叶执行前必须完成整树预检。Windows 回收站使用 IFileOperation，预删除回调拒绝永久删除，完成回调必须收到回收站对象。父目录用 `failParent` 按子项分类：全是占用/未确认则记为跳过，任一真实错误则记为失败，且不重复计数。macOS 没有共享模式，仍按目标整体判断。
 
-- **禁止回退**：不能把 `RemoveFileExclusive` 的共享模式放宽或改回 `os.Remove`；不能让未过 owner 闸门的 `OpTree` 或回收站处置走按文件模式（显式任意删除与 owner-gated junk 永久 `OpTree` 的逐叶执行除外，见 note Addendum 2026-12-19）；不能恢复「有子项失败就记 FailOther」；不能对父目录再次累加 Failed/Ignored。
+- **禁止回退**：不能把 `RemoveFileExclusive` 的共享模式放宽或改回 `os.Remove`；不能用已关闭 owner 代替项目预检，不能将回收失败降级为永久删除或仅凭源路径消失确认回收成功；不能恢复「有子项失败就记 FailOther」；不能对父目录再次累加 Failed/Ignored。
 
-- **测试**：`TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`、`TestContentsCleanupSkipsOnlyLockedLeaves`、`TestFailParentPrefersRealErrorsOverSkips`、`TestTreePermanentCleanupSkipsOnlyLockedLeaves`、`TestTreePermanentCleanupDeletesPastProbeBudget`、`TestTreeRecycleUnknownAttemptGate`、`TestJunkLockAfterScanIsSkippedWithoutFailure`，红绿证据见 Note。
+- **测试**：`TestRecycleRefusesPermanentFallback`、`TestDevBuildLockPreservesEntireDependencyTree`、`TestSharedTempLockDoesNotExcludeRoot`、`TestRemoveFileExclusiveRefusesHeldFilesEvenWithShareDelete`、`TestContentsCleanupSkipsOnlyLockedLeaves`、`TestFailParentPrefersRealErrorsOverSkips`、`TestTreePermanentCleanupSkipsOnlyLockedLeaves`、`TestTreePermanentCleanupDeletesPastProbeBudget`、`TestTreeRecycleUnknownAttemptGate`、`TestJunkLockAfterScanIsSkippedWithoutFailure`，红绿证据见 Note。
 
 ---
 

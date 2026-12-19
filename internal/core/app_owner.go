@@ -43,6 +43,11 @@ var runningOwnerProcesses = platform.RunningAppOwners
 var lockedCacheOwners = platform.FindLockedCacheOwners
 
 func dynamicLockProbeEligible(item ScanItem) bool {
+	// A sampled lock in a shared temp root identifies one file's user,
+	// never an owner whose refusal to quit should veto the entire root.
+	if item.Operation.Kind == OpContents && (item.Category == UserTemp || item.Category == SystemTemp) {
+		return false
+	}
 	return item.CleanupAvailable() && item.Disposal == cleaner.Permanent &&
 		(item.Operation.Kind == OpContents || item.Operation.Kind == OpFile)
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestNormAndBoundary(t *testing.T) {
@@ -28,7 +29,7 @@ func TestNormAndBoundary(t *testing.T) {
 func TestWindowsSafetyPolicy(t *testing.T) {
 	p := newSafetyPolicy("windows", `Z:\Windows`, `C:\Users\Ömer`, `C:\Users\Admin`, `C:\Users\Public`, []string{`Q:\OneDrive\桌面`})
 	for _, path := range []string{
-		`C:\`, `Z:\Windows`, `Z:\Windows\Temp`, `Z:\Windows\System32\drivers`, `Z:\Windows\Installer`, `Z:\Windows\SystemApps\Shell`,
+		`C:\`, `Z:\Windows`, `Z:\Windows\Temp`, `Z:\Windows\System32foo`, `Z:\Windows\explorer.exe`, `Z:\Windows\Logs`, `Z:\Windows\SystemTemp`, `Z:\Windows\SoftwareDistribution\Download`, `Z:\Windows\System32\drivers`, `Z:\Windows\Installer`, `Z:\Windows\Installer\patch.msp`, `Z:\Windows\Installer\sub\app.msi`, `Z:\Windows\SystemApps\Shell`,
 		`D:\System Volume Information\x`, `C:\Program Files`, `C:\ProgramData`,
 		`C:\Program Files\Common Files`, `C:\Program Files (x86)\Common Files`,
 		`C:\Program Files\WindowsApps`, `C:\Program Files\WindowsApps\OpenAI.Codex_1.0\app.exe`,
@@ -44,7 +45,7 @@ func TestWindowsSafetyPolicy(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		`Z:\Windows\Temp\a.tmp`, `Z:\Windows\System32foo`, `Z:\Windows\Installer\patch.msp`,
+		`Z:\Windows\Temp\a.tmp`,
 		`C:\Program Files\Vendor`, `C:\Program Files\Common Files\MyVendor\App`,
 		`C:\ProgramData\Package Cache\{12345678-1234-1234-1234-1234567890AB}`,
 		`D:\Users\Other\AppData\Local\Temp`, `C:\Users\Ömer\AppData\Local\Programs\MyApp`,
@@ -201,5 +202,44 @@ func TestElevatedRejectsSymlink(t *testing.T) {
 	}
 	if !p.elevated(filepath.ToSlash(filepath.Join(filepath.Dir(link), "missing"))) {
 		t.Fatal("missing lexical target should pass")
+	}
+}
+
+func TestRepairAccessScopeAndWindowsContents(t *testing.T) {
+	p := newSafetyPolicy("windows", "C:/Windows", "C:/Users/A", "", "", nil)
+	for _, root := range []string{"Temp", "SystemTemp", "Logs", "SoftwareDistribution/Download"} {
+		path := "C:/Windows/" + root
+		if !p.protected(path, false) || p.protected(path, true) || p.protected(path+"/file", false) {
+			t.Error(path)
+		}
+	}
+	for _, path := range []string{"C:/Windows/Installer/foo.msi", "C:/Windows/WinSxS/Temp", "C:/Windows/System32/Logs", "C:/Windows/SoftwareDistribution/DataStore", "C:/Windows/TempOther", "C:/Windows/unknown.dll"} {
+		if !p.protected(path, true) || !p.protected(path, false) {
+			t.Error(path)
+		}
+	}
+	for _, path := range []string{"C:/Windows/Temp/x", "C:/Users/A/Documents/logs/x", "C:/Users/B/AppData/Local/Temp/x", "C:/Users/A/AppData/Local/Temp", "C:/Program Files/App/Cache/x"} {
+		if p.repairable(path) {
+			t.Errorf("unsafe ACL repair: %s", path)
+		}
+	}
+	for _, path := range []string{"C:/Users/A/.workbuddy/logs/old", "C:/Users/A/AppData/Local/Temp/x"} {
+		if !p.repairable(path) {
+			t.Errorf("lost ACL recovery: %s", path)
+		}
+	}
+}
+
+func TestAgePolicyLimitedToTrustedWindowsRoots(t *testing.T) {
+	p := newSafetyPolicy("windows", "Z:/Windows", "C:/Users/A", "", "", nil)
+	now := time.Now()
+	for path, hours := range map[string]int{"Z:/Windows/Temp": 24, "C:/Users/A/AppData/Local/Temp": 24, "Z:/Windows/SystemTemp": 24, "Z:/Windows/SoftwareDistribution/Download": 168, "C:/Users/A/Documents/Temp": 0, "Z:/Windows/Logs": 0} {
+		want := int64(0)
+		if hours > 0 {
+			want = now.Add(-time.Duration(hours) * time.Hour).Unix()
+		}
+		if got := p.contentsCutoff(path, now); got != want {
+			t.Error(path, got, want)
+		}
 	}
 }

@@ -118,11 +118,43 @@ func appExecutableLine(application string, args []string) string {
 	return strings.Join(quoted, " ")
 }
 
+// NSIS and Inno Setup finish uninstalling from a %TEMP% copy whose image is
+// outside the install directory and whose name is not the registered
+// uninstaller's, so neither other rule sees it. Such a copy is not tied to
+// one app; treating any as related only delays settlement, never shortens it.
+// Inputs are already lower-cased with backslash separators.
+func uninstallerSecondStage(image, name string) bool {
+	base, parent := name, ""
+	if image != "" {
+		dir, file := "", image
+		if i := strings.LastIndexByte(image, '\\'); i >= 0 {
+			dir, file = image[:i], image[i+1:]
+		}
+		base = file
+		parent = dir[strings.LastIndexByte(dir, '\\')+1:]
+	}
+	tmp := strings.HasSuffix(base, ".tmp")
+	switch {
+	case base == "au_.exe", base == "un.exe", len(base) == len("un_a.exe") && strings.HasPrefix(base, "un_") && strings.HasSuffix(base, ".exe"):
+		return true // NSIS 2 / NSIS 3
+	case tmp && (strings.HasPrefix(base, "_iu") || base == "_unins.tmp"):
+		return true // Inno Setup
+	case strings.HasPrefix(parent, "~nsu") && strings.HasSuffix(parent, ".tmp") && strings.HasSuffix(base, ".exe"):
+		return true
+	case strings.HasPrefix(parent, "is-") && strings.HasSuffix(parent, ".tmp") && tmp && strings.HasPrefix(base, "_"):
+		return true
+	}
+	return false
+}
+
 func appRelatedProcess(image, name, installDir, stem string) bool {
 	lower := cases.Lower(language.Und)
 	normalize := func(s string) string { return lower.String(strings.ReplaceAll(s, "/", `\`)) }
 	image, name, installDir, stem = normalize(image), normalize(name), normalize(installDir), lower.String(stem)
 	if installDir != "" && strings.HasPrefix(image, strings.TrimRight(installDir, `\`)+`\`) {
+		return true
+	}
+	if uninstallerSecondStage(image, name) {
 		return true
 	}
 	if stem == "" {

@@ -110,6 +110,7 @@ type registeredUninstallRuntime struct {
 	registered    func(InstalledApp) bool
 	processes     func(string, string) bool
 	directoryGone func(InstalledApp) bool
+	remnants      func(InstalledApp) bool
 	now           func() time.Time
 	sleep         func(time.Duration)
 }
@@ -117,7 +118,7 @@ type registeredUninstallRuntime struct {
 func nativeRegisteredUninstallRuntime() registeredUninstallRuntime {
 	return registeredUninstallRuntime{
 		shell: platform.RunUninstallShell, executable: platform.RunUninstallExecutable,
-		elevated: platform.IsElevated, processes: platform.HasRelatedAppProcess,
+		elevated: platform.IsElevated, processes: platform.HasRelatedAppProcess, remnants: registeredPayloadGone,
 		registered: func(app InstalledApp) bool {
 			return platform.AppRegistrationPresent(app.RegistryRoot.Label(), app.RegistrySubpath)
 		},
@@ -233,10 +234,13 @@ func (e *StillRegisteredError) Error() string {
 	return fmt.Sprintf("uninstaller exited but application remains registered: %s", e.Name)
 }
 
+const remnantSettle = 30 * time.Second
+
 func waitRegisteredUninstall(app InstalledApp, installDir, stem string, childOK bool, r registeredUninstallRuntime) bool {
 	deadline := r.now().Add(30 * time.Minute)
 	var unregisteredAt, orphanedAt *time.Time
 	stable, sawProcesses := 0, false
+	var quietSince time.Time
 	for r.now().Before(deadline) {
 		registered := r.registered(app)
 		processes := r.processes(installDir, stem)
@@ -250,6 +254,25 @@ func waitRegisteredUninstall(app InstalledApp, installDir, stem string, childOK 
 		} else if unregisteredAt == nil {
 			t := now
 			unregisteredAt = &t
+		}
+		// Only a positively identified remnant can end the wait early.
+		// A quiet UAC handoff alone still gets the full settlement window.
+		// The process probe recognizes NSIS/Inno %TEMP% second stages, but a
+		// renamed or custom one stays invisible, and NSIS removes its
+		// uninstaller before the uninstall key, so the remnant must hold well
+		// past ordinary teardown steps.
+		if childOK && registered && !gone && !processes && r.remnants != nil {
+			if quietSince.IsZero() {
+				quietSince = now
+			}
+			if now.Sub(quietSince) >= remnantSettle {
+				if r.remnants(app) {
+					return false
+				}
+				quietSince = now
+			}
+		} else {
+			quietSince = time.Time{}
 		}
 		settled := !processes && (gone || !registered && unregisteredAt != nil && now.Sub(*unregisteredAt) >= 3*time.Second)
 		// A successful parent can disappear before UAC. Only processes seen in
@@ -303,11 +326,18 @@ func runRegisteredAppUninstallerReported(app InstalledApp, run func(InstalledApp
 		}
 	}
 	plan := core.NewCleanupPlan(core.EngineRuleRef(), []core.PlannedTarget{{Path: anchor, Operation: core.Operation{Kind: core.OpOfficialUninstall}, Identity: identity, Disposal: cleaner.Permanent}})
-	report := core.ExecuteRegisteredPlan(plan, 0, cleaner.NewCleanProgress(1, 0), func() error { return run(app) }, func(core.CompletionCondition) rules.Evidence {
+	// Plan steps serialize diagnostic strings. Preserve the typed vendor
+	// error separately so the UI can classify it without parsing English.
+	var cause error
+	report := core.ExecuteRegisteredPlan(plan, 0, cleaner.NewCleanProgress(1, 0), func() error { cause = run(app); return cause }, func(core.CompletionCondition) rules.Evidence {
 		if registered(app) {
+			cause = &StillRegisteredError{Name: app.Name}
 			return rules.Absent
 		}
 		return rules.Confirmed
 	})
-	return UninstallOutcome{Result: core.ExecutionResult(report), PlanExecutions: report.PlanExecutions}
+	if cause == nil {
+		cause = core.ExecutionResult(report)
+	}
+	return UninstallOutcome{Result: cause, PlanExecutions: report.PlanExecutions}
 }

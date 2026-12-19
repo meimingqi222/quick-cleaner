@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sort"
 	"syscall"
+	"time"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
@@ -35,38 +36,40 @@ func isDirNotEmpty(err error) bool {
 
 func removeWithReadonlyRetry(path string, remove func(string) error) error {
 	err := remove(path)
-	if err == nil || errors.Is(err, platform.ErrIdentityChanged) {
+	if !errors.Is(err, os.ErrPermission) {
 		return err
 	}
-	if md, statErr := os.Lstat(path); statErr == nil && !IsLink(md) && md.Mode().Perm()&0200 == 0 {
-		_ = os.Chmod(path, md.Mode().Perm()|0200)
+	md, statErr := os.Lstat(path)
+	if statErr != nil || IsLink(md) || md.Mode().Perm()&0200 != 0 {
+		return err
+	}
+	if runtime.GOOS == "windows" && !md.IsDir() {
+		if links, _, known := platform.DevEnvStorageFileInfo(path); !known || links != 1 {
+			return err
+		}
+	}
+	if os.Chmod(path, md.Mode().Perm()|0200) != nil {
+		return err
 	}
 	return remove(path)
 }
 
-// Access recovery is local to the failed object and its unprotected parent;
-// a nonempty directory never authorizes recursively rewriting its ACLs.
 func removeForcing(path string, remove func(string) error) error {
 	err := removeWithReadonlyRetry(path, remove)
-	if err == nil || !errors.Is(err, os.ErrPermission) {
-		return err
-	}
-	_ = platform.ForceDeleteAccess(path)
-	if retry := removeWithReadonlyRetry(path, remove); retry == nil {
-		return nil
-	}
-	parent := filepath.Dir(path)
-	if parent != path && !IsProtected(parent) {
-		_ = platform.ForceDeleteAccess(parent)
-		if retry := removeWithReadonlyRetry(path, remove); retry == nil {
-			return nil
-		}
+	if errors.Is(err, os.ErrPermission) && repairDeleteAccess(path) {
+		return removeWithReadonlyRetry(path, remove)
 	}
 	return err
 }
 
 // CleanFile deletes a regular file through the per-leaf exclusive occupancy gate.
 func CleanFile(path string, size uint64, p *CleanProgress) CleanResult {
+	if !p.safeParents(path, false) || p.updateCacheBlocked(path) {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return CleanSkipped
+		}
+		return p.fail(path, FailUnverified)
+	}
 	return cleanFile(path, size, p)
 }
 
@@ -76,20 +79,22 @@ func cleanFile(path string, size uint64, p *CleanProgress) CleanResult {
 	return cleanFileRemove(path, size, p, platform.RemoveFileExclusive)
 }
 
-// cleanFileVerified deletes an enumerated file only if the handle opened for
-// deletion still matches the enumerated size/mtime, fusing the bindings
-// recheck into the delete instant instead of a separate path-based stat.
+// Windows verifies the exclusive handle. Unix rechecks device and inode
+// immediately before unlink, including after permission retries.
 func cleanFileVerified(f cleanEntry, p *CleanProgress) CleanResult {
 	if !f.hasIdentity {
-		return cleanFile(f.path, f.size, p)
+		return p.fail(f.path, FailUnverified)
 	}
 	return cleanFileRemove(f.path, f.size, p, func(path string) error {
-		return platform.RemoveFileExclusiveVerified(path, f.identity.length, f.identity.mtime)
+		return f.identity.removeVerified(path)
 	})
 }
 
 func cleanFileRemove(path string, size uint64, p *CleanProgress, remove func(string) error) CleanResult {
-	if p.Cancelled() || IsProtected(path) {
+	if IsProtected(path) {
+		return p.ProtectedSkip()
+	}
+	if p.Cancelled() {
 		return CleanSkipped
 	}
 	p.Note(path)
@@ -110,12 +115,13 @@ type cleanEntry struct {
 	identity    TargetIdentity
 	hasIdentity bool
 	link, dir   bool
+	metadataErr error
+	created     int64
 }
 
 func enumerateCleanEntries(dir string, p *CleanProgress) ([]cleanEntry, TargetIdentity, bool, error) {
 	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrPermission) {
-		_ = platform.ForceDeleteAccess(dir)
+	if errors.Is(err, os.ErrPermission) && repairDeleteAccess(dir) {
 		entries, err = os.ReadDir(dir)
 	}
 	if err != nil {
@@ -126,9 +132,11 @@ func enumerateCleanEntries(dir string, p *CleanProgress) ([]cleanEntry, TargetId
 	// fan it out over the shared bounded slots (inline when slots are held
 	// by ancestors, so nesting cannot deadlock).
 	children := make([]cleanEntry, len(entries))
-	keep := make([]bool, len(entries))
-	errs := make([]error, len(entries))
+
 	p.CleanParallel(len(entries), func(i int) {
+		if p.Cancelled() {
+			return
+		}
 		entry := entries[i]
 		path := filepath.Join(dir, entry.Name())
 		md, err := entry.Info()
@@ -138,7 +146,9 @@ func enumerateCleanEntries(dir string, p *CleanProgress) ([]cleanEntry, TargetId
 			md, err = os.Lstat(path)
 		}
 		if err != nil {
-			errs[i] = err
+			if !errors.Is(err, os.ErrNotExist) {
+				children[i] = cleanEntry{path: path, metadataErr: err}
+			}
 			return
 		}
 		link := IsLink(md)
@@ -146,23 +156,21 @@ func enumerateCleanEntries(dir string, p *CleanProgress) ([]cleanEntry, TargetId
 		var id TargetIdentity
 		var ok bool
 		if isDir && !link {
-			id, ok = captureIdentityUsing(path, func(string) (os.FileInfo, error) { return md, nil })
+			id, ok = captureIdentityUsing(path, func(candidate string) (os.FileInfo, error) {
+				if candidate == path {
+					return md, nil
+				}
+				return os.Lstat(candidate)
+			})
 		} else {
 			id, ok = IdentityFromMetadata(md)
 		}
-		children[i] = cleanEntry{path: path, size: platform.AllocatedFileSize(md), identity: id, hasIdentity: ok, link: link, dir: isDir}
-		keep[i] = true
+		children[i] = cleanEntry{path: path, size: platform.AllocatedFileSize(md), identity: id, hasIdentity: ok, link: link, dir: isDir, created: creationSeconds(md)}
 	})
-	out := make([]cleanEntry, 0, len(entries))
-	for i := range entries {
-		if errs[i] != nil {
-			if errors.Is(errs[i], os.ErrNotExist) {
-				continue
-			}
-			return nil, parent, hasParent, errs[i]
-		}
-		if keep[i] {
-			out = append(out, children[i])
+	out := children[:0]
+	for _, c := range children {
+		if c.path != "" {
+			out = append(out, c)
 		}
 	}
 	return out, parent, hasParent, nil
@@ -180,13 +188,62 @@ func cleanEntryBindings(dir string, parent TargetIdentity, hasParent bool, child
 	}
 	p.CleanParallel(len(children), func(i int) {
 		c := children[i]
-		if deferFileCheck && !c.dir && !c.link {
+		if runtime.GOOS == "windows" && deferFileCheck && !c.dir && !c.link {
 			checked[i] = c.hasIdentity
 			return
 		}
 		checked[i] = c.hasIdentity && c.identity.Recheck(c.path)
 	})
+	protectDatabaseFamilies(children, checked)
 	return true, checked
+}
+
+func protectDatabaseFamilies(children []cleanEntry, checked []bool) {
+	// A bad binding, protected file or lock belongs to the whole SQLite
+	// family. A companion can identify an extensionless main file (Cookies).
+	var families map[string][]int
+	for i, c := range children {
+		name := filepath.Base(c.path)
+		if !IsSQLiteCompanionName(name) {
+			continue
+		}
+		key, _ := SQLiteFamilyKey(name)
+		if families == nil {
+			families = map[string][]int{}
+		}
+		families[key] = append(families[key], i)
+	}
+	if len(families) > 0 {
+		for i, c := range children {
+			name := sqliteASCIILower(filepath.Base(c.path))
+			if members, ok := families[name]; ok {
+				families[name] = append(members, i)
+			}
+		}
+		for key, members := range families {
+			blocked := false
+			if _, recognized := SQLiteFamilyKey(key); !recognized && len(members) > 1 {
+				// The normal stale-database check cannot establish vacancy for this shape.
+				blocked = true
+			}
+			for _, i := range members {
+				c := children[i]
+				if blocked || !checked[i] || c.link || c.dir || IsProtected(c.path) {
+					blocked = true
+					break
+				}
+				if busy, known := IsOpen(c.path); busy || !known {
+					blocked = true
+					break
+				}
+			}
+			if blocked {
+				for _, i := range members {
+					checked[i] = false
+				}
+			}
+		}
+	}
 }
 
 // classifyUncheckedChild distinguishes a concurrently vanished temp file or an
@@ -194,6 +251,9 @@ func cleanEntryBindings(dir string, parent TargetIdentity, hasParent bool, child
 func classifyUncheckedChild(parentOK bool, c cleanEntry) (FailReason, bool) {
 	if !parentOK {
 		return FailChanged, true
+	}
+	if c.metadataErr != nil {
+		return ioFailReason(c.metadataErr), true
 	}
 	info, err := os.Lstat(c.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -219,7 +279,7 @@ func cleanFileFamiliesProbing(files []cleanEntry, p *CleanProgress, liveDB func(
 		families = append(families, members)
 	}
 	failures := make([][]string, len(families))
-	p.CleanParallel(len(families), func(i int) { failures[i] = cleanFileFamilyProbing(families[i], p, liveDB) })
+	p.CleanParallel(len(families), func(i int) { failures[i] = cleanFileFamilyProbing(families[i], p, liveDB, nil) })
 	var failed []string
 	for _, paths := range failures {
 		failed = append(failed, paths...)
@@ -227,8 +287,16 @@ func cleanFileFamiliesProbing(files []cleanEntry, p *CleanProgress, liveDB func(
 	return failed
 }
 
-func cleanFileFamilyProbing(members []cleanEntry, p *CleanProgress, liveDB func(string) bool) []string {
+func cleanFileFamilyProbing(members []cleanEntry, p *CleanProgress, liveDB func(string) bool, emit func(string, CleanResult)) []string {
 	var failed []string
+	record := func(path string, result CleanResult) {
+		if result == CleanFailed {
+			failed = append(failed, path)
+		}
+		if emit != nil {
+			emit(path, result)
+		}
+	}
 	sort.SliceStable(members, func(i, j int) bool {
 		return IsSQLiteCompanionName(filepath.Base(members[i].path)) && !IsSQLiteCompanionName(filepath.Base(members[j].path))
 	})
@@ -244,8 +312,7 @@ func cleanFileFamilyProbing(members []cleanEntry, p *CleanProgress, liveDB func(
 	}
 	if hasCompanion && hasMain && liveDB(mainPath) {
 		for _, f := range members {
-			p.fail(f.path, FailInUse)
-			failed = append(failed, f.path)
+			record(f.path, p.fail(f.path, FailInUse))
 		}
 		return failed
 	}
@@ -255,15 +322,13 @@ func cleanFileFamilyProbing(members []cleanEntry, p *CleanProgress, liveDB func(
 		if !companion && len(companionFailures) > 0 {
 			// The main file is kept because its companion is; it inherits
 			// that companion's skip-or-error class.
-			p.failParent(f.path, companionFailures)
-			failed = append(failed, f.path)
+			record(f.path, p.failParent(f.path, companionFailures))
 			continue
 		}
-		if cleanFileVerified(f, p) == CleanFailed {
-			failed = append(failed, f.path)
-			if companion {
-				companionFailures = append(companionFailures, f.path)
-			}
+		result := cleanFileVerified(f, p)
+		record(f.path, result)
+		if result == CleanFailed && companion {
+			companionFailures = append(companionFailures, f.path)
 		}
 	}
 	return failed
@@ -272,11 +337,20 @@ func cleanFileFamilyProbing(members []cleanEntry, p *CleanProgress, liveDB func(
 // DeleteTree is the single recursive permanent-delete exit. Links are unlinked,
 // never traversed; every recursive level asks the central safety policy again.
 func DeleteTree(path string, p *CleanProgress) CleanResult {
+	if !p.safeParents(path, false) || p.updateCacheBlocked(path) {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return CleanSkipped
+		}
+		return p.fail(path, FailUnverified)
+	}
 	return deleteTreeProbing(path, p, IsLiveDatabase)
 }
 
 func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
-	if p.Cancelled() || IsProtected(path) || IsVirtualPath(path) {
+	if IsProtected(path) {
+		return p.ProtectedSkip()
+	}
+	if p.Cancelled() || IsVirtualPath(path) {
 		return CleanSkipped
 	}
 	md, err := os.Lstat(path)
@@ -323,7 +397,14 @@ func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) 
 	}
 	failed = append(failed, cleanFileFamiliesProbing(files, p, liveDB)...)
 	results := make([]CleanResult, len(dirs))
-	p.CleanParallel(len(dirs), func(i int) { results[i] = deleteTreeProbing(dirs[i].path, p, liveDB) })
+	p.CleanParallel(len(dirs), func(i int) {
+		d := dirs[i]
+		if !d.identity.Recheck(d.path) {
+			results[i] = p.fail(d.path, FailChanged)
+			return
+		}
+		results[i] = deleteTreeProbing(d.path, p, liveDB)
+	})
 	for i, d := range dirs {
 		if results[i] == CleanFailed {
 			failed = append(failed, d.path)
@@ -366,7 +447,10 @@ func cleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool) C
 		return CleanSkipped
 	}
 	if IsProtected(path) {
-		return CleanSkipped
+		return p.ProtectedSkip()
+	}
+	if !p.safeParents(path, false) || p.updateCacheBlocked(path) {
+		return p.fail(path, FailUnverified)
 	}
 	if liveDB(path) {
 		return p.fail(path, FailInUse)
@@ -384,8 +468,16 @@ func CleanDirContents(dir string, p *CleanProgress, record func(CleanFailure, Cl
 			record(CleanFailure{Path: path}, res)
 		}
 	}
+	cleanContentsBefore(dir, p, defaultPolicy().contentsCutoff(dir, time.Now()), emit)
+}
+
+func cleanContentsBefore(dir string, p *CleanProgress, cutoff int64, emit func(string, CleanResult)) {
 	md, err := os.Lstat(dir)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			emit(dir, p.fail(dir, ioFailReason(err)))
+			return
+		}
 		emit(dir, CleanSkipped)
 		return
 	}
@@ -393,8 +485,16 @@ func CleanDirContents(dir string, p *CleanProgress, record func(CleanFailure, Cl
 		emit(dir, p.fail(dir, FailChanged))
 		return
 	}
-	if IsContentsProtected(dir) || p.Cancelled() {
+	if IsContentsProtected(dir) {
+		emit(dir, p.ProtectedSkip())
+		return
+	}
+	if p.Cancelled() {
 		emit(dir, CleanSkipped)
+		return
+	}
+	if !p.safeParents(dir, true) || p.updateCacheBlocked(dir) {
+		emit(dir, p.fail(dir, FailUnverified))
 		return
 	}
 	children, parent, hasParent, err := enumerateCleanEntries(dir, p)
@@ -406,21 +506,83 @@ func CleanDirContents(dir string, p *CleanProgress, record func(CleanFailure, Cl
 		emit(dir, p.fail(dir, ioFailReason(err)))
 		return
 	}
-	parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children, p, false)
-	for i, c := range children {
-		if p.Cancelled() {
-			emit(c.path, CleanSkipped)
-			continue
+	cleanContentsEntries(dir, children, parent, hasParent, p, cutoff, emit)
+}
+
+func cleanContentsEntries(dir string, children []cleanEntry, parent TargetIdentity, hasParent bool, p *CleanProgress, cutoff int64, emit func(string, CleanResult)) {
+	parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children, p, true)
+	// A recent companion keeps the entire family, including a stale main.
+	recent := func(c cleanEntry) bool {
+		return cutoff != 0 && (c.hasIdentity && c.identity.mtime >= cutoff || youngerThan(c.created, cutoff))
+	}
+	databases := map[string][]cleanEntry{}
+	// Callbacks update the caller's report serially. Database families must
+	// not race one another; only independent files use the worker pool.
+	results := make([]CleanResult, len(children))
+	independent := func(c cleanEntry) bool {
+		_, db := SQLiteFamilyKey(filepath.Base(c.path))
+		return !c.dir && !c.link && !db
+	}
+	p.CleanParallel(len(children), func(i int) {
+		c := children[i]
+		if checked[i] && independent(c) && !recent(c) {
+			results[i] = cleanFileVerified(c, p)
 		}
-		if !checked[i] {
+	})
+	for i, c := range children {
+		switch {
+		case checked[i] && independent(c) && recent(c):
+			// Not a candidate yet: the scan excludes it too, so it is not
+			// reported as a skipped leftover of the target.
+			p.recent.Add(1)
+		case checked[i] && independent(c):
+			emit(c.path, results[i])
+		case p.Cancelled():
+			emit(c.path, CleanSkipped)
+		case !checked[i]:
 			if reason, keep := classifyUncheckedChild(parentOK, c); keep {
 				emit(c.path, p.fail(c.path, reason))
 			} else {
 				emit(c.path, CleanSkipped)
 			}
+		case c.dir || c.link:
+			if !c.identity.Recheck(c.path) {
+				emit(c.path, p.fail(c.path, FailChanged))
+				continue
+			}
+			if cutoff == 0 {
+				emit(c.path, CleanPath(c.path, p))
+				continue
+			}
+			if c.link {
+				emit(c.path, p.ProtectedSkip())
+				continue
+			}
+			// Never use a directory timestamp to authorize deleting its contents.
+			cleanContentsBefore(c.path, p, cutoff, emit)
+			if !p.Cancelled() && !recent(c) && c.identity.Recheck(c.path) && !IsProtected(c.path) {
+				if err := os.Remove(c.path); err != nil && !isDirNotEmpty(err) && !errors.Is(err, os.ErrNotExist) {
+					emit(c.path, p.fail(c.path, ioFailReason(err)))
+				}
+			}
+		default:
+			key, _ := SQLiteFamilyKey(filepath.Base(c.path))
+			databases[key] = append(databases[key], c)
+		}
+	}
+	for _, family := range databases {
+		keep := false
+		for _, c := range family {
+			if recent(c) {
+				keep = true
+				break
+			}
+		}
+		if keep {
+			p.recent.Add(uint64(len(family)))
 			continue
 		}
-		emit(c.path, CleanPath(c.path, p))
+		cleanFileFamilyProbing(family, p, IsLiveDatabase, emit)
 	}
 }
 
@@ -469,7 +631,10 @@ func RecyclePathProbing(path string, p *CleanProgress, move func(string) error, 
 }
 
 func recyclePathProbing(path string, p *CleanProgress, move func(string) error, liveDB func(string) bool) CleanResult {
-	if p.Cancelled() || IsVirtualPath(path) || IsProtected(path) {
+	if IsProtected(path) || HasWhitelistEntryUnder(path) {
+		return p.ProtectedSkip()
+	}
+	if p.Cancelled() || IsVirtualPath(path) {
 		return CleanSkipped
 	}
 	if _, err := os.Lstat(path); err != nil {
@@ -479,6 +644,9 @@ func recyclePathProbing(path string, p *CleanProgress, move func(string) error, 
 		return p.fail(path, FailInUse)
 	}
 	p.Note(path)
+	if !p.safeParents(path, false) || p.updateCacheBlocked(path) {
+		return p.fail(path, FailUnverified)
+	}
 	if err := move(path); err != nil {
 		return p.fail(path, ioFailReason(err))
 	}

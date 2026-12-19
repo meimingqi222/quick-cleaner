@@ -28,3 +28,9 @@ Deny `(D,DC)` is often written on the parent directory: the leaf's own DACL freq
 - `src/core/cleaner.rs::acl_deny_delete_is_overridden_when_elevated`
 
 Proved: organic red — the motivating failure was observed on the real machine (Get-Acl showed the Deny entries, manual Remove-Item failed, cleanup log reported os error 5); the bound test writes a real `Deny (D,DC)` via icacls, asserts bare deletion fails while the Deny stands, and verifies the `force_delete_access` override path when elevated.
+
+## 2026-12-19 清理范围复核
+
+Windows ACL 修复限于用户 AppData 或点目录下的临时、日志和缓存子项。仅修复被拒绝的节点，不能上溯父目录。遇到重解析点、多链接文件或无法确认链接数时不改权。
+
+- `internal/cleaner/safety_test.go::TestRepairAccessScopeAndWindowsContents`

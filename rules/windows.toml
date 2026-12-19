@@ -1,5 +1,5 @@
 id = "windows"
-version = 4
+version = 5
 platform = "windows"
 required = ["file", "directory_selection"]
 
@@ -23,7 +23,7 @@ en = "Windows\\Temp"
 category = "SystemTemp"
 operation = "contents"
 disposal = "permanent"
-recommended = false
+recommended = true
 
 [[entries]]
 root = "system"
@@ -73,7 +73,7 @@ en = "%TEMP%"
 category = "UserTemp"
 operation = "contents"
 disposal = "permanent"
-recommended = false
+recommended = true
 
 [[entries]]
 root = "local"

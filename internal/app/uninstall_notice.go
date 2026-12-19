@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -18,6 +19,9 @@ const wingetCodeFamily = 0x8a150000
 // history record; the page speaks the UI language and carries the exit code so the
 // failure can still be reported to support.
 func uninstallFailureNotice(err error) core.Text {
+	if errors.Is(err, context.Canceled) {
+		return core.NewText("已取消卸载。如需继续，请刷新应用列表后重试。", "Uninstall cancelled. Refresh the app list to try again.")
+	}
 	var suiteStep *residuals.SuiteStepError
 	if errors.As(err, &suiteStep) {
 		code := fmt.Sprintf("%#x", suiteStep.ExitCode)

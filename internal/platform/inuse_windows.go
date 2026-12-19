@@ -46,6 +46,23 @@ func IsOpen(path string) (bool, bool) {
 // that was only partially read is known=false, never clear. Finding a lock is
 // definitive even when another entry in the same batch was unreadable.
 func scanDirLocks(root string, maxEntries int, deadline time.Duration, stopAfter int) ([]string, bool) {
+	locked, known, _ := probeTree(root, maxEntries, deadline, stopAfter, nil)
+	return locked, known
+}
+
+// ProbeCleanupTree distinguishes a bounded recycle probe from a complete
+// dependency-tree preflight. Project links are unlinked, never traversed.
+func ProbeCleanupTree(root string, project bool, cancelled func() bool) (busy, known, budget bool) {
+	limit, deadline := inUseDirMaxEntries, inUseDirDeadline
+	if project {
+		limit, deadline = 0, 0
+	}
+	locked, known, budget := probeTree(root, limit, deadline, 1, cancelled)
+	return len(locked) > 0, known, budget
+}
+
+func probeTree(root string, maxEntries int, deadline time.Duration, stopAfter int, cancelled func() bool) ([]string, bool, bool) {
+	budget := false
 	deadlineAt := time.Now().Add(deadline)
 	count := 0
 	unknown := false
@@ -64,16 +81,34 @@ func scanDirLocks(root string, maxEntries int, deadline time.Duration, stopAfter
 	}
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		count++
-		if err != nil || count > maxEntries || time.Now().After(deadlineAt) || d.Type()&os.ModeSymlink != 0 {
+		if err != nil || cancelled != nil && cancelled() {
+			unknown = true
+			return fs.SkipAll
+		}
+		if d.Type()&os.ModeSymlink != 0 || d.Type()&os.ModeIrregular != 0 {
+			// Go reports NTFS junctions as irregular. Only skip confirmed
+			// reparse children, never an unknown special file or the root.
+			if maxEntries == 0 && p != root {
+				if info, e := d.Info(); e == nil && DevEnvStorageIsReparse(info) {
+					if d.IsDir() {
+						return fs.SkipDir
+					}
+					return nil
+				}
+			}
+			unknown = true
+			return fs.SkipAll
+		}
+		if maxEntries > 0 && (count > maxEntries || time.Now().After(deadlineAt)) {
+			budget = true
+			return fs.SkipAll
+		}
+		if !d.IsDir() && !d.Type().IsRegular() {
 			unknown = true
 			return fs.SkipAll
 		}
 		if d.IsDir() {
 			return nil
-		}
-		if !d.Type().IsRegular() {
-			unknown = true
-			return fs.SkipAll
 		}
 		batch = append(batch, p)
 		if len(batch) >= inUseBatchSize {
@@ -85,10 +120,10 @@ func scanDirLocks(root string, maxEntries int, deadline time.Duration, stopAfter
 		return nil
 	})
 	flush()
-	if len(locked) == 0 && unknown {
-		return nil, false
+	if len(locked) > 0 {
+		return locked, true, false
 	}
-	return locked, true
+	return nil, !unknown && !budget, budget && !unknown
 }
 
 func inUseProbeBatch(paths []string) ([]string, bool) {

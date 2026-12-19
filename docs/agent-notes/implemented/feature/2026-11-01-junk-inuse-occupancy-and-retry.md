@@ -223,21 +223,29 @@ OpTree 与回收站走按文件模式，语境是 `CleanTargets` 的 junk 规则
 （依赖树完整性、整树回收还原），不应外推到用户显式选中确切路径并确认、
 且已冻结身份与保护复核的任意删除。
 
-决策（三层分离，探测预算只做提示不做授权）：① owner 状态由调用方闸门
-处理（GUI/CLI 排除或关闭仍在运行的 owner，CLI 在 `--close-apps` 后仍在
-运行的应用同样剔除）；② 执行授权在叶子：Windows 永久删除跳过整树探测、
-逐叶独占删除，锁住/未确认叶子保留并报告，无时间窗；③ 部分删除语义按
-处置：junk OpTree 永久删除在 owner 闸门之后同样逐叶（`leafOccupancyGate`
-扩含 OpTree），回收站保持整树 Shell 移动，已知 Busy 拦截、Unknown 尝试
-移动并以根路径消失校验。显式任意删除（`CleanArbitraryItemsLeafGated`）
-同理走②③。非 Windows 无共享模式，保持整树探测；来源安装恢复的
-`CleanArbitraryItems` 保持原样。
+共享的 UserTemp、SystemTemp 内容目标不能从一把文件锁推断整目录归属。
+GUI 和 CLI 仍跳过明确关联且未退出的应用。Windows 普通缓存和显式永久删除
+逐文件独占处理，单个元数据错误只阻止该项及关联 SQLite 文件组。
 
-代价：owner 已关后显式/junk 树可能绕开意外被锁叶子部分删除（根目录
-保留并如实报告）；owner 未关时目标根本不进入执行层，半删依赖树的风险
-由调用方闸门而非整树探测承担。
+DevBuild 目标可能没有进程声明。合并同一路径的目标时保留项目约束；
+删除前按批检查整树，可取消，发现锁或读取错误时保留整树。大项目会增加一次
+遍历，但不会因为 16K 上限而永远无法清理。预检不能排除随后新打开的句柄，
+执行时依然逐叶独占删除。回收站继续整树移动，仅预算耗尽允许尝试，
+不能把错误、缺失证据或已知占用当作超预算。
+
+- `internal/core/cleaner_leaf_windows_test.go::TestSharedTempLockDoesNotExcludeRoot`
+- `internal/core/cleaner_leaf_windows_test.go::TestDevBuildLockPreservesEntireDependencyTree`
+- `internal/platform/probe_tree_windows_test.go::TestTreeBudgetDoesNotMaskErrorsOrLocks`
 
 Proved: 某含 63,502 个文件、无占用进程的真实用户目录探针红跑
  `IsOpen known=false`、`SpotUnknown`，其下 6 文件子目录为 Clear；
 任意删除与 junk OpTree 的逐叶、超预算、回收已知锁三组新测试绿跑，
 CLI 仍在运行应用的缓存保持不动。
+
+项目预检逐批使用共享模式 0 打开文件，其他进程同时打开同一文件时可能短暂遇到共享冲突。该代价只在需要完整性检查的项目上扩展到整树。Windows Junction 可能以 ModeIrregular 出现，必须复核重解析点属性后跳过，不能把任意不规则文件当成链接。
+
+Windows 回收使用 IFileOperation 的回收标志，预删除回调拒绝未声明回收的操作。完成回调必须返回成功 HRESULT 和回收站目标，原路径消失只作附加验证。原生成功码可能为非零。失败不回退到永久删除。
+
+- `internal/core/cleaner_leaf_windows_test.go::TestDevBuildJunctionUnlinksOnlyProjectEntry`
+- `internal/platform/recycle_windows_test.go::TestRecycleRefusesPermanentFallback`
+- `internal/platform/recycle_windows_test.go::TestNativeRecycleSingleFixture`

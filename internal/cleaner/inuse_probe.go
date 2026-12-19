@@ -8,6 +8,7 @@ const (
 	SpotClear SpotCheck = iota
 	SpotBusy
 	SpotUnknown
+	SpotBudgetExceeded
 )
 
 // IsOpen returns (open, known). Unknown evidence must never authorize deletion.

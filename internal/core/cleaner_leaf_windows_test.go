@@ -3,8 +3,10 @@ package core
 import (
 	"context"
 	"github.com/meimingqi222/quick-cleaner/internal/cleaner"
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 	"github.com/meimingqi222/quick-cleaner/internal/rules"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -214,6 +216,7 @@ func TestTreePermanentCleanupDeletesPastProbeBudget(t *testing.T) {
 		}
 	}
 	target := leafFixtureTarget(t, dir, Operation{Kind: OpTree})
+	target.project = true
 	p := cleaner.NewCleanProgress(0, 0)
 	report := CleanTargets([]CleanTarget{target}, p)
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
@@ -235,7 +238,8 @@ func TestTreeRecycleUnknownAttemptGate(t *testing.T) {
 		occupancy cleaner.SpotCheck
 		want      bool
 	}{
-		{cleaner.SpotUnknown, true},
+		{cleaner.SpotUnknown, false},
+		{cleaner.SpotBudgetExceeded, true},
 		{cleaner.SpotBusy, false},
 		{cleaner.SpotClear, false},
 	} {
@@ -245,7 +249,137 @@ func TestTreeRecycleUnknownAttemptGate(t *testing.T) {
 	}
 	permanent := tree
 	permanent.Disposal = cleaner.Permanent
-	if recycleUnknownAttempt(permanent, cleaner.SpotUnknown) {
+	if recycleUnknownAttempt(permanent, cleaner.SpotBudgetExceeded) {
 		t.Error("permanent tree treated as recycle attempt")
+	}
+}
+
+func TestSharedTempLockDoesNotExcludeRoot(t *testing.T) {
+	root := t.TempDir()
+	held := filepath.Join(root, "held")
+	writeLeaf(t, held)
+	writeLeaf(t, filepath.Join(root, "free"))
+	f, err := os.Open(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := lockedCacheOwners
+	defer func() { lockedCacheOwners = old }()
+	lockedCacheOwners = func([]string) ([]platform.LockedTargetOwner, error) { t.Fatal("sampling shared root"); return nil, nil }
+	for _, category := range []CategoryID{SystemTemp, UserTemp} {
+		item := ScanItem{Path: root, Category: category, Operation: Operation{Kind: OpContents}, Disposal: cleaner.Permanent}
+		if len(FindRunningApps([]ScanItem{item})) != 0 {
+			t.Fatal("shared owner")
+		}
+	}
+	target := leafFixtureTarget(t, root, Operation{Kind: OpContents})
+	p := cleaner.NewCleanProgress(2, 0)
+	CleanTargets([]CleanTarget{target}, p)
+	if p.Snapshot().Files != 1 || p.Reasons()[held] != cleaner.FailInUse {
+		t.Fatal(p.Snapshot(), p.Reasons())
+	}
+}
+
+func TestDevBuildLockPreservesEntireDependencyTree(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "node_modules")
+	held := filepath.Join(root, "pkg", "native.node")
+	free := filepath.Join(root, "lib.js")
+	writeLeaf(t, held)
+	writeLeaf(t, free)
+	target := leafFixtureTarget(t, root, Operation{Kind: OpTree})
+	project := ScanItem{Category: DevBuild, Operation: target.Operation, Path: root, Disposal: target.Disposal, Identity: target.Identity}.CleanTarget()
+	project.Rule = target.Rule
+	project.Plans = target.Plans
+	f, err := os.Open(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cleaner.NewCleanProgress(2, 0)
+	CleanTargets([]CleanTarget{target, project}, p)
+	f.Close()
+	if _, err := os.Stat(free); err != nil || p.Snapshot().Files != 0 || p.Reasons()[root] != cleaner.FailInUse {
+		t.Fatal(err, p.Snapshot(), p.Reasons())
+	}
+	p = cleaner.NewCleanProgress(2, 0)
+	CleanTargets([]CleanTarget{project}, p)
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("idle project remains: %v %v", err, p.Reasons())
+	}
+}
+
+func TestDevBuildJunctionUnlinksOnlyProjectEntry(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "node_modules")
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "data.js")
+	writeLeaf(t, sentinel)
+	writeLeaf(t, filepath.Join(root, "lib.js"))
+	link := filepath.Join(root, "linked-package")
+	if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, outside).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	f, err := os.Open(sentinel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	target := leafFixtureTarget(t, root, Operation{Kind: OpTree})
+	target.project = true
+	p := cleaner.NewCleanProgress(0, 0)
+	r := CleanTargets([]CleanTarget{target}, p)
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatalf("project remained: %v %+v", err, r)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "cache bytes" {
+		t.Fatal(err)
+	}
+}
+
+func TestWindowsTempDefaultSelectionIsLimitedToStandardRoots(t *testing.T) {
+	snapshot, err := rules.CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := processElevated
+	t.Cleanup(func() { processElevated = saved })
+	processElevated = func() bool { return true }
+	system, user := t.TempDir(), t.TempDir()
+	expected := map[string]bool{
+		filepath.Join(system, "Temp"): true, user: true, filepath.Join(system, "SystemTemp"): false,
+		filepath.Join(system, "SoftwareDistribution", "Download"): false,
+	}
+	for _, target := range RulePathTargets(snapshot, map[string]string{"user_temp": user, "system": system}, "windows") {
+		if want, ok := expected[target.Path]; ok {
+			if target.Operation.Kind != OpContents || target.Recommended != want {
+				t.Errorf("%s recommended=%v operation=%v", target.Path, target.Recommended, target.Operation)
+			}
+			delete(expected, target.Path)
+		}
+	}
+	if len(expected) != 0 {
+		t.Fatal("missing temp rules", expected)
+	}
+}
+
+func TestUnelevatedWindowsTempIsOfferedButNotPreselected(t *testing.T) {
+	snapshot, err := rules.CurrentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := processElevated
+	t.Cleanup(func() { processElevated = saved })
+	processElevated = func() bool { return false }
+	system, user := t.TempDir(), t.TempDir()
+	expected := map[string]bool{filepath.Join(system, "Temp"): false, user: true}
+	for _, target := range RulePathTargets(snapshot, map[string]string{"user_temp": user, "system": system}, "windows") {
+		if want, ok := expected[target.Path]; ok {
+			if target.Recommended != want {
+				t.Errorf("%s recommended=%v, want %v", target.Path, target.Recommended, want)
+			}
+			delete(expected, target.Path)
+		}
+	}
+	if len(expected) != 0 {
+		t.Fatal("temp rules must still be offered", expected)
 	}
 }

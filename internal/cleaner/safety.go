@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/meimingqi222/quick-cleaner/internal/platform"
@@ -107,8 +108,8 @@ var policy safetyPolicy
 func defaultPolicy() safetyPolicy {
 	policyOnce.Do(func() {
 		home, _ := platform.UserHome()
-		windows, ok := os.LookupEnv("SystemRoot")
-		if !ok {
+		windows := platform.SystemWindowsDirectory()
+		if windows == "" {
 			windows = `C:\Windows`
 		}
 		processHome := ""
@@ -186,9 +187,20 @@ func (p safetyPolicy) protected(path string, contents bool) bool {
 	if IsNTFSMetaName(n[strings.LastIndex(n, `\`)+1:]) {
 		return true
 	}
+	if p.goos == "windows" && !contents && p.home != "" && n == p.home+"\\appdata\\local\\temp" {
+		return true
+	}
 	if atOrUnder(n, p.windows) {
 		rest := n[len(p.windows):]
-		if rest == "" || rest == `\installer` || (rest == `\temp` && !contents) || beneath(rest, []string{`\system32`, `\syswow64`, `\winsxs`, `\boot`, `\fonts`, `\servicing`, `\systemapps`, `\immersivecontrolpanel`}) {
+		// Only the Windows cleanup rule roots may be emptied.
+		allowed := false
+		for _, root := range []string{"\\temp", "\\systemtemp", "\\logs", "\\softwaredistribution\\download"} {
+			if atOrUnder(rest, root) {
+				allowed = contents || rest != root
+				break
+			}
+		}
+		if !allowed {
 			return true
 		}
 	}
@@ -321,3 +333,106 @@ func (p safetyPolicy) underAppSupport(path string) bool {
 	return p.goos == "darwin" && p.home != "" && n != root && atOrUnder(n, root)
 }
 func UnderHomeAppSupport(path string) bool { return defaultPolicy().underAppSupport(path) }
+
+// A denial on a file never grants authority to change its parent or other
+// links to the same object. Limit ACL repair to disposable user data.
+func (p safetyPolicy) repairable(path string) bool {
+	n := Norm(path)
+	if p.goos != "windows" || p.home == "" || !atOrUnder(n, p.home) || p.protected(path, false) || atOrUnder(n, p.windows) || p.systemManagedLocation(path) {
+		return false
+	}
+	if !atOrUnder(n, p.home+"\\appdata") && !strings.HasPrefix(n, p.home+"\\.") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(n[len(p.home):], "\\"), "\\")
+	for _, part := range parts[:len(parts)-1] {
+		switch part {
+		case "temp", "cache", "caches", "logs", "code cache", "gpucache":
+			return true
+		}
+	}
+	return false
+}
+
+func repairDeleteAccess(path string) bool {
+	if !defaultPolicy().repairable(path) || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
+	for cur := path; ; cur = filepath.Dir(cur) {
+		md, err := os.Lstat(cur)
+		if err != nil || IsLink(md) {
+			return false
+		}
+		if cur == path && !md.IsDir() {
+			if links, _, known := platform.DevEnvStorageFileInfo(path); !known || links != 1 {
+				return false
+			}
+		}
+		if filepath.Dir(cur) == cur {
+			break
+		}
+	}
+	return platform.ForceDeleteAccess(path)
+}
+
+func (p *CleanProgress) updateCacheBlocked(path string) bool {
+	if runtime.GOOS != "windows" || !atOrUnder(Norm(path), WindowsSystemDir()+"\\softwaredistribution\\download") {
+		return false
+	}
+	return !p.updateAvailable(platform.UpdateCacheIdle)
+}
+
+func (p *CleanProgress) updateAvailable(query func() bool) bool {
+	p.updateOnce.Do(func() { p.updateIdle = query() })
+	return p.updateIdle
+}
+
+// A lexical policy cannot authorize a target reached through an ancestor
+// junction. The final link itself can still be unlinked without traversal.
+func (p *CleanProgress) safeParents(path string, contents bool) bool {
+	if runtime.GOOS != "windows" {
+		return true
+	}
+	if !filepath.IsAbs(path) || Norm(filepath.Clean(path)) != Norm(path) || strings.HasPrefix(path, "\\\\") {
+		return false
+	}
+	// TEMP commonly includes an 8.3 user name. Check its expanded location
+	// against the same policy, including exclusions beneath a selected tree.
+	for _, part := range strings.Split(Norm(path), "\\") {
+		if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return false
+		}
+	}
+	if strings.Contains(path, "~") {
+		full, ok := platform.LongCleanupPath(path)
+		if !ok {
+			return false
+		}
+		if Norm(full) != Norm(path) && (defaultPolicy().protected(full, contents) || HasWhitelistEntryUnder(full) || p.updateCacheBlocked(full)) {
+			return false
+		}
+	}
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		md, err := os.Lstat(dir)
+		if err != nil || IsLink(md) {
+			return false
+		}
+		if filepath.Dir(dir) == dir {
+			return true
+		}
+	}
+}
+
+func (p safetyPolicy) contentsCutoff(dir string, now time.Time) int64 {
+	if p.goos != "windows" {
+		return 0
+	}
+	n := Norm(dir)
+	switch {
+	case atOrUnder(n, p.windows+"\\softwaredistribution\\download"):
+		return now.Add(-7 * 24 * time.Hour).Unix()
+	case n == p.windows+"\\temp", n == p.windows+"\\systemtemp", p.home != "" && n == p.home+"\\appdata\\local\\temp":
+		return now.Add(-24 * time.Hour).Unix()
+	}
+	return 0
+}

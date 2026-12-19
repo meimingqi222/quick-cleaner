@@ -30,3 +30,22 @@ Eight Windows fixed paths and two macOS fixed paths now use ordinary path rules.
 - `src/core/rules/mod.rs::provider_policy_defaults_match_migration_baseline`
 
 Proved: before changing the scope predicate, the new API forwarded the existing is_protected check and the unchanged Temp assertion failed with cargo exit 101: "Temp contents must remain a supported scope". Saved evidence: `docs/agent-notes-evidence/2026-10-05-contents-scope-red.log`. The batch green and gates are recorded in RULES_REFACTOR_STATUS; this does not claim full Goal or macOS acceptance.
+
+## 2026-12-19 清理范围复核
+
+Windows 系统目录以系统 API 为准。只允许清空 Temp、SystemTemp、Logs 和 SoftwareDistribution/Download，保留这些根及用户 Temp 根。Windows Installer 和 Prefetch 都在保护范围内，卸载残留因此不再删除系统 Prefetch 文件。更新缓存保留近七天的文件，每轮只查询一次 wuauserv。服务处于过渡状态、WUA 安装忙或查询失败时保留。BITS 和 DoSvc 运行不代表 Windows Update 正在更新。8.3 别名展开后重新检查保护范围，不能直接拒绝短名用户的整个临时目录。
+
+- `internal/cleaner/contents_windows_test.go::TestShortPathChecksExpandedWhitelist`
+
+标准用户 Temp 与 Windows Temp 使用 24 小时逐文件门槛，目录时间不能授权删除新文件。只有标准根的 contents 规则默认勾选，拆分后不继承推荐。SQLite 伴随文件与主库共享年龄门槛，先删伴随文件，失败时保留主库。Windows 上年龄取修改时间与创建时间中较新的一个：安装程序解压时常把文件 mtime 还原成打包时间，只看 mtime 会删掉刚解压、尚未打开的文件。
+
+- `internal/cleaner/cleaner_test.go::TestTempAgeAppliesToLeavesAndSQLiteFamilies`
+- `internal/cleaner/age_windows_test.go::TestTempAgeKeepsFreshFileWithRestoredOldMtime`
+
+扫描按同一年龄规则计算这些根的大小（`cleaner.MeasureAgedContents`，索引没有创建时间，不能用索引总量），清理后的剩余量也按此计算；未到期的文件不算候选，不作为「已跳过」上报，否则选中量与释放量对不上，目标还会以用户无法处理的剩余项留在列表里。未提权时 `system` 根规则照常列出但不默认勾选，避免只能以「权限不足」收场。
+
+- `internal/cleaner/contents_age_test.go::TestAgedMeasurementMatchesWhatCleaningFrees`
+- `internal/core/cleaner_leaf_windows_test.go::TestUnelevatedWindowsTempIsOfferedButNotPreselected`
+- `internal/cleaner/contents_windows_test.go::TestFailedCompanionPreservesMain`
+- `internal/core/cleaner_leaf_windows_test.go::TestWindowsTempDefaultSelectionIsLimitedToStandardRoots`
+- `internal/platform/probe_tree_windows_test.go::TestUpdateCacheServiceActivity`
