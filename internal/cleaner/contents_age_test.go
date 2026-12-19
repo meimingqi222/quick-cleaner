@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/meimingqi222/quick-cleaner/internal/platform"
 )
 
 func TestAgedMeasurementMatchesWhatCleaningFrees(t *testing.T) {
@@ -40,16 +42,34 @@ func TestAgedMeasurementMatchesWhatCleaningFrees(t *testing.T) {
 			skipped = append(skipped, path)
 		}
 	})
-	if got := p.Files.Load(); got != files {
+	// Measurement is an upper bound: a SQLite family whose vacancy cannot be
+	// proven stays behind as a failure, so on probes without /proc access the
+	// two aged database files are kept instead of freed.
+	wantFiles, wantBytes := files, size
+	var keptExtra []string
+	if _, known := IsOpen(filepath.Join(root, "new.bin")); !known {
+		wantFiles = 2
+		var familyBytes uint64
+		for _, name := range []string{"stale.db", "stale.db-wal"} {
+			info, err := os.Lstat(filepath.Join(root, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			familyBytes += platform.AllocatedFileSize(info)
+		}
+		wantBytes = size - familyBytes
+		keptExtra = []string{"stale.db", "stale.db-wal"}
+	}
+	if got := p.Files.Load(); got != wantFiles {
 		t.Fatalf("cleaned %d files, measured %d", got, files)
 	}
-	if got := p.Bytes.Load(); got != size {
+	if got := p.Bytes.Load(); got != wantBytes {
 		t.Fatalf("freed %d bytes, measured %d", got, size)
 	}
 	if len(skipped) != 0 {
 		t.Fatalf("recent leaves reported as skipped leftovers: %v", skipped)
 	}
-	for _, name := range []string{"new.bin", "nested/new.bin", "live.db", "live.db-wal"} {
+	for _, name := range append([]string{"new.bin", "nested/new.bin", "live.db", "live.db-wal"}, keptExtra...) {
 		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
 			t.Fatal(name, err)
 		}

@@ -181,7 +181,7 @@ func enumerateCleanEntries(dir string, p *CleanProgress) ([]cleanEntry, TargetId
 // When deferFileCheck is set, regular files are only marked captured here
 // and verified against their enumeration identity inside the exclusive
 // delete open instead; directories and links are still rechecked here.
-func cleanEntryBindings(dir string, parent TargetIdentity, hasParent bool, children []cleanEntry, p *CleanProgress, deferFileCheck bool) (bool, []bool) {
+func cleanEntryBindings(dir string, parent TargetIdentity, hasParent bool, children []cleanEntry, p *CleanProgress, deferFileCheck bool, probeOpen func(string) (bool, bool)) (bool, []bool) {
 	checked := make([]bool, len(children))
 	if !hasParent || !parent.Recheck(dir) {
 		return false, checked
@@ -194,11 +194,11 @@ func cleanEntryBindings(dir string, parent TargetIdentity, hasParent bool, child
 		}
 		checked[i] = c.hasIdentity && c.identity.Recheck(c.path)
 	})
-	protectDatabaseFamilies(children, checked)
+	protectDatabaseFamilies(children, checked, probeOpen)
 	return true, checked
 }
 
-func protectDatabaseFamilies(children []cleanEntry, checked []bool) {
+func protectDatabaseFamilies(children []cleanEntry, checked []bool, probeOpen func(string) (bool, bool)) {
 	// A bad binding, protected file or lock belongs to the whole SQLite
 	// family. A companion can identify an extensionless main file (Cookies).
 	var families map[string][]int
@@ -232,7 +232,7 @@ func protectDatabaseFamilies(children []cleanEntry, checked []bool) {
 					blocked = true
 					break
 				}
-				if busy, known := IsOpen(c.path); busy || !known {
+				if busy, known := probeOpen(c.path); busy || !known {
 					blocked = true
 					break
 				}
@@ -343,10 +343,10 @@ func DeleteTree(path string, p *CleanProgress) CleanResult {
 		}
 		return p.fail(path, FailUnverified)
 	}
-	return deleteTreeProbing(path, p, IsLiveDatabase)
+	return deleteTreeProbing(path, p, IsLiveDatabase, IsOpen)
 }
 
-func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
+func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool, probeOpen func(string) (bool, bool)) CleanResult {
 	if IsProtected(path) {
 		return p.ProtectedSkip()
 	}
@@ -378,7 +378,7 @@ func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) 
 		}
 		return p.fail(path, ioFailReason(err))
 	}
-	parentOK, checked := cleanEntryBindings(path, parent, hasParent, children, p, true)
+	parentOK, checked := cleanEntryBindings(path, parent, hasParent, children, p, true, probeOpen)
 	var files, dirs []cleanEntry
 	var failed []string
 	for i, c := range children {
@@ -403,7 +403,7 @@ func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) 
 			results[i] = p.fail(d.path, FailChanged)
 			return
 		}
-		results[i] = deleteTreeProbing(d.path, p, liveDB)
+		results[i] = deleteTreeProbing(d.path, p, liveDB, probeOpen)
 	})
 	for i, d := range dirs {
 		if results[i] == CleanFailed {
@@ -431,15 +431,16 @@ func deleteTreeProbing(path string, p *CleanProgress, liveDB func(string) bool) 
 }
 
 func CleanPath(path string, p *CleanProgress) CleanResult {
-	return cleanPathProbing(path, p, IsLiveDatabase)
+	return cleanPathProbing(path, p, IsLiveDatabase, IsOpen)
 }
 
-// CleanPathProbing permanently removes path using a custom live-database gate.
-func CleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
-	return cleanPathProbing(path, p, liveDB)
+// CleanPathProbing permanently removes path using custom live-database and
+// vacancy probes; the family guard must see the same vacancy evidence.
+func CleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool, probeOpen func(string) (bool, bool)) CleanResult {
+	return cleanPathProbing(path, p, liveDB, probeOpen)
 }
 
-func cleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool) CleanResult {
+func cleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool, probeOpen func(string) (bool, bool)) CleanResult {
 	if IsVirtualPath(path) || p.Cancelled() {
 		return CleanSkipped
 	}
@@ -455,7 +456,7 @@ func cleanPathProbing(path string, p *CleanProgress, liveDB func(string) bool) C
 	if liveDB(path) {
 		return p.fail(path, FailInUse)
 	}
-	return deleteTreeProbing(path, p, liveDB)
+	return deleteTreeProbing(path, p, liveDB, probeOpen)
 }
 
 func RootIdentityHolds(path string, identity *TargetIdentity) bool {
@@ -510,7 +511,7 @@ func cleanContentsBefore(dir string, p *CleanProgress, cutoff int64, emit func(s
 }
 
 func cleanContentsEntries(dir string, children []cleanEntry, parent TargetIdentity, hasParent bool, p *CleanProgress, cutoff int64, emit func(string, CleanResult)) {
-	parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children, p, true)
+	parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children, p, true, IsOpen)
 	// A recent companion keeps the entire family, including a stale main.
 	recent := func(c cleanEntry) bool {
 		return cutoff != 0 && (c.hasIdentity && c.identity.mtime >= cutoff || youngerThan(c.created, cutoff))
@@ -617,7 +618,7 @@ func ResidualDisposeRelaxed(path string, disposal Disposal, p *CleanProgress) Cl
 func residualDisposeRelaxed(path string, disposal Disposal, p *CleanProgress) CleanResult {
 	switch disposal {
 	case Permanent:
-		return cleanPathProbing(path, p, isLiveDatabaseOccupied)
+		return cleanPathProbing(path, p, isLiveDatabaseOccupied, IsOpen)
 	case RecycleBin:
 		return recyclePathProbing(path, p, platform.MoveToTrash, isLiveDatabaseOccupied)
 	default:

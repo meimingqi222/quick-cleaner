@@ -46,7 +46,7 @@ func EmptyTrash(p *CleanProgress, record func(CleanFailure, CleanResult)) {
 			emit(CleanFailure{Path: dir}, p.fail(dir, ioFailReason(err)))
 			continue
 		}
-		parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children, p, false)
+		parentOK, checked := cleanEntryBindings(dir, parent, hasParent, children, p, false, IsOpen)
 		for i, c := range children {
 			if p.Cancelled() {
 				return

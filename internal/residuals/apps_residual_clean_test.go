@@ -31,11 +31,12 @@ func macResidualFixtureCleaner(trash string) macResidualCleaner {
 			return cleaner.RecyclePathWith(path, progress, func(path string) error { return os.Rename(path, filepath.Join(trash, filepath.Base(path))) })
 		},
 		disposeRelaxed: func(path string, disposal cleaner.Disposal, progress *cleaner.CleanProgress) cleaner.CleanResult {
+			vacant := func(string) (bool, bool) { return false, true }
 			probe := func(path string) bool {
-				return cleaner.LiveDatabaseWithProbe(path, func(string) (bool, bool) { return false, true }, false)
+				return cleaner.LiveDatabaseWithProbe(path, vacant, false)
 			}
 			if disposal == cleaner.Permanent {
-				return cleaner.CleanPathProbing(path, progress, probe)
+				return cleaner.CleanPathProbing(path, progress, probe, vacant)
 			}
 			if disposal != cleaner.RecycleBin {
 				return cleaner.Dispose(path, disposal, progress)
