@@ -20,7 +20,7 @@ type InUseBusyInfo struct {
 	Open, Unknown bool
 }
 
-var detectInUseForSpotCheck = DetectInUseContext
+var detectInUseForSpotCheck func(context.Context, []string) map[string]InUseBusyInfo
 
 func DetectInUse(paths []string) map[string]InUseBusyInfo {
 	return DetectInUseContext(context.Background(), paths)
@@ -31,7 +31,11 @@ func SpotCheckInUse(paths []string) map[string]InUseState {
 	if runtime.GOOS == "darwin" {
 		// Recursive lsof +D times out on large caches before any file can be
 		// deleted. The global inventory sees open handles without walking them.
-		detected := detectInUseForSpotCheck(context.Background(), paths)
+		detect := detectInUseForSpotCheck
+		if detect == nil {
+			detect = DetectInUseContext
+		}
+		detected := detect(context.Background(), paths)
 		for _, path := range paths {
 			state := InUseClear
 			switch info := detected[path]; {
