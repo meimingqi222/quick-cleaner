@@ -3,10 +3,40 @@ package platform
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 )
+
+func TestSpotCheckUsesGlobalInventoryForLargeCaches(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "go-build")
+	if err := os.MkdirAll(filepath.Join(cache, "00"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "00", "cached-a"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	free, unknown := cache+"-free", cache+"-unknown"
+	original := detectInUseForSpotCheck
+	defer func() { detectInUseForSpotCheck = original }()
+	var requested []string
+	detectInUseForSpotCheck = func(ctx context.Context, paths []string) map[string]InUseBusyInfo {
+		if ctx.Err() != nil {
+			t.Fatal("spot check started with a cancelled context")
+		}
+		requested = append([]string(nil), paths...)
+		return map[string]InUseBusyInfo{cache: {Open: true}, unknown: {Unknown: true}}
+	}
+	paths := []string{cache, free, unknown}
+	got := SpotCheckInUse(paths)
+	if !reflect.DeepEqual(requested, paths) {
+		t.Fatalf("cache spot check did not use the batch inventory: requested=%q", requested)
+	}
+	if got[cache] != InUseBusy || got[free] != InUseClear || got[unknown] != InUseUnknown {
+		t.Fatalf("occupancy states changed: got=%+v", got)
+	}
+}
 
 func TestInUseSpotCheckDirectoryTimeout(t *testing.T) {
 	args, timeout := inUseSpotCheckOptions("/cache", true)
